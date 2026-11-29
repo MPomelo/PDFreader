@@ -1,9 +1,11 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {adjacentTabId,shortcutTabId} from '../src/reader/tabs.ts';
-import {defaultWorkspace,move,singleTranslation} from '../src/workspace/layout.ts';
+import {defaultWorkspace,documentsToRestore,move,singleTranslation} from '../src/workspace/layout.ts';
 import {build} from 'esbuild';import {pathToFileURL} from 'node:url';import {resolve} from 'node:path';
 await build({entryPoints:['src/local/repository.ts'],outfile:'.local/workspace-repository.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
 const {LocalRepository,DEFAULT_READER_PREFERENCES,validate}=await import(pathToFileURL(resolve('.local/workspace-repository.mjs')));
+await build({entryPoints:['src/chat/context.ts'],outfile:'.local/workspace-chat-context.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
+const {planChatContext}=await import(pathToFileURL(resolve('.local/workspace-chat-context.mjs')));
 test('closing a background document keeps the active tab and closing active chooses the right then left neighbor',()=>{assert.equal(adjacentTabId(['a','b','c'],'a','c'),'c');assert.equal(adjacentTabId(['a','b','c'],'b','b'),'c');assert.equal(adjacentTabId(['a','b','c'],'c','c'),'b');assert.equal(adjacentTabId(['a'],'a','a'),'');});
 test('browser-style tab shortcuts wrap in both directions and Ctrl+9 selects the last document',()=>{assert.equal(shortcutTabId(['a','b','c'],'c','Tab'),'a');assert.equal(shortcutTabId(['a','b','c'],'a','Tab',true),'c');assert.equal(shortcutTabId(['a','b','c'],'a','2'),'b');assert.equal(shortcutTabId(['a','b','c'],'a','9'),'c');assert.equal(shortcutTabId([],'','Tab'),'');});
 test('old version-one reading state remains readable and preference writes do not overwrite recents/layout',async()=>{const layout={left:true,right:false,reading:false,floating:false,leftWidth:220,rightWidth:340,theme:'light'};let record={version:1,revision:5,data:{version:1,layout,recents:[{fingerprint:'a'.repeat(64),name:'a.pdf',path:'a.pdf',page:2,zoom:'auto',time:'now'}]}};const repo=new LocalRepository({read:async kind=>kind==='state'?structuredClone(record):{version:1,revision:0,data:null},write:async(kind,document,revision,data)=>{assert.equal(revision,record.revision);record={version:1,revision:revision+1,data};return structuredClone(record);},recover:async()=>''});await repo.init();const preferences={...DEFAULT_READER_PREFERENCES,defaultZoom:'page-width',showMetadata:true};await repo.savePreferences(preferences);assert.deepEqual(record.data.layout,layout);assert.equal(record.data.recents[0].page,2);assert.deepEqual(record.data.preferences,preferences);assert.throws(()=>validate('state',{...record.data,preferences:{...preferences,defaultZoom:'invalid'}}));});
@@ -33,6 +35,24 @@ test('older preferences gain the default interface size and preserve their trans
   assert.equal(migrated.preferences.translationFontSize, 18);
 });
 
+test('session restore reads the focused visible file first without rearranging tabs', () => {
+  const resources = [
+    { id: 'hidden', kind: 'pdf', name: 'large.pdf', path: 'large.pdf' },
+    { id: 'upper', kind: 'pdf', name: 'paper.pdf', path: 'paper.pdf' },
+    { id: 'right', kind: 'markdown', name: 'notes.md', path: 'notes.md' },
+    { id: 'chat', kind: 'chat', name: 'AI' },
+  ];
+  let workspace = move(defaultWorkspace(), 'hidden', 'upper');
+  workspace = move(workspace, 'upper', 'upper');
+  workspace = move(workspace, 'right', 'right');
+  workspace = move(workspace, 'chat', 'lower');
+  const saved = { ...workspace, version: 1, focus: 'right', resources };
+  const { visible, background } = documentsToRestore(saved);
+  assert.deepEqual(visible.map(file => file.id), ['right', 'upper']);
+  assert.deepEqual(background.map(file => file.id), ['hidden']);
+  assert.deepEqual(saved.order.upper, ['hidden', 'upper']);
+});
+
 test('legacy chat settings retain their model and history and acquire local settings and commands', () => {
   const preferences = { provider: 'anthropic', models: { openai: 'gpt', anthropic: 'claude' }, prompt: 'zh' };
   const conversations = [{ id: 'chat-1', updated: 'now', turns: [{
@@ -45,4 +65,31 @@ test('legacy chat settings retain their model and history and acquire local sett
   assert.equal(migrated.preferences.sendShortcut, 'enter');
   assert.ok(migrated.preferences.commands.some(command => command.name === '总结'));
   assert.deepEqual(migrated.conversations, conversations);
+});
+
+test('long context preserves the current question and most recent complete turns', () => {
+  const current = { provider: 'openai', prompt: 'latest question', materials: [], text: '' };
+  const history = Array.from({ length: 105 }, (_, index) => ({ ...current, prompt: `question ${index}`, text: `reply ${index}`, state: 'complete' }));
+  const context = planChatContext([...history, { ...current, state: 'stopped' }], current, false);
+  assert.equal(context.messages.length, 161);
+  assert.deepEqual(context.usage, { sent: 80, omittedForSize: 25, omittedForRoute: 0, sharedAcrossRoutes: 0 });
+  assert.deepEqual(context.messages[0], { role: 'user', text: 'question 25' });
+  assert.deepEqual(context.messages.at(-1), { role: 'user', text: current.prompt });
+  const oversized = { ...current, text: '文'.repeat(64000), state: 'complete' };
+  assert.deepEqual(planChatContext([history[0], oversized], current, false).messages, [{ role: 'user', text: current.prompt }]);
+  assert.equal(planChatContext([], { ...current, prompt: '文'.repeat(64001) }, false), null);
+});
+
+test('a different service route does not receive historical excerpts unless explicitly included', () => {
+  const material = { id: 'a'.repeat(36), text: 'private excerpt', name: 'private.md', source: { path: 'D:/private/private.md' } };
+  const same = { provider: 'compatible', apiProfileId: 'p', apiProfileRoute: 'new', prompt: 'same', text: 'reply', state: 'complete', materials: [] };
+  const other = { ...same, apiProfileRoute: 'old', prompt: 'foreign question', materials: [material] };
+  const current = { ...same, prompt: 'latest', materials: [] };
+  const excluded = planChatContext([same, other], current, false);
+  assert.equal(excluded.usage.omittedForRoute, 1);
+  assert.ok(!JSON.stringify(excluded.messages).includes(material.text));
+  const allowed = planChatContext([same, other], current, true);
+  assert.equal(allowed.usage.sharedAcrossRoutes, 1);
+  assert.ok(JSON.stringify(allowed.messages).includes(material.text));
+  assert.ok(!JSON.stringify(allowed.messages).includes(material.source.path));
 });

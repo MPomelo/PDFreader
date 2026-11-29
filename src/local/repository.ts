@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { defaultChat, validateChat, type ChatData, type ChatPreferences, type Conversation } from '../chat/model';
+import { defaultChat, validateChat, type ChatData } from '../chat/model';
 import type { SavedWorkspace } from '../workspace/layout';
 import type { ApiConfig, ApiResult, Profile } from '../translation/client';
 import { DEFAULT_ACCENT, isAccent, type Accent, type ThemeMode } from '../ui/appearance';
@@ -109,14 +109,6 @@ export class LocalRepository {
     await Promise.all(['state','notes'].map(async kind => { try { const record = await this.read(kind as Kind); if (kind === 'state') this.snapshot.book = record.data as Book; else this.snapshot.notes = (record.data as Notebook).notes; } catch { /* displayed, never auto-overwritten */ } }));
     this.snapshot.ready = true; this.publish(); return this.snapshot;
   }
-  async chat() { return (await this.read('chat')).data as ChatData; }
-  saveChatPreferences(preferences: ChatPreferences) { return this.update('chat', '', (data: ChatData) => ({ ...data, preferences })); }
-  saveConversation(conversation: Conversation) { return this.update('chat', '', (data: ChatData) => ({
-    ...data, conversations: [conversation, ...data.conversations.filter(item => item.id !== conversation.id)],
-  })); }
-  deleteConversations(ids?: string[]) { return this.update('chat', '', (data: ChatData) => ({
-    ...data, conversations: ids ? data.conversations.filter(item => !ids.includes(item.id)) : [],
-  })); }
   saveWorkspace(workspace: SavedWorkspace) { return this.update('state', '', (book: Book) => ({ ...book, workspace })); }
   saveLayout(layout: Layout) { return this.update('state', '', (book: Book) => ({ ...book, layout })); }
   savePreferences(preferences: ReaderPreferences) { return this.update('state', '', (book: Book) => ({ ...book, preferences })); }

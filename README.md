@@ -4,7 +4,7 @@
 
 A local Windows workspace for reading and annotating PDFs, writing Markdown notes, and editing plain text.
 
-[下载 PDFreader 2.2.4](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.4) · [使用说明](docs/WORKSPACE_TABS_AND_SETTINGS.md) · [构建与贡献](CONTRIBUTING.md) · [隐私说明](docs/PRIVACY.md)
+[下载 PDFreader 2.2.5](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.5) · [使用说明](docs/WORKSPACE_TABS_AND_SETTINGS.md) · [构建与贡献](CONTRIBUTING.md) · [隐私说明](docs/PRIVACY.md)
 
 ![PDFreader 阅读与翻译界面](docs/assets/workspace-light.png)
 
@@ -15,27 +15,30 @@ A local Windows workspace for reading and annotating PDFs, writing Markdown note
 - **多文档标签**：同一窗口打开或拖入 PDF、Markdown 和 TXT，PDF 标签分别保留页码、缩放、选区、批注和译文。
 - **Markdown 笔记**：源码编辑、即时预览与左右分栏，离线排版公式，支持表格、任务清单、代码高亮及图片附件。
 - **TXT 编辑**：纯文本显示、撤销重做、查找替换、自动换行；状态栏显示行列号、编码和换行格式。
+- **文本草稿恢复**：Windows 桌面版定期保留 Markdown 和 TXT 的本地草稿。异常退出后可预览并恢复，原文件发生变化时可另存恢复副本。
 - **阅读与批注**：目录、缩略图、查找、旋转、打印、高亮、下划线、删除线、文本、画笔与独立注释。选中文字后右键可快速复制、标注或翻译。
 - **链接预览**：鼠标停在 PDF 内部链接上可查看图表、参考文献条目或目标页，点击跳转到原链接的位置。
 - **保留原件**：导出带批注的 PDF 副本；关闭标签或整窗时检查未保存修改，支持保存、放弃、取消。
+- **PDF 批注恢复**：意外退出后可导出并打开最近一次批注快照，保留原 PDF。
+- **离线 OCR**：在「阅读工具 → 离线识别当前页」使用 Windows 已安装的 OCR 语言包，支持按左右栏识别。校对后可复制、翻译或加入问答。
 - **选区翻译**：流式输出、取消、Markdown 与常见数学排版；原始 Markdown 可复制并保存为笔记。
 - **三栏工作区**：上栏、下栏和右栏可各自打开标签，支持移栏、调整比例和恢复布局。
-- **AI 对话**：用 `@` 添加文档资料，用 `/` 使用快捷命令。支持 ChatGPT 订阅登录、Ollama 本地模型、OpenAI、Anthropic 和第三方兼容 API，回答中的引用可定位到原文。
+- **AI 对话**：用 `@` 添加文档资料，用 `/` 使用快捷命令。支持 ChatGPT 订阅登录、Ollama 本地模型、OpenAI、Anthropic 和第三方兼容 API。回答中的引用可以重新打开本地原文，文件移动后可重新关联，也可查看发送时的原文片段。
 - **本地数据**：阅读恢复、最近文件、按文档隔离的翻译缓存、独立笔记及 Markdown 导出。
 
 ![PDFreader 翻译设置](docs/assets/settings.png)
 
 ## 安装与开始
 
-当前源码版本为 **2.2.4**，适用于 Windows 10/11 x64。[查看版本说明](docs/RELEASE_NOTES.md)。
+当前源码版本为 **2.2.5**，适用于 Windows 10/11 x64。[查看版本说明](docs/RELEASE_NOTES.md)。
 
-1. 在 [2.2.4 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.4) 下载 x64 的 `-setup.exe`，核对同版本 SHA256SUMS。
+1. 在 [2.2.5 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.5) 下载 x64 的 `-setup.exe`，核对同版本 SHA256SUMS。
 2. 运行安装程序。应用使用 Microsoft Edge WebView2 Runtime；已有运行时可离线阅读，缺失时安装程序需要联网下载安装运行时。日常使用无需 Node.js 或 Python。
 3. 点击“打开”选择文档，或通过“＋”新建 Markdown 和 TXT。PDF 也可从资源管理器的“打开方式”打开。
 4. 需要翻译时，在“设置 → 翻译配置”配置服务和密钥，保存后选择文字，按 Ctrl+Shift+Enter。
 5. 需要使用 ChatGPT 订阅对话时，进入「设置 → AI设置 → 模型服务」，选择「ChatGPT 订阅」并登录授权。
 
-已安装 2.2.3 及以上版本的用户可在「设置 → 应用更新」直接检查、下载并安装更新；更早版本请从发布页下载 2.2.4 安装包升级。
+已安装 2.2.3 及以上版本的用户可在「设置 → 应用更新」直接检查、下载并安装更新。更早版本可从发布页下载 2.2.5 安装包升级。
 
 安装包目前未做代码签名，Windows 可能显示未知发布者提示。只在确认下载来源与校验和后继续。翻译使用你配置的外部 API，费用与隐私规则由对应服务决定；自动翻译每次启动默认关闭。
 
@@ -66,7 +69,7 @@ npm run desktop:bundle
 
 安装包输出到 `src-tauri/target/release/bundle/nsis/`。阅读内核、Worker、图标、Markdown 与数学字体均随应用分发。开发、测试与许可再生成命令见 [CONTRIBUTING](CONTRIBUTING.md)。Windows CI 会运行本地检查并构建安装包，不调用付费 API，也不会自动发布正式版本。
 
-技术栈：Tauri 2 / Rust、React / TypeScript、固定版本 PDF.js、Fluent 20 Regular、CodeMirror 6、Markdown / KaTeX。当前仅承诺 Windows x64；未提供 OCR、全文翻译、云同步、复杂 PDF 结构编辑或完整上次标签会话恢复。
+技术栈：Tauri 2 / Rust、React / TypeScript、固定版本 PDF.js、Fluent 20 Regular、CodeMirror 6、Markdown / KaTeX。应用面向 Windows x64。OCR 支持手动识别当前页。
 
 ## 开源与来源
 

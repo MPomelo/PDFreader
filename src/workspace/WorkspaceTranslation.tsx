@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PdfTab } from '../reader/DocumentPane';
-import { TranslationView, type TranslationSnapshot } from '../translation/TranslationView';
+import { TranslationView, type TranslationExcerpt, type TranslationSnapshot } from '../translation/TranslationView';
 
 type SourceRecord = Pick<PdfTab, 'id' | 'name' | 'fingerprint' | 'state'>;
 
 export function WorkspaceTranslation({ sourceId, pdfs, visible, focusedPdf, automatic, signal, showMetadata, showOriginal,
   onSettings, disabled }: {
   sourceId: string; pdfs: PdfTab[]; visible: boolean; focusedPdf: string; automatic: boolean;
-  signal?: { pdf: string; count: number }; showMetadata: boolean; showOriginal: boolean;
+  signal?: { pdf: string; count: number; excerpt?: TranslationExcerpt }; showMetadata: boolean; showOriginal: boolean;
   onSettings: () => void; disabled: boolean;
 }) {
   // 按文档 ID 在内存 Map 中缓存上次译文与选区快照，避免挂载多个隐藏译文实例
@@ -58,6 +58,7 @@ export function WorkspaceTranslation({ sourceId, pdfs, visible, focusedPdf, auto
         showMetadata={showMetadata}
         showOriginal={showOriginal}
         translateSignal={signal?.pdf === activeSource.id ? signal.count : 0}
+        translateExcerpt={signal?.pdf === activeSource.id ? signal.excerpt : undefined}
         isSignalConsumed={isSignalConsumed}
         onSignalConsumed={markSignalConsumed}
         sourceClosed={sourceClosed}

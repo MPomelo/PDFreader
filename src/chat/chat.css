@@ -63,3 +63,10 @@
 .chatgpt-welcome { width: min(420px, calc(100vw - 32px)); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 18px; }
 .chatgpt-welcome h3 { margin-top: 0; }
 .chatgpt-welcome::backdrop { background: #0006; }
+.unsaved-dialog.chat-source-dialog { width: min(560px, calc(100% - 32px)); }
+.chat-source-name { overflow-wrap: anywhere; }
+.chat-source-dialog textarea { display: block; width: 100%; height: min(220px, 32vh); font: inherit; resize: vertical; }
+.chat-save-status, .chat-route-notice { padding: 6px 8px; overflow-wrap: anywhere; }
+.chat-save-status p, .chat-route-notice p { margin: 0 0 4px; }
+.chat-save-status button { margin: 0 6px 4px 0; }
+.chat-route-notice { background: var(--surface); border: 1px solid var(--border); color: var(--muted); font-size: var(--ui-compact-font-size); }

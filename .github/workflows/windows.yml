@@ -21,6 +21,7 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm run audit:public
+      - run: npm run test:pdfjs-replay
       - run: python -m pip install pypdf Pillow
       - name: Install independent PDF renderer
         shell: pwsh
@@ -46,6 +47,12 @@ jobs:
       - run: npm run desktop:bundle
       - run: npm run test:link-preview
       - run: npm run test:text-browser
+      - name: Verify desktop OCR, crash recovery and citation reopening
+        timeout-minutes: 6
+        run: npm run test:integrated-workspace
+      - name: Verify Windows upgrade and local data migration
+        timeout-minutes: 6
+        run: npm run test:windows-upgrade
       - name: Smoke-test Windows installer
         timeout-minutes: 4
         shell: pwsh

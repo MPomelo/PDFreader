@@ -37,7 +37,10 @@ try {
     let next = 0;
     const markdown = 'C:/samples/例子.markdown';
     const legacy = 'C:/samples/旧文本.txt';
+    const draftPath = 'C:/samples/恢复测试.txt';
     disk.set(markdown, { name: '例子.markdown', path: markdown, revision: 'source', encoding: 'UTF-8', bom: false, content: source, assetsDir: '例子.assets' });
+    disk.set(draftPath, { name: '恢复测试.txt', path: draftPath, revision: sessionStorage.getItem('fixture-disk-revision') ?? 'original', encoding: 'UTF-8', bom: true,
+      content: sessionStorage.getItem('fixture-disk-content') ?? '磁盘原稿\r\n第二行', assetsDir: '恢复测试.assets' });
     window.fixture = { disk, nextOpen: [markdown], nextSave: '', saved, emit: (event, payload) => events.get(event)?.({ payload }) };
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
@@ -50,6 +53,26 @@ try {
           case 'local_read': return { version: 1, revision: 0, data: null };
           case 'local_write': return { version: 1, revision: 1, data: args.data };
           case 'startup_pdfs': return { paths: [], errors: [] };
+          case 'text_draft_list': return { drafts: Object.values(JSON.parse(sessionStorage.getItem('fixture-drafts') ?? '{}')).map(draft => draft.meta), unreadable: 0 };
+          case 'pdf_draft_list': return { drafts: [], unreadable: 0 };
+          case 'text_draft_read': return JSON.parse(sessionStorage.getItem('fixture-drafts'))[args.id];
+          case 'text_draft_reopen': {
+            const path = JSON.parse(sessionStorage.getItem('fixture-drafts'))[args.id].meta.path;
+            return disk.has(path) ? path : null;
+          }
+          case 'text_draft_store_asset': sessionStorage.setItem(`fixture-asset-${args.id}-${args.assetId}`, args.data); return;
+          case 'text_draft_read_asset': return Uint8Array.from(atob(sessionStorage.getItem(`fixture-asset-${args.id}-${args.assetId}`)), char => char.charCodeAt(0)).buffer;
+          case 'text_draft_write':
+          case 'text_draft_remove': {
+            const drafts = JSON.parse(sessionStorage.getItem('fixture-drafts') ?? '{}');
+            if (command === 'text_draft_write') drafts[args.draft.meta.id] = args.draft;
+            else {
+              for (const key of Object.keys(sessionStorage)) if (key.startsWith(`fixture-asset-${args.id}-`)) sessionStorage.removeItem(key);
+              delete drafts[args.id];
+            }
+            sessionStorage.setItem('fixture-drafts', JSON.stringify(drafts));
+            return;
+          }
           case 'choose_documents': return window.fixture.nextOpen;
           case 'read_text':
             if (args.path === legacy) return {
@@ -197,6 +220,67 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.saved.at(-1).attachments.length), 3);
   await tab('research-notes.pdf').click();
   await expect(page.getByRole('button', { name: '导出' })).toBeVisible();
+
+  const draftPath = 'C:/samples/恢复测试.txt';
+  const pendingDrafts = () => page.evaluate(() => Object.values(JSON.parse(sessionStorage.getItem('fixture-drafts') ?? '{}')));
+  const openDrafts = async () => {
+    await button('查看恢复草稿').click();
+    return page.getByRole('dialog', { name: '恢复文本草稿' });
+  };
+  await page.evaluate(path => { window.fixture.nextOpen = [path]; }, draftPath);
+  await button('打开').click();
+  await txt.press('Control+Home');
+  await page.keyboard.insertText('未保存的 TXT\n');
+  await expect.poll(async () => (await pendingDrafts()).find(draft => draft.meta.path === draftPath)?.source).toContain('未保存的 TXT');
+  await page.reload();
+  let recovery = await openDrafts();
+  await expect(recovery.getByLabel('草稿正文预览')).toHaveValue('未保存的 TXT\n磁盘原稿\n第二行');
+  await recovery.getByRole('button', { name: '恢复草稿', exact: true }).click();
+  await expect(txt).toContainText('未保存的 TXT');
+  assert.equal(await page.evaluate(path => window.fixture.disk.get(path).content, draftPath), '磁盘原稿\r\n第二行');
+  await txt.press('Control+s');
+  await expect.poll(async () => (await pendingDrafts()).length).toBe(0);
+  assert.equal(await page.evaluate(() => window.fixture.saved.at(-1).bom), true);
+
+  await txt.press('Control+Home');
+  await page.keyboard.insertText('外部冲突草稿\n');
+  await expect.poll(async () => (await pendingDrafts())[0]?.source).toContain('外部冲突草稿');
+  await newTab('Markdown');
+  await button('左右分栏').click();
+  await md.evaluate((element, png) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], '恢复图片.png', { type: 'image/png' }));
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, png);
+  await expect.poll(async () => (await pendingDrafts()).find(draft => !draft.meta.path)?.meta.assets.length).toBe(1);
+  await page.evaluate(() => {
+    sessionStorage.setItem('fixture-disk-revision', 'external');
+    sessionStorage.setItem('fixture-disk-content', '外部编辑');
+  });
+  await page.reload();
+  recovery = await openDrafts();
+  const originalDraft = (await pendingDrafts()).find(draft => draft.meta.path === draftPath);
+  await recovery.getByLabel('选择草稿').selectOption(originalDraft.meta.id);
+  await expect(recovery.getByLabel('草稿正文预览')).toHaveValue(/外部冲突草稿/);
+  await recovery.getByRole('button', { name: '恢复草稿', exact: true }).click();
+  await expect(tab('恢复测试（恢复）.txt')).toBeVisible();
+  await selectSave(draftPath);
+  await txt.press('Control+s');
+  await expect(page.locator('.error').filter({ hasText: '选择其他路径' })).toBeVisible();
+  assert.equal(await page.evaluate(path => window.fixture.disk.get(path).content, draftPath), '外部编辑');
+  await selectSave('C:/copies/恢复测试.txt');
+  await txt.press('Control+s');
+  await expect.poll(async () => (await pendingDrafts()).length).toBe(1);
+  await expect(tab('恢复测试.txt')).toBeVisible();
+
+  recovery = await openDrafts();
+  await expect(recovery.getByText('包含 1 张未保存的图片。')).toBeVisible();
+  await recovery.getByRole('button', { name: '恢复草稿', exact: true }).click();
+  await expect(preview.getByRole('img', { name: '恢复图片' })).toBeVisible();
+  await selectSave('C:/copies/恢复笔记.md');
+  await md.press('Control+s');
+  await expect(md).toContainText('恢复笔记.assets/恢复图片.png');
+  await expect.poll(async () => (await pendingDrafts()).length).toBe(0);
   assert.deepEqual(errors, []);
   console.log('Text workspace browser checks passed (mocked native file IPC, real CodeMirror, Markdown and PDF.js).');
 } finally {

@@ -4,22 +4,22 @@ import {
   Add16Regular, ArrowClockwise16Regular, ArrowDownload16Regular, ChevronDown16Regular,
   ChevronLeft16Regular, Copy16Regular, Delete16Regular, Dismiss16Regular, History16Regular,
 } from '@fluentui/react-icons';
-import { repository } from '../local/repository';
 import { APP_EVENTS, onAppEvent } from '../local/events';
 import { MarkdownRenderer } from '../translation/MarkdownRenderer';
 import { chatApi, type SavedApiProfile } from './chat-api';
 import {
   activeAccount, openChatGptUsage, readChatGptModels, readChatGptStatus, selectChatGptModel, type ChatGptCatalog,
 } from './chatgpt';
-import { chatMessages, conversationName, defaultChat, materialMarker, providerName, providers, turnProviderName, type ChatCommand, type Conversation, type Material, type MaterialMode, type Provider, type Turn } from './model';
+import { defaultChat, materialMarker, providerName, providers, turnProviderName, type ChatCommand, type ConversationSummary, type Material, type MaterialMode, type MaterialSource, type Provider, type Turn } from './model';
+import { materialLimit, otherRouteTurns, planChatContext, routeKey } from './context';
+import { chatHistory } from './history';
 import './chat.css';
 
 export type { Material } from './model';
 type Chunk = { requestId: string; sessionId: string; sequence: number; text: string };
 type Result = { text: string; model: string; usage: Record<string, number> | null };
 type DocumentChoice = { id: string; name: string; kind: string };
-const contextLimit = 192000;
-const materialLimit = 32000;
+export type StopChat = (closing?: boolean) => Promise<void>;
 
 function markdownExport(turns: Turn[]) {
   return '# PDFreader 对话\n\n' + turns.map(turn => {
@@ -32,8 +32,8 @@ function markdownExport(turns: Turn[]) {
 export function ChatPane({ id, visible, incoming, onReceive, onTemporary, documents, getMaterial, onLocate, onOpenHistory, onDeleteHistory, onNew, onSettings, clearRevision, stopRegistration }: {
   id: string; visible: boolean; incoming?: Material[]; onReceive: () => void; onTemporary: (temporary: boolean) => void;
   documents: DocumentChoice[]; getMaterial: (id: string, mode: MaterialMode) => Promise<Material>;
-  onLocate: (material: Material) => Promise<void>; onOpenHistory: (conversation: Conversation) => void;
-  onDeleteHistory: (id: string) => Promise<void>; clearRevision: number; stopRegistration: (id: string, stop: (() => Promise<void>) | null) => void;
+  onLocate: (id: string, material: Material, remember: (source: MaterialSource) => void) => Promise<void>; onOpenHistory: (conversation: ConversationSummary) => void;
+  onDeleteHistory: (id: string) => Promise<void>; clearRevision: number; stopRegistration: (id: string, stop: StopChat | null) => void;
   onNew: () => void; onSettings: (provider: Provider) => void;
 }) {
   const [preferences, setPreferences] = useState(defaultChat().preferences);
@@ -63,17 +63,28 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
   const alive = useRef(true);
   const [temporary, setTemporary] = useState(false), temp = useRef(false);
   const [message, setMessage] = useState('');
-  const [history, setHistory] = useState<Conversation[]>([]);
+  const [history, setHistory] = useState<ConversationSummary[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [clearing, setClearing] = useState(false);
+  const [approvedRoute, setApprovedRoute] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState('');
+  const saveFailed = useRef(false);
+  const saveAttempt = useRef(0);
+  const allowUnsavedClose = useRef(false);
   const busy = turns.at(-1)?.state === 'streaming';
   const canSend = !!(draft.trim() || command);
   const selectedGpt = provider === 'chatgpt' ? selectChatGptModel(catalog, model) : undefined;
   const apiProfile = apiProfiles.find(profile => profile.id === apiProfileId);
   const apiModel = apiProfile ? model.trim() || apiProfile.model : '';
   const displayedModel = provider === 'chatgpt' ? selectedGpt?.name : provider === 'compatible' ? apiModel : model;
+  const destination = { provider, chatgptAccount: catalog?.accountId, apiProfileId: apiProfile?.id,
+    apiProfileRoute: apiProfile?.route, ollamaPort: preferences.ollamaPort };
+  const destinationKey = routeKey(destination);
+  const foreignTurns = otherRouteTurns(turns, destination);
   const matchingDocuments = documents.filter(document => document.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const matchingCommands = preferences.commands.filter(item => item.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const references = new Map(turns.flatMap(turn => turn.materials).map(material => [materialMarker(material), material]));
@@ -84,9 +95,32 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
 
   function update(next: Turn[]) { turnsRef.current = next; if (alive.current) setTurns(next); }
   async function persist(next = turnsRef.current) {
-    if (temp.current || !next.length) return;
-    try { await repository.saveConversation({ id, turns: next, updated: new Date().toISOString() }); }
-    catch (error) { if (alive.current) setMessage(String(error)); }
+    if (temp.current || !next.length) return true;
+    const attempt = ++saveAttempt.current;
+    try {
+      await chatHistory.save({ id, turns: next, updated: new Date().toISOString() });
+      if (attempt === saveAttempt.current) {
+        saveFailed.current = false;
+        if (alive.current) setSaveError('');
+      }
+      return true;
+    } catch (error) {
+      if (attempt === saveAttempt.current) {
+        saveFailed.current = true;
+        if (alive.current) setSaveError(String(error));
+      }
+      return false;
+    }
+  }
+  function locate(material: Material) {
+    void onLocate(id, material, source => {
+      if (!alive.current || !turnsRef.current.some(turn => turn.materials.some(item => item.id === material.id))) return;
+      const next = turnsRef.current.map(turn => ({ ...turn,
+        materials: turn.materials.map(item => item.id === material.id ? { ...item, source } : item),
+      }));
+      update(next);
+      void persist(next);
+    }).catch(error => setMessage(String(error)));
   }
   async function cancel() {
     const requestId = pending.current;
@@ -96,25 +130,37 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
     update(next);
     await Promise.all([invoke('api_cancel', { requestId }).catch(() => {}), persist(next)]);
   }
-  const stop = useRef(cancel); stop.current = cancel;
+  const stop = useRef<StopChat>(cancel);
+  stop.current = async closing => {
+    await cancel();
+    if (!closing) return;
+    await chatHistory.flush();
+    if (saveFailed.current && !allowUnsavedClose.current && !await persist()) {
+      throw Error('本次对话仍未保存。请在对话中重试保存、导出，或选择关闭时放弃未保存内容。');
+    }
+  };
   useLayoutEffect(() => {
     if (followReply.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [turns]);
   useEffect(() => {
     alive.current = true;
-    stopRegistration(id, () => stop.current());
-    void repository.chat().then(data => {
+    stopRegistration(id, closing => stop.current(closing));
+    void Promise.allSettled([chatHistory.read(id), chatHistory.preferences()]).then(([conversation, savedPreferences]) => {
       if (!alive.current) return;
-      const initial = data.conversations.find(item => item.id === id);
+      const initial = conversation.status === 'fulfilled' ? conversation.value : null;
+      const preferences = savedPreferences.status === 'fulfilled' ? savedPreferences.value : defaultChat().preferences;
+      setLoadError(conversation.status === 'rejected' ? String(conversation.reason) : '');
+      if (savedPreferences.status === 'rejected' && conversation.status === 'fulfilled') setMessage(String(savedPreferences.reason));
       const restored = (initial?.turns ?? []).map(turn => turn.state === 'streaming' ? { ...turn, state: 'stopped' as const } : turn);
       update(restored);
       const last = restored.at(-1);
-      const defaultProvider = last?.provider ?? data.preferences.provider;
-      setPreferences(data.preferences); setProvider(defaultProvider);
-      setModel(last?.model || data.preferences.models[defaultProvider]);
-      setApiProfileId(last?.apiProfileId ?? data.preferences.apiProfileId);
-    }).catch(error => setMessage(String(error))).finally(() => { if (alive.current) setReady(true); });
-    const refresh = () => { void repository.chat().then(({ preferences }) => {
+      const defaultProvider = last?.provider ?? preferences.provider;
+      setPreferences(preferences); setProvider(defaultProvider);
+      setModel(last?.model || preferences.models[defaultProvider]);
+      setApiProfileId(last?.apiProfileId ?? preferences.apiProfileId);
+      setReady(conversation.status === 'fulfilled');
+    });
+    const refresh = () => { void chatHistory.preferences().then(preferences => {
       if (!alive.current) return;
       setPreferences(preferences);
       if (!turnsRef.current.length && !chosenModel.current) {
@@ -129,8 +175,10 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
       stopRegistration(id, null);
       stopPreferences();
       void stop.current();
+      if (temp.current) void chatHistory.releaseTemporarySources(id).catch(() => {});
     };
-  }, [id]);
+  }, [id, loadAttempt]);
+  useEffect(() => setApprovedRoute(null), [destinationKey]);
   useEffect(() => {
     if (provider !== 'chatgpt' || !visible || !isTauri()) return;
     let current = true;
@@ -176,6 +224,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
   useEffect(() => {
     if (clearedAt.current === clearRevision) return;
     clearedAt.current = clearRevision;
+    saveAttempt.current++; saveFailed.current = false; allowUnsavedClose.current = false; setSaveError('');
     update([]); setHistory([]); setMaterials([]); setDraft(''); setCommand(null); setPicker(null);
   }, [clearRevision]);
   useEffect(() => {
@@ -184,20 +233,19 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
     onReceive();
   }, [incoming]);
 
-  async function run(turn: Turn, previous: Turn[]) {
+  async function run(turn: Turn, previous: Turn[], shareAcrossRoutes = false) {
     if (pending.current || !ready) return;
     setMessage('');
     if (!isTauri()) { setMessage('请在 Windows 桌面应用发送 AI 请求。'); return; }
-    const messages = chatMessages(previous, turn);
-    const size = new TextEncoder().encode(messages.map(item => item.text).join('')).length;
-    if (turn.materials.length > 32 || turn.materials.some(item => new TextEncoder().encode(item.text).length > materialLimit) ||
-      size > contextLimit || messages.length > 161 || previous.length >= 100) {
-      setMessage('材料或对话超出容量上限。请删除材料、缩小选区或打开新对话。');
+    const context = planChatContext(previous, turn, shareAcrossRoutes);
+    if (!context) {
+      setMessage('本次问题和资料超出容量上限。请缩短问题、移除资料或缩小选区。');
       return;
     }
     if (!turn.model.trim()) { setMessage('请填写模型名称。'); return; }
     const requestId = crypto.randomUUID();
-    const next = [...previous, turn];
+    const next = [...previous, { ...turn, context: context.usage }];
+    allowUnsavedClose.current = false;
     followReply.current = true;
     pending.current = requestId;
     update(next);
@@ -211,7 +259,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
     });
     try {
       const result = await invoke<Result>('chat_request', { request: {
-        requestId, sessionId: id, provider: turn.provider, model: turn.model, prompt: preferences.prompt, messages,
+        requestId, sessionId: id, provider: turn.provider, model: turn.model, prompt: preferences.prompt, messages: context.messages,
         ollamaPort: turn.provider === 'ollama' ? turn.ollamaPort ?? preferences.ollamaPort : undefined,
         chatgptAccount: turn.provider === 'chatgpt' ? turn.chatgptAccount : undefined,
         apiProfileId: turn.apiProfileId,
@@ -247,8 +295,8 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
       apiProfileRoute: provider === 'compatible' ? apiProfile?.route : undefined,
       apiProfileName: provider === 'compatible' ? apiProfile?.name : undefined,
       chatgptAccount: provider === 'chatgpt' ? catalog?.accountId : undefined,
-      ollamaPort: provider === 'ollama' ? preferences.ollamaPort : undefined }, turnsRef.current);
-    if (pending.current) { setDraft(''); setMaterials([]); setCommand(null); setPicker(null); }
+      ollamaPort: provider === 'ollama' ? preferences.ollamaPort : undefined }, turnsRef.current, approvedRoute === destinationKey);
+    if (pending.current) { setDraft(''); setMaterials([]); setCommand(null); setPicker(null); setApprovedRoute(null); }
   }
   function editDraft(value: string) {
     setDraft(value);
@@ -284,7 +332,10 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
   async function toggleTemporary(value: boolean) {
     setClearing(true);
     try {
-      if (value) await repository.deleteConversations([id]);
+      if (value) {
+        await chatHistory.delete([id], true);
+        saveAttempt.current++; saveFailed.current = false; allowUnsavedClose.current = false; setSaveError('');
+      }
       temp.current = value; setTemporary(value); onTemporary(value);
       if (!value) await persist();
     } catch (error) { setMessage(String(error)); }
@@ -292,7 +343,9 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
   }
   async function list() {
     try {
-      setHistory((await repository.chat()).conversations);
+      const { entries, unreadable } = await chatHistory.list();
+      setHistory(entries);
+      if (unreadable) setMessage(`有 ${unreadable} 份对话摘要无法读取，原文件已保留。`);
       setConfirmDeleteId('');
       setShowHistory(!showHistory);
     } catch (error) { setMessage(String(error)); }
@@ -320,7 +373,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
     </div>
     {showHistory && <ul className="chat-history">
       {history.length ? history.map(conversation => {
-        const title = conversationName(conversation);
+        const title = conversation.title;
         const confirming = confirmDeleteId === conversation.id;
         return <li className="chat-history-item" key={conversation.id}>
           <button type="button" className="chat-history-open" title={title} onClick={() => { onOpenHistory(conversation); setConfirmDeleteId(''); setShowHistory(false); }}>
@@ -353,8 +406,15 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
           <p className="chat-question">{turn.prompt}</p>
           {turn.materials.map(item => <details key={item.id}><summary>{item.name}</summary><p className="selection">{item.text}</p></details>)}
           <div className="chat-model">{turnProviderName(turn)} · {turn.model} {turn.state === 'stopped' && '· 已停止'}</div>
+          {turn.context && (turn.context.omittedForSize > 0 || turn.context.omittedForRoute > 0 || turn.context.sharedAcrossRoutes > 0) &&
+            <p className="chat-model">{[
+              `携带 ${turn.context.sent} 轮历史`,
+              turn.context.omittedForSize > 0 && `${turn.context.omittedForSize} 轮因容量限制留在本机`,
+              turn.context.omittedForRoute > 0 && `${turn.context.omittedForRoute} 轮来自其他服务，留在本机`,
+              turn.context.sharedAcrossRoutes > 0 && `其中 ${turn.context.sharedAcrossRoutes} 轮来自其他服务`,
+            ].filter(Boolean).join(' · ')}</p>}
           {turn.text && <MarkdownRenderer source={turn.text} pending={turn.state === 'streaming'} referenceMarkers={cited.map(materialMarker).join(' ')} />}
-          {cited.map((item, position) => <button type="button" className="chat-citation" key={item.id} onClick={() => { void onLocate(item).catch(error => setMessage(String(error))); }}>
+          {cited.map((item, position) => <button type="button" className="chat-citation" key={item.id} onClick={() => locate(item)}>
             <span aria-hidden="true">[{position + 1}]</span> 定位原文 · {item.name}{item.page ? ' · 第 ' + item.page + ' 页' : item.line ? ' · 第 ' + item.line + ' 行' : ''}</button>)}
           {turn.usage && <p className="chat-model">输入 {turn.usage.input_tokens ?? '—'} · 输出 {turn.usage.output_tokens ?? '—'} tokens</p>}
           {turn.error && <p className="panel-error" role="alert">{turn.error}</p>}
@@ -409,6 +469,23 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
         </>}
       </div>}
       {message && <p className="chat-notice" role="status">{message}</p>}
+      {loadError && <div className="chat-notice chat-save-status" role="alert">
+        <p>无法读取对话。{loadError}</p>
+        <button type="button" className="btn-secondary" onClick={() => { setLoadError(''); setLoadAttempt(value => value + 1); }}>重试读取对话</button>
+      </div>}
+      {saveError && <div className="chat-notice chat-save-status" role="alert">
+        <p>对话保存失败，当前内容仍在这个标签中。{saveError}</p>
+        <button type="button" className="btn-secondary" disabled={busy} onClick={() => { void persist(); }}>重试保存对话</button>
+        <button type="button" className="btn-secondary" disabled={busy || allowUnsavedClose.current} onClick={() => {
+          allowUnsavedClose.current = true;
+          setSaveError(value => value + ' 已允许关闭时放弃未保存内容。');
+        }}>关闭时放弃未保存内容</button>
+      </div>}
+      {foreignTurns > 0 && !busy && <div className="chat-route-notice">
+        <p>有 {foreignTurns} 轮历史来自其他服务、账户或配置。默认留在本机。</p>
+        <label><input type="checkbox" checked={approvedRoute === destinationKey}
+          onChange={event => setApprovedRoute(event.target.checked ? destinationKey : null)} />本次也允许发送这些历史中的问题、回复和附加片段</label>
+      </div>}
       {provider === 'chatgpt' && catalogError && !message && <p className="chat-notice" role="status">{catalogError}</p>}
       {provider === 'compatible' && apiError && !message && <p className="chat-notice" role="status">{apiError}</p>}
       {!!materials.length && <ul className="chat-materials">{materials.map(item => <li key={item.id}><details><summary>

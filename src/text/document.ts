@@ -24,6 +24,7 @@ export interface TextTab {
   assetsDir: string;
   staged: Record<string, File>;
   handle?: FileSystemFileHandle;
+  recoveryCopy?: { path: string; revision: string; sourceAvailable: boolean };
 }
 
 export interface OpenedText {
@@ -71,7 +72,11 @@ export function openedTextTab(kind: TextKind, file: OpenedText): TextTab {
 }
 
 export function textDirty(tab: TextTab) {
-  return tab.source !== tab.savedSource || tab.encoding !== tab.savedEncoding || tab.bom !== tab.savedBom;
+  return !!tab.recoveryCopy || tab.source !== tab.savedSource || tab.encoding !== tab.savedEncoding || tab.bom !== tab.savedBom;
+}
+
+export function attachmentSource(tab: TextTab) {
+  return tab.path || (tab.recoveryCopy?.sourceAvailable ? tab.recoveryCopy.path : '');
 }
 
 export function openNativeText(path: string, encoding?: TextEncoding) {

@@ -24,7 +24,19 @@ pub fn atomic_export(target: &Path, bytes: &[u8]) -> Result<(), String> {
     atomic_write_checked(target, bytes, || Ok(()))
 }
 
+pub fn choose_pdf_export(bytes: &[u8], name: &str, originals: &[PathBuf]) -> Result<Option<String>, String> {
+    let Some(path) = rfd::FileDialog::new().set_title("导出带批注的 PDF（保留原件）")
+        .add_filter("PDF", &["pdf"]).set_file_name(name).save_file() else { return Ok(None); };
+    let target = export_target(&path, originals)?;
+    atomic_export(&target, bytes)?;
+    Ok(Some(target.to_string_lossy().into_owned()))
+}
+
 pub fn atomic_write_checked(target: &Path, bytes: &[u8], check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    atomic_write_parts(target, &[bytes], check)
+}
+
+pub fn atomic_write_parts(target: &Path, parts: &[&[u8]], check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let parent = target.parent().ok_or("保存目录无效")?;
     let mut temporary = None;
     for _ in 0..100 {
@@ -38,7 +50,7 @@ pub fn atomic_write_checked(target: &Path, bytes: &[u8], check: impl FnOnce() ->
     }
     let (path, mut file) = temporary.ok_or("无法创建唯一的导出临时文件")?;
     let result = (|| {
-        let write = file.write_all(bytes).and_then(|()| file.sync_all());
+        let write = parts.iter().try_for_each(|bytes| file.write_all(bytes)).and_then(|()| file.sync_all());
         drop(file);
         write.map_err(|error| format!("写入失败，修改仍未保存：{error}"))?;
         check()?;

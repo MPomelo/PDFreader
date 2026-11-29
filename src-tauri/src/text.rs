@@ -208,7 +208,7 @@ pub fn image_mime(path: &Path) -> Option<&'static str> {
     }
 }
 
-fn single_name(value: &str) -> Result<&Path, String> {
+pub(crate) fn single_name(value: &str) -> Result<&Path, String> {
     let path = Path::new(value);
     if value.contains(['/', '\\', ':', '\0']) || !matches!(path.components().next(), Some(Component::Normal(_))) || image_mime(path).is_none() {
         return Err("图片文件名或格式无效".into());
@@ -276,7 +276,7 @@ impl Drop for AssetWrites {
     }
 }
 
-fn attachment_bytes(data: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn attachment_bytes(data: &str) -> Result<Vec<u8>, String> {
     if data.len() > IMAGE_LIMIT.div_ceil(3) * 4 {
         return Err("图片超过 16 MiB".into());
     }

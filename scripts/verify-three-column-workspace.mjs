@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
@@ -10,6 +11,11 @@ const { version: appVersion } = JSON.parse(await readFile('package.json', 'utf8'
 const [major, minor, patch] = appVersion.split('.').map(Number);
 const nextVersion = `${major}.${minor}.${patch + 1}`;
 const pdf = (await readFile('docs/assets/research-notes.pdf')).toString('base64');
+const otherPdf = (await readFile('docs/assets/reading-workflow.pdf')).toString('base64');
+const movedPdfPath = 'C:/fixtures/relocated.pdf';
+const otherPdfPath = 'C:/fixtures/different.pdf';
+const shiftedPath = 'C:/fixtures/shifted.txt';
+const ambiguousPath = 'C:/fixtures/ambiguous.txt';
 const server = await createServer({ cacheDir: 'node_modules/.vite/three-column', server: { port: 0 } });
 await server.listen();
 const browser = await chromium.launch(process.env.PDFREADER_CHROMIUM
@@ -19,13 +25,15 @@ try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 875 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(({ pdf, pdfPath, markdownPath, textPath, appVersion, nextVersion }) => {
+  await page.addInitScript(({ pdf, pdfPath, otherPdf, otherPdfPath, markdownPath, textPath, shiftedPath, ambiguousPath, appVersion, nextVersion }) => {
     if (window !== window.top) return;
     const callbacks = new Map();
     let lastCallback = 1;
     const files = {
       [markdownPath]: { name: 'notes.md', path: markdownPath, revision: '1', encoding: 'UTF-8', bom: false, content: '# Notes', assetsDir: 'notes.assets' },
       [textPath]: { name: 'notes.txt', path: textPath, revision: '1', encoding: 'UTF-8', bom: true, content: 'original\r\nsecond', assetsDir: 'notes.assets' },
+      [shiftedPath]: { name: 'shifted.txt', path: shiftedPath, revision: '2'.repeat(64), encoding: 'UTF-8', bom: false, content: 'added\r\nlines\r\nneedle from last week\r\nend', assetsDir: 'shifted.assets' },
+      [ambiguousPath]: { name: 'ambiguous.txt', path: ambiguousPath, revision: '3'.repeat(64), encoding: 'UTF-8', bom: false, content: 'needle from last week\r\nneedle from last week', assetsDir: 'ambiguous.assets' },
     };
     window.qa = { open: [pdfPath], requests: [], cancels: [], writes: [], translations: [] };
     window.qa.chatgpt = { activeId: null, accounts: [], signingIn: false };
@@ -34,6 +42,14 @@ try {
     const update = { currentVersion: appVersion, available: null, downloaded: false, busy: false, downloading: false };
     const apiKeys = new Set();
     const routeError = '此 API 配置的地址或鉴权方式已变更。请确认后重新发送。';
+    const chatState = () => {
+      const saved = localStorage.getItem('test-chat-v2');
+      if (saved) return JSON.parse(saved);
+      const legacy = JSON.parse(localStorage.getItem('test-chat') ?? 'null')?.data;
+      const migrated = { preferences: legacy?.preferences ?? null, conversations: legacy?.conversations ?? [] };
+      localStorage.setItem('test-chat-v2', JSON.stringify(migrated));
+      return migrated;
+    };
     const apiProfile = (id, route) => {
       const profile = window.qa.chatApiProfiles.find(item => item.id === id && item.route === route);
       if (!profile) throw Error(routeError);
@@ -62,10 +78,20 @@ try {
           }
           case 'update_install': window.qa.updateInstalls++; return;
           case 'startup_pdfs': return { paths: [], errors: [] };
+          case 'text_draft_list': return { drafts: [], unreadable: 0 };
+          case 'pdf_draft_list': return { drafts: [], unreadable: 0 };
+          case 'text_draft_write':
+          case 'text_draft_remove': return;
           case 'choose_documents': return window.qa.open;
+          case 'choose_pdf': return window.qa.open[0] ?? null;
+          case 'reopen_pdf':
+          case 'reopen_chat_source':
+            if (args.path === pdfPath && localStorage.getItem('test-pdf-moved')) throw Error('原文已移动或无法读取，请重新选择文件。');
+            window.qa.reopened = [...(window.qa.reopened ?? []), args.path];
+            return args.path;
           case 'reopen_workspace_document': return args.path;
-          case 'resolve_pdf_meta': return { name: 'paper.pdf', path: pdfPath };
-          case 'read_pdf_bytes': return Uint8Array.from(atob(pdf), char => char.charCodeAt(0)).buffer;
+          case 'resolve_pdf_meta': return { name: args.path.split('/').at(-1), path: args.path };
+          case 'read_pdf_bytes': return Uint8Array.from(atob(args.path === otherPdfPath ? otherPdf : pdf), char => char.charCodeAt(0)).buffer;
           case 'read_pdf': return { name: 'paper.pdf', path: pdfPath, bytes: Array.from(atob(pdf), char => char.charCodeAt(0)) };
           case 'native_page_layout': return null;
           case 'read_text': return files[args.path];
@@ -75,6 +101,25 @@ try {
             localStorage.setItem('test-' + args.kind, JSON.stringify(record));
             return record;
           }
+          case 'chat_history_preferences': return chatState().preferences;
+          case 'chat_history_save_preferences': {
+            localStorage.setItem('test-chat-v2', JSON.stringify({ ...chatState(), preferences: args.preferences })); return;
+          }
+          case 'chat_history_read': return chatState().conversations.find(item => item.id === args.id) ?? null;
+          case 'chat_history_list': return { entries: chatState().conversations.map(item => ({ id: item.id, updated: item.updated,
+            title: item.turns[0]?.prompt.trim().replace(/\s+/g, ' ').slice(0, 55) || 'AI 对话' })), unreadable: 0 };
+          case 'chat_history_save': {
+            if (window.qa.failHistorySave) throw Error('fixture storage unavailable');
+            const chat = chatState();
+            chat.conversations = [args.conversation, ...chat.conversations.filter(item => item.id !== args.conversation.id)];
+            localStorage.setItem('test-chat-v2', JSON.stringify(chat)); return;
+          }
+          case 'chat_history_delete': {
+            const chat = chatState();
+            chat.conversations = args.ids ? chat.conversations.filter(item => !args.ids.includes(item.id)) : [];
+            localStorage.setItem('test-chat-v2', JSON.stringify(chat)); return;
+          }
+          case 'chat_history_release_sources': return;
           case 'save_text': {
             const request = args.request;
             window.qa.writes.push(request);
@@ -166,7 +211,7 @@ try {
         }
       },
     };
-  }, { pdf, pdfPath, markdownPath, textPath, appVersion, nextVersion });
+  }, { pdf, pdfPath, otherPdf, otherPdfPath, markdownPath, textPath, shiftedPath, ambiguousPath, appVersion, nextVersion });
 
   await page.goto(server.resolvedUrls.local[0]);
   const button = (name, locator = page) => locator.getByRole('button', { name, exact: true });
@@ -392,7 +437,8 @@ try {
     const savedChat = workspace?.resources.find(resource => resource.kind === 'chat');
     return !!savedChat && workspace.order.lower.includes(savedChat.id);
   })).toBe(true);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-chat'))?.data.conversations[0]?.turns[0]?.state)).toBe('complete');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-chat-v2'))?.conversations[0]?.turns[0]?.state)).toBe('complete');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-chat-v2'))?.conversations[0]?.turns[0]?.materials[0]?.source?.path)).toBe(pdfPath);
   await page.reload();
   await expect(page.getByRole('tablist', { name: '右栏标签' }).getByRole('tab', { name: 'paper.pdf' })).toBeVisible();
   await expect(page.getByRole('tablist', { name: '下栏标签' }).getByRole('tab', { name: 'AI 对话' })).toBeVisible();
@@ -530,6 +576,116 @@ try {
   await button('退出并安装', chatSettings).click();
   await button('放弃修改', pendingDocument).click();
   await expect.poll(() => page.evaluate(() => window.qa.updateInstalls)).toBe(1);
+
+  const chatId = '11111111-1111-4111-8111-111111111111';
+  const pdfMaterial = { id: '22222222-2222-4222-8222-222222222222', documentId: 'closed-pdf', name: 'paper.pdf', text: '保存时的 PDF 片段', page: 1,
+    fingerprint: createHash('sha256').update(Buffer.from(pdf, 'base64')).digest('hex'), source: { kind: 'pdf', path: pdfPath } };
+  const shiftedMaterial = { id: '33333333-3333-4333-8333-333333333333', documentId: 'closed-text', name: 'shifted.txt', text: 'needle from last week', line: 1,
+    source: { kind: 'txt', path: shiftedPath, revision: '1'.repeat(64), encoding: 'UTF-8', offset: 0 } };
+  const legacyMaterial = { id: '44444444-4444-4444-8444-444444444444', documentId: 'legacy-text', name: 'notes.txt', text: 'needle from last week', line: 1 };
+  const markdownMaterial = { id: '55555555-5555-4555-8555-555555555555', documentId: 'closed-markdown', name: 'notes.md', text: 'Notes', line: 1,
+    source: { kind: 'markdown', path: markdownPath, encoding: 'UTF-8' } };
+  await page.evaluate(async ({ chatId, materials }) => {
+    const { defaultChat } = await import('/src/chat/model.ts');
+    const links = materials.map(material => `[[M${material.id.replaceAll('-', '')}]]`).join(' ');
+    const chat = { ...defaultChat(), conversations: [{ id: chatId, updated: '2026-01-01', turns: [{ id: 'fixture-turn', prompt: '历史对话', materials,
+      provider: 'openai', model: 'fixture', text: links, state: 'complete' }] }] };
+    localStorage.setItem('test-chat', JSON.stringify({ version: 1, revision: 1, data: chat }));
+    localStorage.removeItem('test-chat-v2');
+    const state = JSON.parse(localStorage.getItem('test-state'));
+    state.data.recents = [];
+    state.data.workspace = { version: 1, focus: 'right', order: { upper: [], lower: [], right: [chatId] }, selected: { upper: '', lower: '', right: chatId },
+      collapsed: { upper: false, lower: false, right: false }, lowerShare: 0.5, rightShare: 0.4, resources: [{ id: chatId, kind: 'chat', name: 'AI 对话' }] };
+    localStorage.setItem('test-state', JSON.stringify(state));
+  }, { chatId, materials: [pdfMaterial, shiftedMaterial, legacyMaterial, markdownMaterial] });
+  await page.reload();
+  await expect(tab('paper.pdf')).toHaveCount(0);
+  const pdfCitation = button('定位原文 · paper.pdf · 第 1 页');
+  await pdfCitation.click();
+  await expect(tab('paper.pdf')).toBeVisible();
+  const pdfPage = name => page.frameLocator(`iframe[title="PDF · ${name}"]`).locator('#viewer');
+  await expect(pdfPage('paper.pdf').locator('.textLayer span').first()).toBeVisible();
+
+  await button('关闭 paper.pdf').click();
+  await page.evaluate(() => localStorage.setItem('test-pdf-moved', 'yes'));
+  await pdfCitation.click();
+  const sourceDialog = page.getByRole('dialog', { name: '引用原文暂不可定位' });
+  const chooseSource = button('重新选择原文', sourceDialog);
+  await expect(sourceDialog.getByLabel('发送时的原文片段')).toHaveValue(pdfMaterial.text);
+  await page.evaluate(path => { window.qa.open = [path]; }, otherPdfPath);
+  await chooseSource.click();
+  await expect(sourceDialog.getByRole('status')).toContainText('内容不匹配');
+  await expect(tab('different.pdf')).toHaveCount(0);
+  await page.evaluate(path => { window.qa.open = [path]; }, movedPdfPath);
+  await chooseSource.click();
+  await expect(sourceDialog).toBeHidden();
+  await expect(pdfPage('relocated.pdf').locator('.textLayer span').first()).toBeVisible();
+  const linkedPath = id => page.evaluate(id => JSON.parse(localStorage.getItem('test-chat-v2'))?.conversations[0]?.turns[0]?.materials.find(material => material.id === id)?.source?.path, id);
+  await expect.poll(() => linkedPath(pdfMaterial.id)).toBe(movedPdfPath);
+
+  await button('定位原文 · shifted.txt · 第 1 行').click();
+  await expect(tab('shifted.txt')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(shiftedMaterial.text);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-chat-v2'))?.conversations[0]?.turns[0]?.materials[1]?.source?.offset)).toBe('added\nlines\n'.length);
+  await button('关闭 shifted.txt').click();
+  await button('定位原文 · notes.txt · 第 1 行').click();
+  await expect(sourceDialog.getByLabel('发送时的原文片段')).toHaveValue(legacyMaterial.text);
+  await page.evaluate(path => { window.qa.open = [path]; }, ambiguousPath);
+  await chooseSource.click();
+  await expect(sourceDialog.getByRole('status')).toContainText('找不到唯一匹配');
+  await expect(tab('ambiguous.txt')).toHaveCount(0);
+  await page.evaluate(path => { window.qa.open = [path]; }, shiftedPath);
+  await chooseSource.click();
+  await expect(sourceDialog).toBeHidden();
+  await expect.poll(() => linkedPath(legacyMaterial.id)).toBe(shiftedPath);
+
+  await button('定位原文 · notes.md · 第 1 行').click();
+  await expect(page.getByRole('textbox', { name: 'Markdown 编辑器' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(markdownMaterial.text);
+  await button('关闭 notes.md').click();
+  await button('关闭 relocated.pdf').click();
+  await button('关闭 shifted.txt').click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-state'))?.data.workspace?.resources.some(item => item.path))).toBe(false);
+  await page.reload();
+  await pdfCitation.click();
+  await expect(tab('relocated.pdf')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.qa.reopened)).toContain(movedPdfPath);
+
+  await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('test-chat-v2'));
+    data.conversations[0].turns = Array.from({ length: 105 }, (_, index) => ({ id: `long-${index}`, prompt: index === 102 ? 'foreign route question' : `Question ${index}`,
+      text: `Reply ${index}`, materials: [], provider: index === 102 ? 'anthropic' : 'openai', model: 'fixture', state: 'complete' }));
+    localStorage.setItem('test-chat-v2', JSON.stringify(data));
+  });
+  await page.reload();
+  await tab('AI 对话').click();
+  await expect(page.getByRole('log')).toContainText('Reply 104');
+  const share = page.getByRole('checkbox', { name: '本次也允许发送这些历史中的问题、回复和附加片段' });
+  await expect(share).toBeVisible();
+  await expect(share).not.toBeChecked();
+  await page.evaluate(() => { window.qa.failHistorySave = true; });
+  await chat.fill('Continue this long chat');
+  await button('发送').click();
+  await expect.poll(() => page.evaluate(() => window.qa.requests.length)).toBe(1);
+  const sentContext = await page.evaluate(() => window.qa.requests[0].messages);
+  assert.equal(sentContext.length, 161);
+  assert.equal(sentContext.at(-1).text, 'Continue this long chat');
+  assert.ok(!sentContext.some(item => item.text === 'foreign route question'));
+  await page.evaluate(() => window.qa.requests[0].finish());
+  await expect(page.getByRole('log')).toContainText('1 轮来自其他服务，留在本机');
+  await expect(page.getByRole('alert').filter({ hasText: '对话保存失败' })).toBeVisible();
+  await page.evaluate(() => { window.qa.failHistorySave = false; });
+  await button('重试保存对话').click();
+  await expect(page.getByRole('alert').filter({ hasText: '对话保存失败' })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-chat-v2')).conversations[0].turns.length)).toBe(106);
+  await share.check();
+  await chat.fill('Include the approved history');
+  await button('发送').click();
+  await expect.poll(() => page.evaluate(() => window.qa.requests.length)).toBe(2);
+  assert.ok(await page.evaluate(() => window.qa.requests[1].messages.some(item => item.text === 'foreign route question')));
+  await page.evaluate(() => window.qa.requests[1].finish());
+  await expect(page.getByRole('log')).toContainText('其中 1 轮来自其他服务');
+  await expect(share).not.toBeChecked();
   assert.deepEqual(errors, []);
   console.log('Three-column workspace and AI browser regressions passed.');
 } finally {

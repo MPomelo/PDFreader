@@ -28,3 +28,14 @@
 .text-editor .cm-panel.cm-search button { display: inline-flex; min-height: 26px; }
 .text-encoding-dialog label { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
 .text-encoding-dialog select { color: var(--text); background: var(--panel); border: 1px solid var(--border); padding: 5px; }
+.unsaved-dialog.draft-recovery { width: min(560px, calc(100% - 32px)); }
+.draft-select { display: grid; gap: 6px; }
+.draft-select select { min-width: 0; }
+.draft-origin { overflow-wrap: anywhere; }
+.draft-preview {
+  display: block;
+  width: 100%;
+  height: min(220px, 32vh);
+  font: inherit;
+  resize: vertical;
+}

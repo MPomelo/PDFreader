@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties } from 'react';
 import type { PdfTab } from '../reader/DocumentPane';
 import { textDirty, type TextTab } from '../text/document';
-import { conversationName, type Conversation } from '../chat/model';
+import type { ConversationSummary } from '../chat/model';
 import { columns, columnOf, defaultWorkspace, move, remove, saveWorkspace, select, type Column, type Resource, type Workspace } from './layout';
 
 export type DocumentTab = PdfTab | TextTab;
@@ -151,12 +151,12 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     return id;
   }
 
-  function openConversation(conversation: Conversation) {
+  function openConversation(conversation: ConversationSummary) {
     if (extrasRef.current.some(tab => tab.id === conversation.id)) {
       activate(conversation.id);
       return;
     }
-    updateExtras([...extrasRef.current, { id: conversation.id, kind: 'chat', name: conversationName(conversation) }]);
+    updateExtras([...extrasRef.current, { id: conversation.id, kind: 'chat', name: conversation.title }]);
     updateWorkspace(move(workspaceRef.current, conversation.id, workspaceRef.current.focus));
   }
 

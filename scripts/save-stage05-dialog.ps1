@@ -47,7 +47,7 @@ $nativeEdit = [IntPtr]::Zero
 while ([DateTime]::UtcNow -lt $deadline) {
     foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)) {
         if ($window.Current.ClassName -ne '#32770') { continue }
-        [PdfreaderSaveControl]::Dump([IntPtr]$window.Current.NativeWindowHandle) | Set-Content -LiteralPath (Join-Path $PSScriptRoot '../test-results/stage05/dialog-native-controls.txt') -Encoding UTF8
+        [PdfreaderSaveControl]::Dump([IntPtr]$window.Current.NativeWindowHandle) | Set-Content -LiteralPath (Join-Path (Split-Path $TargetPath) 'dialog-native-controls.txt') -Encoding UTF8
         $nativeEdit = [PdfreaderSaveControl]::FindFilename([IntPtr]$window.Current.NativeWindowHandle)
         if ($nativeEdit -ne [IntPtr]::Zero) { $dialog = $window; break }
         $editCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
@@ -55,7 +55,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
             if (-not $candidate.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty)) { continue }
             $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
             $diagnostics += @{ name = $candidate.Current.Name; id = $candidate.Current.AutomationId; value = $pattern.Current.Value }
-            if ($candidate.Current.AutomationId -eq '1001' -or $candidate.Current.Name -match '文件名|File name' -or $pattern.Current.Value -match 'PDFreader|\.md$') { $edit = $candidate; $dialog = $window; break }
+            if ($candidate.Current.AutomationId -eq '1001' -or $candidate.Current.Name -match '文件名|File name' -or $pattern.Current.Value -match 'PDFreader|\.(md|pdf)$') { $edit = $candidate; $dialog = $window; break }
         }
         if ($edit) { break }
     }

@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs::{self, OpenOptions}, io::Write, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicU64, Ordering}}};
+use std::{collections::HashSet, fs::{self, OpenOptions}, io::Write, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
 use tauri::Manager;
 static NEXT: AtomicU64 = AtomicU64::new(0);
-#[derive(Default)] pub struct LocalState(pub Mutex<()>);
+#[derive(Default)] pub struct LocalState(pub Arc<Mutex<()>>);
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub struct Record { version: u32, revision: u64, data: Value }
+pub struct Record { version: u32, pub(crate) revision: u64, pub(crate) data: Value }
 fn filename(kind: &str, document: &str) -> Result<String, String> {
     match kind {
         "state" | "notes" | "chat" if document.is_empty() => Ok(format!("{kind}.json")),
@@ -14,7 +14,7 @@ fn filename(kind: &str, document: &str) -> Result<String, String> {
         _ => Err("本地数据类型或文档标识无效".into()),
     }
 }
-fn read(path: &Path) -> Result<Record, String> {
+pub(crate) fn read(path: &Path) -> Result<Record, String> {
     if !path.exists() { return Ok(Record { version: 1, revision: 0, data: Value::Null }); }
     if fs::metadata(path).map_err(|e| e.to_string())?.len() > 2 * 1024 * 1024 { return Err("本地数据过大；原文件保持不变，请先备份恢复".into()); }
     let record: Record = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
@@ -31,20 +31,45 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Err(error) = result { let _ = fs::remove_file(temp); return Err(format!("本地数据保存失败，原文件未改动：{error}")); }
     Ok(())
 }
-fn write(path: &Path, expected: u64, data: Value) -> Result<Record, String> {
+pub(crate) fn write(path: &Path, expected: u64, data: Value, verify: impl FnOnce(&Value, &Value) -> Result<(), String>) -> Result<Record, String> {
     let current = read(path)?;
     if current.revision != expected { return Err("另一窗口已更新本地数据，请重新载入后重试；未覆盖其修改".into()); }
+    verify(&current.data, &data)?;
     let record = Record { version: 1, revision: expected.checked_add(1).ok_or("数据版本已达上限")?, data };
     let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
     if bytes.len() > 2 * 1024 * 1024 { return Err("本地数据达到 2 MiB 上限，请先导出并整理笔记；未删除已有内容".into()); }
     atomic_write(path, &bytes)?; Ok(record)
+}
+
+fn chat_source_paths(data: &Value) -> impl Iterator<Item = (&str, &str)> {
+    data["conversations"].as_array().into_iter().flatten().flat_map(conversation_source_paths)
+}
+
+pub(crate) fn conversation_source_paths(conversation: &Value) -> impl Iterator<Item = (&str, &str)> {
+    conversation["turns"].as_array().into_iter().flatten()
+        .flat_map(|turn| turn["materials"].as_array().into_iter().flatten())
+        .filter_map(|material| Some((material["id"].as_str()?, material["source"]["path"].as_str()?)))
+}
+
+fn verify_chat_sources(previous: &Value, next: &Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
+    verify_source_paths(chat_source_paths(previous), chat_source_paths(next), allowed)
+}
+
+pub(crate) fn verify_source_paths<'a>(previous: impl Iterator<Item = (&'a str, &'a str)>, next: impl Iterator<Item = (&'a str, &'a str)>, allowed: &HashSet<PathBuf>) -> Result<(), String> {
+    let saved: HashSet<_> = previous.collect();
+    for (id, path) in next {
+        if !allowed.contains(Path::new(path)) && !saved.contains(&(id, path)) {
+            return Err("请先打开或选择引用对应的原文文件。".into());
+        }
+    }
+    Ok(())
 }
 pub(crate) fn lock(path: &Path) -> Result<std::fs::File, String> {
     let mut options = OpenOptions::new(); options.read(true).write(true).create(true).truncate(false);
     #[cfg(windows)] { use std::os::windows::fs::OpenOptionsExt; options.share_mode(0); }
     options.open(path.with_extension("lock")).map_err(|_| "另一窗口正在读写本地数据，请稍后重试".into())
 }
-fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("local-v1");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?; Ok(dir)
 }
@@ -54,10 +79,16 @@ pub fn local_read(app: tauri::AppHandle, state: tauri::State<LocalState>, kind: 
     let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?; read(&path)
 }
 #[tauri::command]
-pub fn local_write(app: tauri::AppHandle, state: tauri::State<LocalState>, kind: String, document: String, revision: u64, data: Value) -> Result<Record, String> {
+pub fn local_write(app: tauri::AppHandle, state: tauri::State<LocalState>, files: tauri::State<crate::AllowedFiles>, kind: String, document: String, revision: u64, data: Value) -> Result<Record, String> {
     let _guard = state.0.lock().map_err(|e| e.to_string())?;
     let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?;
-    let record = write(&path, revision, data)?;
+    let record = write(&path, revision, data, |previous, next| {
+        if kind == "chat" {
+            let allowed = files.0.lock().map_err(|_| "文件列表暂不可用")?;
+            verify_chat_sources(previous, next, &allowed)?;
+        }
+        Ok(())
+    })?;
     if kind == "cache" { prune_caches(path.parent().unwrap(), &path)?; }
     Ok(record)
 }
@@ -113,6 +144,23 @@ pub fn reopen_workspace_document(app: tauri::AppHandle, local: tauri::State<Loca
     crate::allow(PathBuf::from(path), &files).map_err(|_| "无法读取文件，可能已移动或权限已变化。".into())
 }
 #[tauri::command]
+pub async fn reopen_chat_source(app: tauri::AppHandle, local: tauri::State<'_, LocalState>, files: tauri::State<'_, crate::AllowedFiles>, temporary_sources: tauri::State<'_, crate::chat_history::TemporarySources>, conversation_id: String, material_id: String, path: String) -> Result<String, String> {
+    let requested = PathBuf::from(&path);
+    let already_opened = files.0.lock().map_err(|_| "文件列表暂不可用")?.contains(&requested);
+    if !already_opened && !temporary_sources.contains(&conversation_id, &material_id, &path) {
+        let saved = crate::chat_history::with_history(app, local, move |_, store| {
+            let conversation = crate::chat_history::read_conversation(store, &conversation_id)?;
+            Ok(conversation.is_some_and(|data| conversation_source_paths(&data).any(|(saved_id, saved_path)| saved_id == material_id && saved_path == path)))
+        }).await?;
+        if !saved {
+            return Err("此引用没有可重新打开的原文，请手动选择文件。".into());
+        }
+    }
+    let resolved = requested.canonicalize().map_err(|_| "原文已移动或无法读取，请重新选择文件。")?;
+    if resolved != requested { return Err("原文路径已变更，请重新选择文件。".into()); }
+    crate::allow(resolved, &files)
+}
+#[tauri::command]
 pub async fn export_notes(markdown: String) -> Result<Option<String>, String> {
     if markdown.len() > 2 * 1024 * 1024 { return Err("导出内容过大".into()); }
     tauri::async_runtime::spawn_blocking(move || {
@@ -123,7 +171,7 @@ pub async fn export_notes(markdown: String) -> Result<Option<String>, String> {
 }
 #[tauri::command]
 pub async fn export_chat(markdown: String, files: tauri::State<'_, crate::AllowedFiles>) -> Result<Option<String>, String> {
-    if markdown.len() > 2 * 1024 * 1024 { return Err("对话导出内容过大".into()); }
+    if markdown.len() > 128 * 1024 * 1024 { return Err("对话导出内容超过 128 MiB。".into()); }
     let originals = files.0.lock().map_err(|_| "文件列表暂不可用")?.iter().cloned().collect::<Vec<_>>();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new().add_filter("Markdown", &["md"]).set_file_name("PDFreader-对话.md").save_file() else { return Ok(None); };
@@ -137,14 +185,28 @@ pub async fn export_chat(markdown: String, files: tauri::State<'_, crate::Allowe
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn chat_sources_require_open_permission_when_new_or_reassigned() {
+        let history = |id, path| serde_json::json!({"conversations":[{"turns":[{"materials":[{"id":id,"source":{"path":path}}]}]}]});
+        let original = "C:/papers/source.md";
+        let moved = "C:/papers/moved.md";
+        let saved = history("reference", original);
+        let empty = HashSet::new();
+        assert!(verify_chat_sources(&Value::Null, &saved, &empty).is_err());
+        assert!(verify_chat_sources(&Value::Null, &saved, &HashSet::from([PathBuf::from(original)])).is_ok());
+        assert!(verify_chat_sources(&saved, &saved, &empty).is_ok());
+        assert!(verify_chat_sources(&saved, &history("different", original), &empty).is_err());
+        assert!(verify_chat_sources(&saved, &history("reference", moved), &empty).is_err());
+        assert!(verify_chat_sources(&saved, &history("reference", moved), &HashSet::from([PathBuf::from(moved)])).is_ok());
+    }
     #[test] fn atomic_revision_corruption_and_size_failures_preserve_saved_data() {
         let dir = std::env::temp_dir().join(format!("pdfreader-local-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir_all(&dir).unwrap(); let path = dir.join("notes.json");
         assert_eq!(read(&path).unwrap().revision, 0);
-        write(&path, 0, serde_json::json!({"notes":["$x$"]})).unwrap(); let good = fs::read(&path).unwrap();
-        assert!(write(&path, 0, Value::Null).is_err()); assert_eq!(fs::read(&path).unwrap(), good);
-        assert!(write(&path, 1, Value::String("x".repeat(2 * 1024 * 1024))).is_err()); assert_eq!(fs::read(&path).unwrap(), good);
-        fs::write(&path, b"corrupt").unwrap(); assert!(write(&path, 1, Value::Null).is_err()); assert_eq!(fs::read(&path).unwrap(), b"corrupt");
+        let allow = |_: &Value, _: &Value| Ok(());
+        write(&path, 0, serde_json::json!({"notes":["$x$"]}), allow).unwrap(); let good = fs::read(&path).unwrap();
+        assert!(write(&path, 0, Value::Null, allow).is_err()); assert_eq!(fs::read(&path).unwrap(), good);
+        assert!(write(&path, 1, Value::String("x".repeat(2 * 1024 * 1024)), allow).is_err()); assert_eq!(fs::read(&path).unwrap(), good);
+        fs::write(&path, b"corrupt").unwrap(); assert!(write(&path, 1, Value::Null, allow).is_err()); assert_eq!(fs::read(&path).unwrap(), b"corrupt");
         fs::remove_dir_all(dir).unwrap();
     }
     #[test] fn cache_paths_and_cleanup_never_touch_notes_or_state() {

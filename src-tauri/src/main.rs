@@ -15,6 +15,7 @@ mod openai_compat;
 mod sse;
 mod translation;
 mod chat;
+mod chat_history;
 mod chat_api;
 mod chatgpt;
 mod chatgpt_oauth;
@@ -22,6 +23,7 @@ mod local;
 mod launch;
 mod poppler;
 mod text;
+mod text_drafts;
 mod update;
 
 const PDF_LAYOUT_CACHE_CAPACITY: usize = 4;
@@ -112,13 +114,21 @@ fn read_validated_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
 #[tauri::command]
 async fn export_pdf(bytes: Vec<u8>, suggested_name: String, state: tauri::State<'_, AllowedFiles>) -> Result<Option<String>, String> {
     let originals: Vec<PathBuf> = state.0.lock().map_err(|e| e.to_string())?.iter().cloned().collect();
-    tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = rfd::FileDialog::new().set_title("导出带批注的 PDF（保留原件）")
-            .add_filter("PDF", &["pdf"]).set_file_name(&suggested_name).save_file() else { return Ok(None); };
-        let target = files::export_target(&path, &originals)?;
-        files::atomic_export(&target, &bytes)?;
-        Ok(Some(target.to_string_lossy().into_owned()))
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || files::choose_pdf_export(&bytes, &suggested_name, &originals))
+        .await.map_err(|e| e.to_string())?
+}
+
+mod ocr;
+mod pdf_drafts;
+
+fn binary_request<'a, T: serde::de::DeserializeOwned>(request: &'a tauri::ipc::Request<'_>) -> Result<(T, &'a [u8]), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let header = request.headers().get("x-pdfreader-meta").ok_or("请求缺少元数据")?;
+    if header.len() > 48 * 1024 { return Err("请求元数据过大".into()); }
+    let data = STANDARD.decode(header.as_bytes()).map_err(|_| "请求元数据编码无效")?;
+    let meta = serde_json::from_slice(&data).map_err(|_| "请求元数据无效")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("请求缺少二进制数据".into()); };
+    Ok((meta, bytes))
 }
 
 #[tauri::command]
@@ -201,8 +211,11 @@ fn main() {
         .manage(PdfLayoutCache::default())
         .manage(launch::IncomingPdfs::default())
         .manage(text::TextFiles::default())
+        .manage(text_drafts::DraftState::default())
+        .manage(ocr::OcrState::default())
         .manage(translation::ApiState::default())
         .manage(local::LocalState::default())
+        .manage(chat_history::TemporarySources::default())
         .manage(chatgpt::ChatGptState::default())
         .manage(update::UpdateState::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -221,11 +234,18 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             choose_pdf, choose_documents, launch::startup_pdfs, resolve_pdf_meta, read_pdf_bytes, export_pdf, finish_close,
             native_page_layout, text::read_text, text::choose_text_destination, text::save_text,
+            text_drafts::text_draft_list, text_drafts::text_draft_read, text_drafts::text_draft_write,
+            text_drafts::text_draft_store_asset, text_drafts::text_draft_read_asset,
+            text_drafts::text_draft_reopen, text_drafts::text_draft_remove,
+            pdf_drafts::pdf_draft_list, pdf_drafts::pdf_draft_write, pdf_drafts::pdf_draft_remove, pdf_drafts::pdf_draft_export,
+            ocr::ocr_languages, ocr::ocr_recognize, ocr::ocr_cancel,
             text::store_text_image, text::read_text_image, text::read_dropped_image,
-            local::local_read, local::local_write, local::local_recover, local::reopen_pdf, local::reopen_workspace_document, local::export_notes, local::export_chat,
+            local::local_read, local::local_write, local::local_recover, local::reopen_pdf, local::reopen_workspace_document, local::reopen_chat_source, local::export_notes, local::export_chat,
             translation::api_load, translation::api_save, translation::api_secret_status,
             translation::api_secret_save, translation::api_secret_delete, translation::api_request, translation::api_stream_request, translation::api_cancel,
             chat::chat_secret_status, chat::chat_secret_save, chat::chat_secret_delete, chat::chat_ollama_models, chat::chat_request,
+            chat_history::chat_history_preferences, chat_history::chat_history_save_preferences, chat_history::chat_history_read,
+            chat_history::chat_history_list, chat_history::chat_history_save, chat_history::chat_history_delete, chat_history::chat_history_release_sources,
             chat_api::chat_api_profiles, chat_api::chat_api_save_profile, chat_api::chat_api_delete_profile,
             chat_api::chat_api_secret_status, chat_api::chat_api_secret_save, chat_api::chat_api_secret_delete, chat_api::chat_api_models,
             chatgpt::chatgpt_status, chatgpt::chatgpt_sign_in, chatgpt::chatgpt_cancel_sign_in, chatgpt::chatgpt_select_account,

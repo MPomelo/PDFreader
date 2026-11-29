@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { repository } from '../local/repository';
 import { APP_EVENTS, emitAppEvent } from '../local/events';
 import type { SecretStatus } from '../translation/client';
 import { ApiKeyField } from '../ui/ApiKeyField';
 import { ChatGptSettings } from './ChatGptSettings';
 import { ChatApiSettings } from './ChatApiSettings';
 import { chatApi } from './chat-api';
+import { chatHistory } from './history';
 import { defaultChat, providerName, providers, validCommands, validOllamaPort, type ChatCommand, type ChatPreferences, type Provider } from './model';
 
 const sections = ['常规', '模型服务', '快捷命令'] as const;
@@ -52,7 +52,7 @@ export function ChatSettings({ onClear, initialProvider, onDirtyChange, onApiDir
   }, [onDirtyChange, onApiDirtyChange]);
 
   useEffect(() => {
-    void repository.chat().then(({ preferences }) => {
+    void chatHistory.preferences().then(preferences => {
       const nextPort = String(preferences.ollamaPort);
       setPreferences(preferences);
       setProvider(initialProvider ?? preferences.provider);
@@ -94,7 +94,7 @@ export function ChatSettings({ onClear, initialProvider, onDirtyChange, onApiDir
         setProvider('compatible'); setSection('模型服务');
         setNotice('请保存带有模型名称的 API 配置，并设为默认 API 配置。'); return;
       }
-      await repository.saveChatPreferences(next);
+      await chatHistory.savePreferences(next);
       const nextPort = String(next.ollamaPort);
       setPreferences(next);
       setPort(nextPort);

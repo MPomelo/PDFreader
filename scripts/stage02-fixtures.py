@@ -208,9 +208,8 @@ for rectangle, target, fit in [
     links.add_annotation(0, Link(rect=rectangle, target_page_index=target, fit=fit, border=[0, 0, 0]))
 
 def named_link(rectangle, name):
-    annotation = Link(rect=rectangle, target_page_index=0, border=[0, 0, 0])
+    annotation = links.add_annotation(0, Link(rect=rectangle, target_page_index=0, border=[0, 0, 0]))
     annotation[NameObject('/Dest')] = TextStringObject(name)
-    links.add_annotation(0, annotation)
 
 links.add_named_destination_array(
     TextStringObject('cite.chen'),

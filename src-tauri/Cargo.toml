@@ -1,6 +1,6 @@
 [package]
 name = "pdfreader"
-version = "2.2.4"
+version = "2.2.5"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/MPomelo/PDFreader"
@@ -20,3 +20,4 @@ encoding_rs = "=0.8.35"
 url = "=2.5.8"
 windows-sys = { version = "=0.61.2", features = ["Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 tauri-plugin-single-instance = "=2.5.5"
+windows = { version = "=0.62.2", features = ["Globalization", "Graphics_Imaging", "Media_Ocr", "Security_Cryptography", "Storage_Streams", "Win32_System_WinRT"] }

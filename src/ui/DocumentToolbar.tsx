@@ -11,7 +11,7 @@ const moreTools: ReadonlyArray<{ label: string; items: ReadonlyArray<readonly [R
   { label: '文档', items: [['document-properties', '文档属性']] },
 ];
 
-export function DocumentToolbar({ reader, findAdapter, findModal, keyboardActive, compact = false, busy, right, reading, onExport, onRight, onReading, onCitation, onAction, onPosition, onComment, onComments }: { reader: ReaderState | null; findAdapter?: ReaderAdapter; findModal: boolean; keyboardActive: boolean; compact?: boolean; busy: boolean; right: boolean; reading: boolean; onExport: () => void; onRight: () => void; onReading: () => void; onCitation: () => void; onAction: (action: ReaderAction) => void; onPosition: (page: number, zoom?: string) => void; onComment: () => void; onComments: () => void }) {
+export function DocumentToolbar({ reader, findAdapter, findModal, keyboardActive, compact = false, busy, right, reading, onExport, onRight, onReading, onCitation, onAction, onPosition, onComment, onComments, onOcr }: { reader: ReaderState | null; findAdapter?: ReaderAdapter; findModal: boolean; keyboardActive: boolean; compact?: boolean; busy: boolean; right: boolean; reading: boolean; onExport: () => void; onRight: () => void; onReading: () => void; onCitation: () => void; onAction: (action: ReaderAction) => void; onPosition: (page: number, zoom?: string) => void; onComment: () => void; onComments: () => void; onOcr?: () => void }) {
   const [page, setPage] = useState('');
   useEffect(() => setPage(reader ? String(reader.page) : ''), [reader?.page, reader?.documentId]);
   const disabled = !reader || busy;
@@ -42,6 +42,7 @@ export function DocumentToolbar({ reader, findAdapter, findModal, keyboardActive
       }}>
         <summary role="button" aria-label="阅读工具" title="阅读工具"><Wrench20Regular /><span>工具</span></summary>
         <div className="command-menu" onClick={dismissMenu}>
+          {onOcr && <button disabled={disabled} onClick={onOcr}>离线识别当前页</button>}
           <button disabled={disabled} onClick={() => onAction('thumbnails')}>页面缩略图</button>
           <button disabled={disabled} onClick={() => onAction('rotate')}><ArrowRotateClockwise20Regular />旋转页面</button>
           <button disabled={disabled} onClick={() => onAction('print')}><Print20Regular />打印</button>

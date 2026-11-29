@@ -9,11 +9,18 @@ import type { UnsavedPrompt } from '../ui/ConfirmDialogs';
 import type { TextEditor } from '../text/TextPane';
 import { cursorStore } from '../text/cursor-store';
 import {
-  chooseTextDestination, documentKind, openedTextTab, openBrowserText, openNativeText,
+  chooseTextDestination, documentKind, newTextTab, openedTextTab, openBrowserText, openNativeText,
   saveBrowserText, textDirty, type OpenedText, type TextEncoding, type TextKind, type TextTab,
 } from '../text/document';
 import { saveNativeText } from '../text/attachments';
-import { columnOf, readWorkspace, saveWorkspace, singleTranslation, type Column, type Resource, type Workspace } from '../workspace/layout';
+import type { Material } from '../chat/model';
+import type { StopChat } from '../chat/ChatPane';
+import { chatHistory } from '../chat/history';
+import { sourceKind, textQuote } from '../chat/source-location';
+import { listTextDrafts, loadDraftImages, removeTextDraft, reopenDraftOriginal, TextDraftWriter, type DraftSummary, type TextDraft } from '../text/drafts';
+import { PdfDraftWriter, type PdfDraft } from './pdfDrafts';
+import type { ReaderState } from './ReaderAdapter';
+import { columnOf, documentsToRestore, readWorkspace, saveWorkspace, singleTranslation, type Column, type Resource, type Workspace } from '../workspace/layout';
 import type { DocumentTab } from '../workspace/useWorkspaceStore';
 
 export type LocalSnapshot = typeof repository.snapshot;
@@ -38,7 +45,7 @@ export type DocumentLifecycleOptions = {
   workspaceSnapshot: (current?: Workspace) => ReturnType<typeof saveWorkspace>;
   panes: RefObject<Map<string, ReaderAdapter>>;
   editors: RefObject<Map<string, TextEditor>>;
-  chatStops: RefObject<Map<string, () => Promise<void>>>;
+  chatStops: RefObject<Map<string, StopChat>>;
   prefsRef: RefObject<ReaderPreferences>;
   layoutRef: RefObject<Layout>;
   fileInputRef: RefObject<HTMLInputElement | null>;
@@ -67,6 +74,28 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   const [encodingError, setEncodingError] = useState('');
   const encodingAnswer = useRef<((value: TextEncoding | null) => void) | null>(null);
   const progressTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const [recoverableDrafts, setRecoverableDrafts] = useState<DraftSummary[]>([]);
+  const [recoverablePdfs, setRecoverablePdfs] = useState<PdfDraft[]>([]);
+  const [draftWriter] = useState(() => new TextDraftWriter(message => opts.current.onError(message)));
+  const [pdfDraftWriter] = useState(() => new PdfDraftWriter(message => opts.current.onError(message)));
+  const restoreRender = useRef<{ id: string; resolve: () => void } | null>(null);
+
+  function reportRestoreRender(id: string) {
+    if (restoreRender.current?.id === id) restoreRender.current.resolve();
+  }
+
+  function trackTextDraft(id: string) {
+    if (!isTauri()) return;
+    const tab = opts.current.tabsRef.current.find(tab => tab.id === id);
+    if (tab && tab.kind !== 'pdf') draftWriter.track(tab, columnOf(opts.current.workspaceRef.current, id) ?? 'upper');
+  }
+
+  function trackPdfDraft(id: string, state: ReaderState) {
+    if (!isTauri()) return;
+    const tab = opts.current.tabsRef.current.find(tab => tab.id === id);
+    const pane = opts.current.panes.current.get(id);
+    if (tab?.kind === 'pdf' && pane) pdfDraftWriter.track(tab, state, pane);
+  }
 
   // 用启动就绪 Promise 与独占空闲等待队列替代定时轮询锁
   const [bootGate] = useState(() => {
@@ -172,6 +201,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       tab.kind === 'pdf' && (path ? tab.path.toLowerCase() === path.toLowerCase() : !tab.path && tab.name === name && tab.fingerprint === fingerprint),
     );
     if (existing) {
+      if (expected && existing.fingerprint !== expected) throw Error('此路径已打开另一个版本，请关闭旧标签后重试。');
       if (path) opts.current.updateTabs(items => items.map(tab => tab.id === existing.id ? { ...tab, path } : tab));
       opts.current.activate(existing.id, true);
       if (page && existing.state) await opts.current.panes.current.get(existing.id)?.restore(page, existing.state.zoom);
@@ -200,11 +230,13 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     load: (encoding?: TextEncoding) => Promise<OpenedText>,
     column = opts.current.workspaceRef.current.focus,
     restoredId?: string,
+    verify?: (tab: TextTab) => void,
   ) {
     let file = await load();
     setEncodingError('');
-    const existing = opts.current.tabsRef.current.find(tab => tab.kind !== 'pdf' && file.path && tab.path.toLowerCase() === file.path.toLowerCase());
+    const existing = opts.current.tabsRef.current.find((tab): tab is TextTab => tab.kind !== 'pdf' && !!file.path && tab.path.toLowerCase() === file.path.toLowerCase());
     if (existing) {
+      verify?.(existing);
       opts.current.activate(existing.id, true);
       return existing.id;
     }
@@ -215,6 +247,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       catch (error) { setEncodingError(String(error)); }
     }
     const tab = openedTextTab(kind, file);
+    verify?.(tab);
     if (restoredId) tab.id = restoredId;
     opts.current.addDocument(tab, column, !!restoredId);
     return tab.id;
@@ -243,6 +276,25 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       try { await openPath(path, '', undefined, column); }
       catch (error) { opts.current.onError(String(error)); }
     }
+  }
+
+  async function openCitationPath(path: string, material: Material, column: Column) {
+    const kind = documentKind(path);
+    const expected = sourceKind(material);
+    if (!kind || expected && expected !== kind) throw Error('所选文件的类型与引用不符。');
+    if (kind === 'pdf') {
+      if (!material.fingerprint) throw Error('这条引用缺少可核对的 PDF 内容指纹。');
+      return openPath(path, material.fingerprint, material.page, column);
+    }
+    const savedEncoding = material.source?.encoding;
+    return openText(kind, async encoding => {
+      if (encoding || !savedEncoding) return openNativeText(path, encoding);
+      const detected = await openNativeText(path);
+      if (detected.bom || detected.encoding === savedEncoding || detected.revision !== material.source?.revision && detected.content !== null) return detected;
+      return openNativeText(path, savedEncoding).catch(() => detected);
+    }, column, undefined, tab => {
+      if (!textQuote(tab, material)) throw Error('这份文档中找不到唯一匹配的原文片段。');
+    });
   }
 
   function fileOpen(files: File[], column = opts.current.workspaceRef.current.focus) {
@@ -350,6 +402,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     }
     const state = await pane.markExported(token);
     opts.current.updateTabs(items => items.map(item => item.id === id && item.kind === 'pdf' ? { ...item, state } : item));
+    trackPdfDraft(id, state);
     opts.current.onNotice('已导出 ' + destination);
     return !state.dirty;
   }
@@ -363,14 +416,18 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     if (isTauri()) {
       const destination = saveAs || !tab.path ? await chooseTextDestination(tab) : { path: tab.path, revision: tab.revision };
       if (!destination) return false;
+      if (tab.recoveryCopy?.path.toLowerCase() === destination.path.toLowerCase()) {
+        throw Error('原文件已变更、无法读取或在其他标签中编辑。请为恢复副本选择其他路径。');
+      }
       if (opts.current.tabsRef.current.some(item => item.id !== id && item.path && item.path.toLowerCase() === destination.path.toLowerCase())) {
         throw Error('目标文件已在另一个标签中打开，请选择其他文件。');
       }
       if (destination.path.toLowerCase() === tab.path.toLowerCase()) destination.revision = tab.revision;
       const saved = await saveNativeText(tab, destination);
       opts.current.editors.current.get(id)?.apply(saved.changes);
-      opts.current.patchText(id, saved.tab);
+      opts.current.patchText(id, { ...saved.tab, recoveryCopy: undefined });
       opts.current.onNotice('已保存 ' + saved.tab.name);
+      await draftWriter.forget(tab).catch(error => opts.current.onError(`文档已保存，但清理恢复草稿失败：${String(error)}`));
     } else {
       const saved = await saveBrowserText(tab, saveAs);
       if (!saved) return false;
@@ -399,7 +456,8 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   async function closeTab(id: string) {
     if (opts.current.exclusiveRef.current) return;
     if (!opts.current.tabsRef.current.some(tab => tab.id === id)) {
-      await opts.current.chatStops.current.get(id)?.();
+      try { await opts.current.chatStops.current.get(id)?.(true); }
+      catch (error) { opts.current.onError(String(error)); return; }
       opts.current.updateExtras(opts.current.extrasRef.current.filter(tab => tab.id !== id));
       setMissing(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
       opts.current.temporaryChats.current.delete(id);
@@ -410,6 +468,8 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     await runOperation('closing', async () => {
       const tab = opts.current.tabsRef.current.find(item => item.id === id);
       if (!tab || !await mayClose(tab)) return;
+      if (tab.kind === 'pdf') await pdfDraftWriter.forget(tab.id);
+      else await draftWriter.forget(tab);
       await persist(tab).catch(() => {});
       clearTimeout(progressTimers.current.get(id));
       progressTimers.current.delete(id);
@@ -427,15 +487,95 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
         if (!await mayClose(tab)) return;
         await persist(opts.current.tabsRef.current.find(item => item.id === tab.id) || tab).catch(() => {});
       }
-      await Promise.all([...opts.current.chatStops.current.values()].map(stop => stop()));
+      await Promise.all([...opts.current.chatStops.current.values()].map(stop => stop(true)));
       await repository.saveLayout(opts.current.layoutRef.current).catch(() => {});
       if (opts.current.layoutReadyRef.current && !opts.current.preserveLayout.current) {
         await repository.saveWorkspace(opts.current.workspaceSnapshot(initialWorkspace)).catch(() => {});
       }
       await repository.flush();
-      if (installUpdate) return invoke<void>('update_install').catch(error => String(error));
-      await invoke('finish_close');
+      await chatHistory.flush();
+      const tabs = opts.current.tabsRef.current;
+      try {
+        for (const tab of tabs) {
+          if (tab.kind === 'pdf') await pdfDraftWriter.forget(tab.id);
+          else await draftWriter.forget(tab);
+        }
+        await invoke(installUpdate ? 'update_install' : 'finish_close');
+      } catch (error) {
+        for (const tab of tabs) {
+          if (tab.kind !== 'pdf') trackTextDraft(tab.id);
+          else if (tab.state) trackPdfDraft(tab.id, tab.state);
+        }
+        if (installUpdate) return String(error);
+        throw error;
+      }
     });
+  }
+
+  async function recoverTextDraft(draft: TextDraft) {
+    return !!await runOperation('recovering', async () => {
+      const { meta, source } = draft;
+      const path = meta.path ? await reopenDraftOriginal(meta.id) : null;
+      const original = path ? await openNativeText(path, meta.savedEncoding).catch(() => null) : null;
+      const staged = await loadDraftImages(draft);
+      const existing = path ? opts.current.tabsRef.current.find((tab): tab is TextTab =>
+        tab.kind !== 'pdf' && tab.path.toLowerCase() === path.toLowerCase()) : undefined;
+      const editor = existing && opts.current.editors.current.get(existing.id);
+      const sameOriginal = !meta.copy && original?.revision === meta.revision && original.content !== null && original.encoding &&
+        (!existing || (editor && !textDirty(existing) && existing.revision === meta.revision));
+      const copy = !!meta.path && !sameOriginal;
+      const rootName = meta.copy ? meta.name : meta.name.replace(/(\.[^.]+)$/, '（恢复）$1');
+      const tab = sameOriginal ? openedTextTab(meta.kind, original) : newTextTab(meta.kind, copy ? rootName : meta.name);
+      const restored: TextTab = {
+        ...tab, id: sameOriginal && existing ? existing.id : tab.id,
+        source, staged, mode: meta.mode === 'preview' ? 'split' : meta.mode, wrap: meta.wrap,
+        encoding: meta.encoding, bom: meta.bom, eol: meta.eol,
+      };
+      if (copy) {
+        restored.recoveryCopy = { path: meta.path, revision: meta.revision!, sourceAvailable: !!path };
+        const originalName = meta.path.split(/[\\/]/).at(-1) ?? '';
+        restored.assetsDir = original?.assetsDir ?? originalName.replace(/\.[^.]+$/, '') + '.assets';
+      }
+      if (sameOriginal && existing && editor) {
+        await draftWriter.forget(existing);
+        draftWriter.remember(restored.id, draft);
+        editor.apply([{ from: 0, to: existing.source.length, insert: source }]);
+        opts.current.patchText(existing.id, restored);
+        opts.current.activate(existing.id, true);
+      } else {
+        draftWriter.remember(restored.id, draft);
+        opts.current.addDocument(restored, meta.column);
+      }
+      trackTextDraft(restored.id);
+      setRecoverableDrafts(items => items.filter(item => item.id !== meta.id));
+      opts.current.onNotice(copy ? '已打开恢复副本，请另存为。原文件未改动。' : '已恢复草稿，请保存以写入文件。');
+      return true;
+    });
+  }
+
+  async function discardTextDraft(id: string) {
+    await removeTextDraft(id);
+    setRecoverableDrafts(items => items.filter(item => item.id !== id));
+  }
+
+  async function discardPdfDraft(id: string) {
+    await invoke('pdf_draft_remove', { id });
+    setRecoverablePdfs(items => items.filter(item => item.id !== id));
+  }
+
+  async function recoverPdfDraft(id: string) {
+    const result = await runOperation('exporting', async () => {
+      try {
+        const path = await invoke<string | null>('pdf_draft_export', { id });
+        if (!path) return false;
+        await openPath(path);
+        await discardPdfDraft(id);
+        opts.current.onNotice('已导出并打开批注恢复副本。');
+        return true;
+      } catch (error) { return String(error); }
+    });
+    if (typeof result === 'string') throw Error(result);
+    return result === true;
   }
 
   async function relocateWorkspace(resource: Resource) {
@@ -490,18 +630,38 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       if (wasOpen && !opts.current.extrasRef.current.some(tab => tab.kind === 'translation')) recoverLegacyTranslation();
       if (isTauri()) {
         await handlersRef.current.runOperation('opening', async () => {
-          for (const resource of restored.resources) {
-            if (!resource.path) continue;
-            try {
-              const path = await invoke<string>('reopen_workspace_document', { path: resource.path });
-              if (!await handlersRef.current.openPath(path, '', undefined, columnOf(restored, resource.id), resource.id)) {
-                throw Error('未选择文件编码');
+          const { visible, background } = documentsToRestore(restored);
+          const firstPdf = visible.find(resource => resource.kind === 'pdf');
+          const painted = firstPdf && background.length ? new Promise<void>(resolve => {
+            restoreRender.current = { id: firstPdf.id, resolve };
+          }) : null;
+          const restoreFiles = async (files: typeof visible) => {
+            for (const resource of files) {
+              if (disposed) return;
+              try {
+                const path = await invoke<string>('reopen_workspace_document', { path: resource.path });
+                if (!await handlersRef.current.openPath(path, '', undefined, columnOf(restored, resource.id), resource.id)) {
+                  throw Error('未选择文件编码');
+                }
+              } catch (error) {
+                reportRestoreRender(resource.id);
+                opts.current.updateExtras([...opts.current.extrasRef.current, resource]);
+                setMissing(previous => ({ ...previous, [resource.id]: String(error) }));
               }
-            } catch (error) {
-              opts.current.updateExtras([...opts.current.extrasRef.current, resource]);
-              setMissing(previous => ({ ...previous, [resource.id]: String(error) }));
             }
+          };
+          try {
+            await restoreFiles(visible);
+            if (painted && !disposed) {
+              // Let the visible PDF render before reading background files. Password prompts and render failures can outlast startup.
+              let timeout: ReturnType<typeof setTimeout> | undefined;
+              await Promise.race([painted, new Promise<void>(resolve => { timeout = setTimeout(resolve, 1500); })]);
+              clearTimeout(timeout);
+            }
+          } finally {
+            restoreRender.current = null;
           }
+          await restoreFiles(background);
         });
       }
       return true;
@@ -513,6 +673,16 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     });
 
     if (isTauri()) {
+      void invoke<{ drafts: PdfDraft[]; unreadable: number }>('pdf_draft_list').then(({ drafts, unreadable }) => {
+        if (disposed) return;
+        setRecoverablePdfs(drafts);
+        if (unreadable) opts.current.onError(`有 ${unreadable} 份批注快照无法读取，文件已保留。`);
+      }).catch(error => { if (!disposed) opts.current.onError(`无法读取批注快照：${String(error)}`); });
+      void listTextDrafts().then(({ drafts, unreadable }) => {
+        if (disposed) return;
+        setRecoverableDrafts(drafts);
+        if (unreadable) opts.current.onError(`有 ${unreadable} 份草稿无法读取，原草稿已保留。`);
+      }).catch(error => { if (!disposed) opts.current.onError(`无法读取恢复草稿：${String(error)}`); });
       void (async () => {
         for (const [name, callback] of [
           ['images-dropped', (event: { payload: { paths: string[]; x: number; y: number } }) => {
@@ -560,6 +730,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
 
     return () => {
       disposed = true;
+      restoreRender.current?.resolve();
       releases.forEach(release => release());
       progressTimers.current.forEach(clearTimeout);
     };
@@ -577,10 +748,12 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     queueOpen,
     persist,
     scheduleProgress,
+    reportRestoreRender,
     openData,
     openText,
     openPath,
     openPaths,
+    openCitationPath,
     fileOpen,
     choose,
     openRecent,
@@ -591,5 +764,13 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     closeTab,
     closeWindow,
     relocateWorkspace,
+    recoverableDrafts,
+    trackTextDraft,
+    recoverTextDraft,
+    discardTextDraft,
+    trackPdfDraft,
+    recoverablePdfs,
+    recoverPdfDraft,
+    discardPdfDraft,
   };
 }

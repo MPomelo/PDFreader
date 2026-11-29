@@ -3,7 +3,7 @@ import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import type { ChangeSpec } from '@codemirror/state';
-import type { Destination, TextTab } from './document';
+import { attachmentSource, type Destination, type TextTab } from './document';
 
 const processor = unified().use(remarkParse).use(remarkGfm);
 type MarkdownNode = {
@@ -44,7 +44,7 @@ export function relativePath(url: string) {
   try { return decodeURIComponent(url.split(/[?#]/, 1)[0]); } catch { return null; }
 }
 
-function readBase64(file: File): Promise<string> {
+export function readBase64(file: File): Promise<string> {
   if (!file.size || file.size > 16 * 1024 * 1024) throw Error('图片为空或超过 16 MiB。');
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -82,6 +82,12 @@ function imageDestinations(source: string) {
     if (definition) direct.push(definition);
   }
   return direct.sort((a, b) => a.position!.start.offset! - b.position!.start.offset!);
+}
+
+export function referencedStagedImages(tab: TextTab) {
+  if (!Object.keys(tab.staged).length) return [];
+  const paths = new Set(imageDestinations(tab.source).map(node => relativePath(node.url || '')));
+  return Object.entries(tab.staged).filter(([path]) => paths.has(path));
 }
 
 function destinationSpan(source: string, node: MarkdownNode): Span | null {
@@ -124,7 +130,8 @@ function managedName(path: string, folder: string) {
 }
 
 export async function saveNativeText(tab: TextTab, destination: Destination) {
-  const copyManaged = Boolean(tab.path && tab.path !== destination.path);
+  const sourcePath = attachmentSource(tab);
+  const copyManaged = Boolean(sourcePath && sourcePath !== destination.path);
   const parts: string[] = [];
   const links: number[] = [];
   const attachments: Attachment[] = [];
@@ -158,7 +165,7 @@ export async function saveNativeText(tab: TextTab, destination: Destination) {
   parts.push(tab.source.slice(offset).replaceAll('\n', tab.eol));
   const saved = await invoke<SaveResult>('save_text', { request: {
     path: destination.path, expectedRevision: destination.revision,
-    sourcePath: attachments.some(attachment => attachment.kind === 'copy') ? tab.path : null,
+    sourcePath: attachments.some(attachment => attachment.kind === 'copy') ? sourcePath : null,
     encoding: tab.encoding, bom: tab.bom, parts, attachments, links,
   } });
   const changes: ChangeSpec[] = spans.map((span, index) => ({ ...span, insert: saved.urls[links[index]] }));

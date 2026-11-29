@@ -7,12 +7,12 @@ import { markdown } from '@codemirror/lang-markdown';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { MarkdownRenderer } from '../translation/MarkdownRenderer';
 import { isImage, loadImage, relativePath } from './attachments';
-import { copyText, supportsNativeAttachments, type TextTab } from './document';
+import { attachmentSource, copyText, supportsNativeAttachments, type TextTab } from './document';
 import './text.css';
 
 export interface TextEditor {
-  selection(): { text: string; line: number };
-  locate(line: number, text: string): void;
+  selection(): { text: string; line: number; from: number };
+  locate(from: number, to: number): void;
   find(): void;
   undo(): void;
   redo(): void;
@@ -97,8 +97,8 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
   callbacks.current = { onEdit, onMode, onImages, busy };
   const deferredSource = useDeferredValue(tab.source);
   const Image = useMemo(() => ({ alt, src, title }: { alt: string; src: string; title?: string }) =>
-    <PreviewImage key={src} alt={alt} src={src} title={title} path={tab.path} staged={tab.staged} />,
-    [tab.path, tab.staged]);
+    <PreviewImage key={src} alt={alt} src={src} title={title} path={attachmentSource(tab)} staged={tab.staged} />,
+    [tab.path, tab.recoveryCopy, tab.staged]);
 
   useEffect(() => {
     const tracked = new Set<{ position: number }>();
@@ -142,18 +142,10 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
     register(tab.id, {
       selection() {
         const range = view.state.selection.main;
-        return { text: view.state.sliceDoc(range.from, range.to), line: view.state.doc.lineAt(range.from).number };
+        return { text: view.state.sliceDoc(range.from, range.to), line: view.state.doc.lineAt(range.from).number, from: range.from };
       },
-      locate(line, text) {
-        const target = view.state.doc.line(Math.min(line, view.state.doc.lines));
-        const contents = view.state.doc.sliceString(target.from);
-        const match = text ? contents.indexOf(text) : -1;
-        if (match === -1 || match >= target.length) {
-          view.dispatch({ selection: { anchor: target.from }, scrollIntoView: true });
-        } else {
-          const start = target.from + match;
-          view.dispatch({ selection: { anchor: start, head: start + text.length }, scrollIntoView: true });
-        }
+      locate(from, to) {
+        view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
         view.focus();
       },
       find() {

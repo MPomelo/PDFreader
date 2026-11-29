@@ -18,6 +18,8 @@ let pendingEdit = false;
 let hostToolbar = false, showSelectionToolbar = true, findResult = null;
 let citationMetadata = null;
 let nativeLayoutRequested = false, linkPreviewActive = false;
+let firstPageRendered = false;
+let pageRaster = null;
 const snapshots = new Map();
 const post = data => parent.postMessage({ channel: 'pdfreader', documentId, ...data }, location.origin);
 const viewer = document.getElementById('viewer');
@@ -170,6 +172,12 @@ async function readPageText() {
   } catch { /* Leave unknown, rather than claiming that a failed page is a scan. */ }
 }
 app.eventBus.on('pagechanging', ({ pageNumber }) => { precise.prepareNearby(pageNumber); publish(); void readPageText(); });
+app.eventBus.on('pagerendered', ({ pageNumber, cssTransform, error }) => {
+  if (!firstPageRendered && activeDocument && activeDocument === app.pdfDocument && !cssTransform && !error && pageNumber === app.pdfViewer.currentPageNumber) {
+    firstPageRendered = true;
+    post({ type: 'first-page-rendered' });
+  }
+});
 app.eventBus.on('textlayerrendered', ({ pageNumber, error }) => { if (!error) precise.pageRendered(pageNumber); });
 app.eventBus.on('scalechanging', publish);
 const findStatuses = ['found', 'not-found', 'wrapped', 'pending'];
@@ -325,11 +333,19 @@ window.addEventListener('message', event => {
     selectionMenu.close();
     precise.setDocument(null);
     documentId = message.documentId;
+    firstPageRendered = false;
     nativeLayoutRequested = message.nativeLayout === true;
     activeDocument = null; selection = ''; selectionRaw = ''; selectionRects = []; selectionAnchor = '';
     outline = []; destinations = []; pageHasText = null; findResult = null; citationMetadata = null; ++scanSequence;
     snapshots.clear(); ledger = new ExportState(); pendingEdit = false; annotations.reset();
   } else if (message.documentId !== documentId) return;
+  if (message.type === 'cancel-page-raster') {
+    if (pageRaster?.id === message.ocrId) {
+      pageRaster.cancelled = true;
+      pageRaster.render?.cancel();
+    }
+    return;
+  }
   if (message.type === 'native-layout') { precise.setNativeLayout(message.page, message.layout); return; }
   if (message.type === 'dismiss-link-preview') { linkPreview.close(); return; }
   if (message.type === 'dismiss-selection-menu') { selectionMenu.close(); linkPreview.close(); return; }
@@ -379,6 +395,31 @@ window.addEventListener('message', event => {
           const page = await activeDocument.getPage(message.page);
           const text = await page.getTextContent();
           reply(text.items.map(item => typeof item.str === 'string' ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('').trim());
+        } else if (message.type === 'page-raster') {
+          const job = pageRaster = { id: message.ocrId, render: null, cancelled: false };
+          try {
+            const page = await activeDocument.getPage(message.page);
+            if (job.cancelled || documentId !== message.documentId) throw Error('识别已取消');
+            const original = page.getViewport({ scale: 1, rotation: app.pdfViewer.pagesRotation + page.rotate });
+            const dimension = Math.min(2800, Number(message.maxDimension));
+            if (!Number.isSafeInteger(dimension) || dimension < 100) throw Error('OCR 图像尺寸无效');
+            const viewport = page.getViewport({ scale: dimension / Math.max(original.width, original.height), rotation: original.rotation });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.floor(viewport.width));
+            canvas.height = Math.max(1, Math.floor(viewport.height));
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            job.render = page.render({ canvas, canvasContext: context, viewport, annotationMode: 0, background: '#ffffff' });
+            await job.render.promise;
+            const { width, height } = canvas;
+            const rgba = context.getImageData(0, 0, width, height).data;
+            canvas.width = canvas.height = 0;
+            const pixels = new Uint8Array(width * height);
+            for (let i = 0, offset = 0; i < pixels.length; i++, offset += 4) {
+              pixels[i] = (rgba[offset] * 77 + rgba[offset + 1] * 150 + rgba[offset + 2] * 29) >> 8;
+            }
+            if (!job.cancelled && message.documentId === documentId) reply({ pixels, width, height }, [pixels.buffer]);
+            else throw Error('识别已取消');
+          } finally { pageRaster = null; }
         } else if (message.type === 'locate-source') {
           const { page, position } = message;
           const view = app.pdfViewer.getPageView(page - 1);
@@ -461,7 +502,15 @@ window.addEventListener('message', event => {
         } else if (message.type === 'annotation-note') {
           reply(await annotations.finishNote(message.id, message.value));
         } else if (message.type === 'flush') reply(flush());
-        else if (message.type === 'export') {
+        else if (message.type === 'pdf-draft') {
+          observe();
+          if (!ledger.dirty) { reply(null); return; }
+          const pdf = activeDocument;
+          if ((await pdf.getDownloadInfo()).length > 128 * 1024 * 1024) throw Error('批注快照超过 128 MiB');
+          const bytes = await pdf.saveDocument();
+          if (message.documentId !== documentId || pdf !== activeDocument) return;
+          reply(bytes, [bytes.buffer]);
+        } else if (message.type === 'export') {
           exporting = true;
           try {
             flush();

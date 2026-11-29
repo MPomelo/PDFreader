@@ -22,6 +22,9 @@ import { CitationDialog } from './citation/CitationDialog';
 import { TextPane, type TextEditor } from './text/TextPane';
 import { TextToolbar } from './text/TextToolbar';
 import { EncodingDialog } from './text/EncodingDialog';
+import { DraftRecoveryDialog } from './text/DraftRecoveryDialog';
+import { PdfRecoveryDialog } from './reader/PdfRecoveryDialog';
+import { OcrDialog } from './reader/OcrDialog';
 import { cursorStore } from './text/cursor-store';
 import { acceptDocuments, newTextTab, type TextKind, type TextTab } from './text/document';
 import { imageName, isImage, markdownUrl, readDroppedImage, storeImage } from './text/attachments';
@@ -30,8 +33,13 @@ import { columns, columnOf, type Column } from './workspace/layout';
 import { WorkspaceHeader } from './workspace/WorkspaceHeader';
 import { TranslationSource } from './workspace/TranslationSource';
 import { WorkspaceTranslation } from './workspace/WorkspaceTranslation';
+import type { TranslationExcerpt } from './translation/TranslationView';
 import { isTabDirty, useWorkspaceStore } from './workspace/useWorkspaceStore';
-import { ChatPane, type Material } from './chat/ChatPane';
+import { ChatPane, type Material, type StopChat } from './chat/ChatPane';
+import { chatHistory } from './chat/history';
+import { MaterialSourceDialog } from './chat/MaterialSourceDialog';
+import { sourceFor } from './chat/source-location';
+import { useMaterialLocation } from './chat/useMaterialLocation';
 import './ui/tokens.css';
 import './ui/base.css';
 import './ui/workspace.css';
@@ -40,9 +48,9 @@ import './ui/annotations.css';
 const systemColorScheme = window.matchMedia('(prefers-color-scheme: dark)');
 
 function App() {
-  const [translationSignals, setTranslationSignals] = useState<Record<string, { pdf: string; count: number }>>({});
+  const [translationSignals, setTranslationSignals] = useState<Record<string, { pdf: string; count: number; excerpt?: TranslationExcerpt }>>({});
   const [chatMaterials, setChatMaterials] = useState<Record<string, Material[]>>({});
-  const chatStops = useRef(new Map<string, () => Promise<void>>());
+  const chatStops = useRef(new Map<string, StopChat>());
   const [chatRevisions, setChatRevisions] = useState<Record<string, number>>({});
   const panes = useRef(new Map<string, ReaderAdapter>());
   const editors = useRef(new Map<string, TextEditor>());
@@ -74,6 +82,9 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const [citationId, setCitationId] = useState('');
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [pdfRecoveryOpen, setPdfRecoveryOpen] = useState(false);
+  const [ocr, setOcr] = useState<{ tab: PdfTab; page: number; pane: ReaderAdapter } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [viewport, setViewport] = useState(window.innerWidth);
   const [preferredWidths, setPreferredWidths] = useState(() => {
@@ -91,7 +102,7 @@ function App() {
     maximized, setMaximized, layoutReady, setLayoutReady, preserveLayout, temporaryChats,
     active, translation, pdfs, reader, text, openColumns, verticalSplit, horizontalSplit, gridLayout,
     updateTabs, updateWorkspace, updateExtras, focusColumn, moveTab, collapseColumn, resetWorkspace, resizeWorkspace,
-    resolveTranslationSource, setTranslationSource, addFeature, addDocument, patchText, activate,
+    resolveTranslationSource, setTranslationSource, addFeature, addDocument, patchText: updateText, activate,
     revealTranslation, openConversation, setTemporaryChat, removeFromWorkspace, workspaceSnapshot, cycleColumns,
   } = useWorkspaceStore({
     isExclusive: () => exclusive.current,
@@ -133,8 +144,10 @@ function App() {
 
   const {
     operation, missing, prompt, answerLeave, encodingFile, encodingError, answerEncoding,
-    runOperation, queueOpen, scheduleProgress, openData, fileOpen, choose, openRecent, relocate, locateNote,
-    exportTab, saveTab, closeTab, closeWindow, relocateWorkspace,
+    runOperation, queueOpen, scheduleProgress, reportRestoreRender, openData, fileOpen, choose, openRecent, relocate, locateNote,
+    exportTab, saveTab, closeTab, closeWindow, relocateWorkspace, openCitationPath,
+    recoverableDrafts, trackTextDraft, recoverTextDraft, discardTextDraft,
+    trackPdfDraft, recoverablePdfs, recoverPdfDraft, discardPdfDraft,
   } = useDocumentLifecycle({
     exclusiveRef: exclusive,
     tabsRef,
@@ -189,13 +202,16 @@ function App() {
     onError: setError,
     onNotice: setNotice,
   });
+  const { locateMaterial, missingSource, chooseCitationSource, closeMissingSource } = useMaterialLocation({
+    tabs, tabsRef, workspaceRef, exclusiveRef: exclusive, panes, editors, activate, moveTab, patchText, runOperation, openCitationPath,
+  });
 
   const navigationPdf = active?.kind === 'pdf' ? active : pdfs.find(tab => tab.id === navigationId) ?? pdfs.find(tab => tab.id === workspace.selected.upper);
   const navigationReader = navigationPdf?.state ?? null;
   const navigationTabId = navigationPdf?.id ?? '';
   const citationTab = tabs.find(tab => tab.id === citationId);
   const citationAdapter = panes.current.get(citationId);
-  modalRef.current = settingsOpen || !!prompt || !!citationTab || !!encodingFile || !!translationConflict;
+  modalRef.current = settingsOpen || recoveryOpen || pdfRecoveryOpen || !!ocr || !!prompt || !!citationTab || !!encodingFile || !!translationConflict || !!missingSource;
 
   function newTranslation(column: Column) {
     const existing = extrasRef.current.find(tab => tab.kind === 'translation');
@@ -227,6 +243,10 @@ function App() {
   function registerText(id: string, editor: TextEditor | null) {
     if (editor) editors.current.set(id, editor);
     else editors.current.delete(id);
+  }
+  function patchText(id: string, patch: Partial<TextTab>) {
+    updateText(id, patch);
+    trackTextDraft(id);
   }
   function editText(id: string, source: string | undefined, position: TextTab['position']) {
     cursorStore.set(id, position);
@@ -308,21 +328,25 @@ function App() {
   function opened(id: string, state?: ReaderState, message?: string) {
     updateTabs(items => items.map(tab => tab.id === id && tab.kind === 'pdf' ? { ...tab, bytes: undefined, state: state || null, error: message } : tab));
     if (state) scheduleProgress(id);
+    else reportRestoreRender(id);
   }
-  function requestTranslation(pdfId: string) {
+  function requestTranslation(pdfId: string, excerpt?: TranslationExcerpt) {
     const column = columnOf(workspaceRef.current, pdfId);
     if (!column) return;
     const id = revealTranslation(pdfId);
     const target = extrasRef.current.find(tab => tab.id === id);
     if (resolveTranslationSource(target?.source) !== pdfId) setTranslationSource(id, column);
-    setTranslationSignals(previous => ({ ...previous, [id]: { pdf: pdfId, count: (previous[id]?.count ?? 0) + 1 } }));
+    setTranslationSignals(previous => ({ ...previous, [id]: { pdf: pdfId, count: (previous[id]?.count ?? 0) + 1, excerpt } }));
   }
   function readerEvent(id: string, event: ReaderEvent) {
     const previous = tabsRef.current.find(tab => tab.id === id);
     if (previous?.kind !== 'pdf') return;
     if (event.type === 'state') {
       updateTabs(items => items.map(tab => tab.id === id && tab.kind === 'pdf' ? { ...tab, state: event.state } : tab));
+      trackPdfDraft(id, event.state);
       if (!previous.bytes && (previous.state?.page !== event.state.page || previous.state?.zoom !== event.state.zoom)) scheduleProgress(id);
+    } else if (event.type === 'first-page-rendered') {
+      reportRestoreRender(id);
     } else if (event.type === 'error') {
       setError(previous.name + '：' + event.message);
     } else if (event.type === 'export-requested') {
@@ -426,6 +450,10 @@ function App() {
       onReading={() => { void action('hide-navigation', id); setReading(value => !value); }}
       onCitation={() => openCitation(id)} onAction={value => { void action(value, id); }}
       onPosition={(page, zoom) => { void position(id, page, zoom); }}
+      onOcr={isTauri() ? () => {
+        const pane = panes.current.get(id);
+        if (tab.state && pane) setOcr({ tab, page: tab.state.page, pane });
+      } : undefined}
       onComment={() => { void panes.current.get(id)?.commentSelection().catch(error => setError(String(error))); }}
       onComments={() => { void panes.current.get(id)?.showComments().catch(error => setError(String(error))); }} />;
   }
@@ -452,7 +480,7 @@ function App() {
   async function clearChatHistory(ids?: string[]) {
     const targets = ids ?? extrasRef.current.filter(tab => tab.kind === 'chat' && !temporaryChats.current.has(tab.id)).map(tab => tab.id);
     await Promise.all(targets.map(id => chatStops.current.get(id)?.()));
-    await repository.deleteConversations(ids);
+    await chatHistory.delete(ids);
     setChatRevisions(previous => {
       const next = { ...previous };
       for (const id of targets) next[id] = (next[id] ?? 0) + 1;
@@ -471,42 +499,28 @@ function App() {
       if (!text.trim()) throw Error('没有可用文字。扫描页可手动粘贴文字。');
       const rectangle = mode === 'selection' ? state.selectionRects[0] : undefined;
       return { id: crypto.randomUUID(), documentId: id, fingerprint: tab.fingerprint, name: tab.name, page, text,
-        position: rectangle ? { x: rectangle.x, y: rectangle.y } : undefined };
+        position: rectangle ? { x: rectangle.x, y: rectangle.y } : undefined, source: sourceFor(tab) };
     }
     if (mode === 'document') {
       if (!tab.source.trim()) throw Error('文档没有可用文字。');
-      return { id: crypto.randomUUID(), documentId: id, name: tab.name, line: 1, text: tab.source };
+      return { id: crypto.randomUUID(), documentId: id, name: tab.name, line: 1, text: tab.source, source: sourceFor(tab, 0) };
     }
     const selection = editors.current.get(id)?.selection();
     if (!selection?.text.trim()) throw Error('请先在文档中选中文字。');
-    return { id: crypto.randomUUID(), documentId: id, name: tab.name, line: selection.line, text: selection.text };
+    return { id: crypto.randomUUID(), documentId: id, name: tab.name, line: selection.line, text: selection.text, source: sourceFor(tab, selection.from) };
+  }
+  function enqueueMaterial(material: Material) {
+    const current = workspaceRef.current;
+    const target = extrasRef.current.find(item => item.kind === 'chat' && item.id === current.selected.right);
+    const chatId = target?.id ?? addFeature('chat', 'right');
+    activate(chatId);
+    setChatMaterials(previous => ({ ...previous, [chatId]: [...(previous[chatId] ?? []), material] }));
   }
   async function attachMaterial(id: string, mode: 'selection' | 'page') {
     try {
-      const material = await makeMaterial(id, mode);
-      const current = workspaceRef.current;
-      const target = extrasRef.current.find(item => item.kind === 'chat' && item.id === current.selected.right);
-      const chatId = target?.id ?? addFeature('chat', 'right');
-      activate(chatId);
-      setChatMaterials(previous => ({ ...previous, [chatId]: [...(previous[chatId] ?? []), material] }));
+      enqueueMaterial(await makeMaterial(id, mode));
     } catch (error) { setError(String(error)); }
   }
-  async function locateMaterial(material: Material) {
-    const tab = tabsRef.current.find(item => item.kind === 'pdf' ? item.fingerprint === material.fingerprint : !material.fingerprint && item.id === material.documentId);
-    if (!tab) throw Error('请重新打开原文。已发送的片段仍在对话中。');
-    const sourceColumn = columnOf(workspaceRef.current, tab.id);
-    if (sourceColumn && sourceColumn === workspaceRef.current.focus) {
-      const target = columns.find(column => column !== sourceColumn && !workspaceRef.current.order[column].length);
-      if (target) moveTab(tab.id, target);
-    }
-    activate(tab.id);
-    if (tab.kind === 'pdf' && tab.state && material.page) await panes.current.get(tab.id)?.locateSource(material.page, material.position);
-    if (tab.kind !== 'pdf' && material.line) {
-      if (tab.mode === 'preview') patchText(tab.id, { mode: 'split' });
-      requestAnimationFrame(() => editors.current.get(tab.id)?.locate(material.line!, material.text));
-    }
-  }
-
   return <div className={'app workspace' + (reading ? ' reading-mode' : '')}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { if (!isTauri()) setDragging(true); event.preventDefault(); } }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
@@ -538,6 +552,14 @@ function App() {
     }} />}
     {error && <div className="error" role="alert">{error}<button aria-label="关闭错误提示" onClick={() => setError('')}><Dismiss20Regular /></button></div>}
     {notice && <div className="notice" role="status">{notice}<button aria-label="关闭通知" onClick={() => setNotice('')}><Dismiss20Regular /></button></div>}
+    {!!recoverableDrafts.length && <div className="local-problem" role="status">
+      <span>发现 {recoverableDrafts.length} 份未保存的文本草稿</span>
+      <button type="button" disabled={!layoutReady || !!operation} onClick={() => setRecoveryOpen(true)}>查看恢复草稿</button>
+    </div>}
+    {!!recoverablePdfs.length && <div className="local-problem" role="status">
+      <span>发现 {recoverablePdfs.length} 份未导出的 PDF 批注快照</span>
+      <button type="button" disabled={!layoutReady || !!operation} onClick={() => setPdfRecoveryOpen(true)}>查看批注恢复</button>
+    </div>}
     {library.problems.map(problem => <div className="local-problem" role="alert" key={problem.kind + problem.document}>
       <span>{problem.message}</span>
       <button onClick={() => { void repository.reload(); }}>重新载入</button>
@@ -624,7 +646,17 @@ function App() {
       onInstallUpdate={() => closeWindow(true)} installUpdateDisabled={!!operation || !layoutReady}
       open={settingsOpen} initialSection={settingsSection} onClose={() => setSettingsOpen(false)} theme={theme} onTheme={setTheme} accent={accent} onAccent={setAccent} preferences={preferences} onPreferences={value => { void changePreferences(value); }} automatic={automatic} onAutomatic={setAutomatic} documentKey={active?.kind === 'pdf' ? active.fingerprint : ''} />
     {citationTab && citationAdapter && <CitationDialog key={citationTab.id} documentName={citationTab.name} adapter={citationAdapter} onClose={() => setCitationId('')} />}
+    {missingSource && <MaterialSourceDialog material={missingSource.material} reason={missingSource.reason}
+      onChoose={chooseCitationSource} onClose={closeMissingSource} />}
     {encodingFile && <EncodingDialog name={encodingFile} error={encodingError} onAnswer={answerEncoding} />}
+    {recoveryOpen && <DraftRecoveryDialog drafts={recoverableDrafts} onRestore={recoverTextDraft}
+      onDiscard={discardTextDraft} onClose={() => setRecoveryOpen(false)} />}
+    {pdfRecoveryOpen && <PdfRecoveryDialog drafts={recoverablePdfs} onRestore={recoverPdfDraft}
+      onDiscard={discardPdfDraft} onClose={() => setPdfRecoveryOpen(false)} />}
+    {ocr && <OcrDialog name={ocr.tab.name} pane={ocr.pane} page={ocr.page} onClose={() => setOcr(null)}
+      onTranslate={text => requestTranslation(ocr.tab.id, { text, page: ocr.page })}
+      onAsk={text => enqueueMaterial({ id: crypto.randomUUID(), documentId: ocr.tab.id, fingerprint: ocr.tab.fingerprint,
+        name: ocr.tab.name, page: ocr.page, text, source: sourceFor(ocr.tab) })} />}
     <ConfirmDialogs workspace={workspace} translationConflict={translationConflict} onAnswerTranslationConflict={answerTranslationConflict}
       prompt={prompt} fallbackIsText={!!text} onAnswerLeave={answerLeave} />
     {dragging && !isTauri() && <div className="drop-target">松开以在新标签打开文档</div>}

@@ -41,6 +41,74 @@ Desktop UI checks require a Windows desktop and system Edge; see scripts named
 The browser/workspace fixtures explicitly mock translation; never treat them as
 proof of a live provider response. Do not add provider calls to CI.
 
+### Desktop PDF benchmark
+
+Use an isolated Windows build with a `local.pomelo.pdfreader.*-qa` Tauri
+identifier and pass its corresponding AppData directory. Close other instances
+of that QA build first. The harness saves and restores the QA workspace state.
+
+```powershell
+npm run bench:pdf -- <qa-exe> <qa-app-data-directory> 3
+```
+
+The report under `test-results/pdf-benchmark/` includes each run for a small
+paper, a generated 82 MiB scan, and a restored workspace with the paper selected
+and two scans in the background. It measures from process launch until the
+visible first-page canvas has rendered and until all restored tab headers are
+present. It then waits one second before sampling the application's and
+WebView2's working sets and timing a switch to a restored scan. Compare
+medians on the same Windows host.
+
+For the restore change shipped in 2.2.5, three runs on the same Windows host gave these
+medians.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Small paper first page | 1.47 s | 1.50 s |
+| 82 MiB scan first page | 2.29 s | 2.42 s |
+| Three-tab restore, visible first page | 3.34 s | 1.53 s |
+| Three-tab restore, all tab headers | 3.37 s | 3.46 s |
+| Three-tab restore, working set sample | 784 MiB | 959 MiB |
+
+Background files wait for the first visible PDF to render, with a 1.5 s
+timeout. The small paper appeared before either background viewer was
+created in all three candidate runs. Whole-file reads preserve the existing
+content fingerprint used by reading history and citations. The restore change
+addresses startup latency, and large scans still require substantial memory.
+
+### Windows upgrade regression
+
+The Windows Actions job runs `npm run test:windows-upgrade` after bundling. It
+verifies the last published installer against its pinned SHA-256, installs it
+silently, seeds legacy data, and overlays the candidate in the same directory.
+Both installed builds must restore the Markdown document and the PDF on page 2.
+The candidate must preserve preferences and migrate the saved conversation.
+
+For local development, supply both NSIS installers built with this Tauri
+configuration override. It gives the test its own product and profile.
+
+```json
+{
+  "identifier": "local.pomelo.pdfreader.upgrade-qa",
+  "productName": "PDFreader Upgrade QA",
+  "bundle": { "windows": { "nsis": { "installerHooks": null } } }
+}
+```
+
+Build each version with `npm run tauri -- build --config <qa-config.json>`
+and pass the two installer paths to `npm run test:windows-upgrade --`. The
+regression requires a fresh QA app data directory and removes its installation
+and profile after the run.
+
+`npm run test:integrated-workspace` runs after bundling on the Windows worker.
+It exercises crash recovery for Markdown and PDF annotations together, saves
+the recovered PDF through the Windows file picker, and checks the saved
+annotation in PDF.js. With an installed English OCR pack it also runs OCR,
+translation through a loopback fixture, chat history persistence and citation
+reopening after a restart. The Chinese fixture runs when the corresponding
+language pack and font are available. A local run accepts the isolated QA
+executable and its fresh Roaming AppData directory as arguments.
+
 ### Poppler selection prototype
 
 For desktop testing, set `PDFREADER_POPPLER_DIR` to the absolute path of a trusted,
@@ -65,6 +133,10 @@ For the matching upstream version, apply `scripts/patch-pdfjs-notes.mjs` followe
 by `scripts/patch-pdfjs-text-markup.mjs`, `scripts/patch-pdfjs-annotation-workspace.mjs`
 and `scripts/patch-pdfjs-textbox-toolbar.mjs` in that order. Rerun annotation
 and export checks after upgrading PDF.js.
+Run `npm run test:pdfjs-replay` to check the SHA-256 of the pinned official
+distribution, replay all four patches and compare the three patched modules
+byte for byte. The check repeats the replay to verify idempotence. It also
+accepts a previously downloaded archive via `npm run test:pdfjs-replay -- <zip>`.
 Keep upstream notices and regenerate both runtime license inventories before
 distributing a build. `NOTICE` lists original and third-party components.
 

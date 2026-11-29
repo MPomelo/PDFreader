@@ -81,6 +81,17 @@ export function saveWorkspace(workspace: Workspace, resources: Resource[]): Save
   return { ...next, version: 1, resources };
 }
 
+export function documentsToRestore(workspace: SavedWorkspace) {
+  const selected = [workspace.focus, ...columns.filter(column => column !== workspace.focus)]
+    .filter(column => !workspace.collapsed[column])
+    .map(column => workspace.selected[column]);
+  const files = workspace.resources.filter((resource): resource is Resource & { path: string } => !!resource.path);
+  return {
+    visible: selected.flatMap(id => files.filter(file => file.id === id)),
+    background: files.filter(file => !selected.includes(file.id)),
+  };
+}
+
 export function singleTranslation(workspace: SavedWorkspace): SavedWorkspace {
   const translations = workspace.resources.filter(tab => tab.kind === 'translation');
   if (translations.length < 2) return workspace;

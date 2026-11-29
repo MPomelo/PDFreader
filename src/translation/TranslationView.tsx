@@ -23,6 +23,8 @@ export type TranslationSnapshot = {
   lastAutomatic: string;
 };
 
+export type TranslationExcerpt = { text: string; page: number };
+
 type Props = {
   sourceId: string;
   reader: ReaderState | null;
@@ -33,6 +35,7 @@ type Props = {
   showMetadata?: boolean;
   showOriginal?: boolean;
   translateSignal?: number;
+  translateExcerpt?: TranslationExcerpt;
   isSignalConsumed?: (count: number) => boolean;
   onSignalConsumed?: (count: number) => void;
   sourceClosed?: boolean;
@@ -44,7 +47,7 @@ type Props = {
 
 export function TranslationView({
   sourceId, reader, documentKey, documentName, active, automatic,
-  showMetadata = false, showOriginal = false, translateSignal = 0,
+  showMetadata = false, showOriginal = false, translateSignal = 0, translateExcerpt,
   isSignalConsumed, onSignalConsumed, sourceClosed = false, disabled,
   onSettings, getSnapshot, onSnapshotChange,
 }: Props) {
@@ -69,7 +72,7 @@ export function TranslationView({
   const runLock = useRef(false);
   const statusRevision = useRef(0);
   const settingsRef = useRef('');
-  const runRef = useRef<(retry?: DisplayResult) => Promise<void>>(async () => {});
+  const runRef = useRef<(retry?: DisplayResult, excerpt?: TranslationExcerpt) => Promise<void>>(async () => {});
 
   const currentConfig = config ? JSON.stringify(config) : '';
   const profile = config?.profiles.find(item => item.id === config.activeId);
@@ -237,10 +240,19 @@ export function TranslationView({
     }
   }
 
-  async function run(retry?: DisplayResult) {
+  async function run(retry?: DisplayResult, excerpt?: TranslationExcerpt) {
     if (!config || !profile || runLock.current) return;
     const source = { ...context.current };
-    if (retry && retry.response.documentId === source.documentId) source.text = retry.original;
+    if (retry) {
+      if (retry.response.documentId !== source.documentId) return;
+      source.text = retry.original;
+    }
+    if (excerpt) {
+      source.text = source.selectedRaw = excerpt.text;
+      source.selectedPage = excerpt.page;
+      source.rects = [];
+      source.anchor = 'ocr:' + excerpt.page;
+    }
     if (!source.text.trim()) return;
     const configSnapshot = settingsRef.current;
     const id = crypto.randomUUID();
@@ -264,9 +276,9 @@ export function TranslationView({
     const request = { requestId: id, documentId: source.documentId, profileId: profile.id, kind: 'translate' as const, text: source.text };
     try {
       let response: ApiResult;
-      const key = documentKey ? await cacheKey(documentKey, source.text, source.rects, config, profile, source.anchor) : '';
+      const key = documentKey && !retry ? await cacheKey(documentKey, source.text, source.rects, config, profile, source.anchor) : '';
       if (!gate.current.accepts(generation, id)) return;
-      if (key && !retry) {
+      if (key) {
         const cached = await repository.cached(documentKey, key).catch(() => null);
         if (!gate.current.accepts(generation, id)) return;
         if (cached) {
@@ -350,8 +362,8 @@ export function TranslationView({
     if (snapshotCallbacks.current.isSignalConsumed?.(translateSignal)) return;
     snapshotCallbacks.current.onSignalConsumed?.(translateSignal);
     if (runLock.current) cancel();
-    void runRef.current();
-  }, [translateSignal, disabled, config, profile]);
+    void runRef.current(undefined, translateExcerpt);
+  }, [translateSignal, translateExcerpt, disabled, config, profile]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
