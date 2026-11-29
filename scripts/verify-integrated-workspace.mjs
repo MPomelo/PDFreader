@@ -14,6 +14,7 @@ if (process.platform !== 'win32' || !ci && (!executable || !profile || basename(
 }
 const exe = resolve(executable ?? 'src-tauri/target/release/pdfreader.exe');
 const data = resolve(profile ?? join(process.env.APPDATA, 'local.pomelo.pdfreader'));
+const policyPort = ci ? Number(process.env.PDFREADER_TEST_CDP_PORT || 0) : 0;
 if (!ci) {
   assert.equal(data.toLowerCase(), resolve(process.env.APPDATA, 'local.pomelo.pdfreader.upgrade-qa').toLowerCase());
   const product = execFileSync('powershell.exe', ['-NoProfile', '-Command',
@@ -65,7 +66,7 @@ const readDrafts = path => readdir(path).catch(error => { if (error.code === 'EN
 
 async function start(args = []) {
   const run = ++launch;
-  const port = 14890 + run;
+  const port = policyPort || 14890 + run;
   app = spawn(exe, args, { windowsHide: true, env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(scratch, `webview-${run}`),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   } });
@@ -87,6 +88,10 @@ async function stop() {
   const closed = once(app, 'exit');
   app.kill();
   await closed;
+  if (policyPort) {
+    await expect.poll(() => fetch(`http://127.0.0.1:${policyPort}/json/version`).then(() => true, () => false),
+      { timeout: 10000 }).toBe(false);
+  }
 }
 
 async function openOcr(lang) {

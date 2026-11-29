@@ -17,6 +17,7 @@ if (process.platform !== 'win32' || !isolated && (previousInput || candidateInpu
 }
 const product = isolated ? 'PDFreader Upgrade QA' : 'PDFreader';
 const identifier = isolated ? 'local.pomelo.pdfreader.upgrade-qa' : 'local.pomelo.pdfreader';
+const policyPort = isolated ? 0 : Number(process.env.PDFREADER_TEST_CDP_PORT || 0);
 const setupName = value => `${product}_${value}_x64-setup.exe`;
 const exists = path => stat(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 const powerShell = (command, env = {}) => execFileSync('powershell.exe', ['-NoProfile', '-Command', command],
@@ -60,7 +61,7 @@ async function run(file, args) {
 
 async function start() {
   const run = ++launch;
-  const port = 14880 + run;
+  const port = policyPort || 14880 + run;
   app = spawn(exe, [], { windowsHide: true, env: { ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: join(scratch, `webview-${run}`), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   } });
@@ -88,6 +89,10 @@ async function stop() {
   const closed = once(app, 'exit');
   app.kill();
   await closed;
+  if (policyPort) {
+    await expect.poll(() => fetch(`http://127.0.0.1:${policyPort}/json/version`).then(() => true, () => false),
+      { timeout: 10000 }).toBe(false);
+  }
 }
 
 try {

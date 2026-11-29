@@ -47,12 +47,30 @@ jobs:
       - run: npm run desktop:bundle
       - run: npm run test:link-preview
       - run: npm run test:text-browser
+      - name: Configure WebView2 debugging for desktop tests
+        shell: pwsh
+        run: |
+          # Elevated hosted runners need the machine policy for WebView2 DevTools.
+          # See https://github.com/actions/runner-images/issues/14738.
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -LiteralPath $policy -Name 'pdfreader.exe' -PropertyType String -Force -Value '--remote-debugging-port=14890 --remote-debugging-address=127.0.0.1' | Out-Null
       - name: Verify desktop OCR, crash recovery and citation reopening
         timeout-minutes: 6
+        env:
+          PDFREADER_TEST_CDP_PORT: '14890'
         run: npm run test:integrated-workspace
       - name: Verify Windows upgrade and local data migration
         timeout-minutes: 6
+        env:
+          PDFREADER_TEST_CDP_PORT: '14890'
         run: npm run test:windows-upgrade
+      - name: Clear WebView2 desktop-test policy
+        if: always()
+        shell: pwsh
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          Remove-ItemProperty -LiteralPath $policy -Name 'pdfreader.exe' -ErrorAction SilentlyContinue
       - name: Smoke-test Windows installer
         timeout-minutes: 4
         shell: pwsh
