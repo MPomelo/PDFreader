@@ -12,6 +12,7 @@ public static class PdfreaderSaveControl {
  [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr handle);
  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr handle, StringBuilder name, int count);
  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr handle, uint message, IntPtr wParam, string text);
+ [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
  public static string Dump(IntPtr dialog) {
   var result=new StringBuilder();
   EnumChildWindows(dialog,(handle,parameter)=>{var name=new StringBuilder(128);GetClassName(handle,name,128);if(name.ToString().Contains("Edit")||name.ToString().Contains("Combo")||GetDlgCtrlID(handle)==1001)result.AppendLine(GetDlgCtrlID(handle)+" "+name.ToString());return true;},IntPtr.Zero);
@@ -63,12 +64,18 @@ while ([DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Milliseconds 150
 }
 if ($nativeEdit -ne [IntPtr]::Zero) {
-    [void][PdfreaderSaveControl]::SendMessage($nativeEdit, 12, [IntPtr]::Zero, $TargetPath)
+    if ([PdfreaderSaveControl]::SendMessage($nativeEdit, 0x000C, [IntPtr]::Zero, $TargetPath) -eq [IntPtr]::Zero) {
+        throw 'Cannot enter the test filename in the native dialog'
+    }
 } elseif ($edit) {
     $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue($TargetPath)
 } else { $diagnostics | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path (Split-Path $TargetPath) 'native-save-controls.json') -Encoding UTF8; throw 'Native save filename control not found; control diagnostics saved' }
-$nativeSave = [PdfreaderSaveControl]::FindSave([IntPtr]$dialog.Current.NativeWindowHandle)
+$dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
+$nativeSave = [PdfreaderSaveControl]::FindSave($dialogHandle)
 if ($nativeSave -eq [IntPtr]::Zero) { throw 'Native save button not found' }
-[void][PdfreaderSaveControl]::SendMessage($nativeSave, 245, [IntPtr]::Zero, $null)
+# Send the save button's WM_COMMAND/BN_CLICKED notification. BM_CLICK depends on foreground focus.
+if (-not [PdfreaderSaveControl]::PostMessage($dialogHandle, 0x0111, [IntPtr]1, $nativeSave)) {
+    throw 'Cannot submit the native save dialog'
+}
 Write-Output 'Completed the native file dialog'

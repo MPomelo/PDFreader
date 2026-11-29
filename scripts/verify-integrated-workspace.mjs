@@ -231,7 +231,7 @@ try {
     promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts/save-stage05-dialog.ps1'),
       '-AppProcessId', String(app.pid), '-TargetPath', recovered], { windowsHide: true, timeout: 20000 }),
   ]);
-  await expect.poll(() => stat(recovered).then(item => item.size).catch(() => 0)).toBeGreaterThan(oldPdf.length);
+  await expect.poll(() => stat(recovered).then(item => item.size).catch(() => 0), { timeout: 15000 }).toBeGreaterThan(oldPdf.length);
   await expect(tab(recovered)).toBeVisible();
   await expect.poll(() => frame(recovered).locator('body').evaluate(async () => {
     const pdf = window.PDFViewerApplication?.pdfDocument;
