@@ -1,5 +1,9 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { Add20Regular, Chat20Regular, ChevronDown20Regular, Dismiss20Regular, DocumentPdf20Regular, DocumentText20Regular, MoreHorizontal20Regular, Translate20Regular } from '@fluentui/react-icons';
+import {
+  Add16Regular, Chat16Regular, ChevronDown16Regular, ChevronRight16Regular, ChevronUp16Regular,
+  Dismiss16Regular, Document16Regular, DocumentText16Regular, MoreHorizontal16Regular, Translate16Regular,
+} from '@fluentui/react-icons';
+import { displayPath } from '../ui/display-path';
 import { columns, columnName, type Column } from './layout';
 
 export type HeaderTab = { id: string; kind: string; name: string; path?: string; dirty?: boolean };
@@ -66,23 +70,23 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
       {tabs.map((tab, index) => <div className={'document-tab' + (tab.id === selected ? ' selected' : '')} key={tab.id} data-tab-id={tab.id}
         draggable={!busy} onDragStart={event => { event.dataTransfer.setData(dragType, tab.id); event.dataTransfer.effectAllowed = 'move'; }}>
         <button id={'document-tab-' + tab.id} role="tab" aria-label={tab.name} aria-controls={'document-pane-' + tab.id}
-          aria-selected={tab.id === selected} tabIndex={tab.id === selected ? 0 : -1} title={tab.path || tab.name} onClick={() => onSelect(tab.id)}
+          aria-selected={tab.id === selected} tabIndex={tab.id === selected ? 0 : -1} title={displayPath(tab.path) || tab.name} onClick={() => onSelect(tab.id)}
           onKeyDown={event => {
             const targets: Record<string, number> = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
             const next = tabs[targets[event.key]];
             if (!next) return;
             event.preventDefault(); onSelect(next.id); document.getElementById('document-tab-' + next.id)?.focus();
           }}>
-          {tab.kind === 'translation' ? <Translate20Regular /> : tab.kind === 'chat' ? <Chat20Regular />
-            : tab.kind === 'pdf' ? <DocumentPdf20Regular /> : <DocumentText20Regular />}
+          {tab.kind === 'translation' ? <Translate16Regular /> : tab.kind === 'chat' ? <Chat16Regular />
+            : tab.kind === 'pdf' ? <Document16Regular /> : <DocumentText16Regular />}
           <span>{tab.name}</span>{tab.dirty && <span className="dirty-dot" aria-label={tab.kind === 'pdf' ? '有未导出修改' : '有未保存修改'} />}
         </button>
-        <button className="close-document" aria-label={'关闭 ' + tab.name} title={'关闭 ' + tab.name} disabled={busy} onClick={() => onClose(tab.id)}><Dismiss20Regular /></button>
+        <button className="close-document" aria-label={'关闭 ' + tab.name} title={'关闭 ' + tab.name} disabled={busy} onClick={() => onClose(tab.id)}><Dismiss16Regular /></button>
       </div>)}
     </div>
     <div className="toolbar-menu new-document">
       <button type="button" ref={addButton} popoverTarget={addMenuId}
-        aria-label={column === 'upper' ? '新建或打开文档' : columnName[column] + '新建或打开文档'}><Add20Regular /></button>
+        aria-label={column === 'upper' ? '新建或打开文档' : columnName[column] + '新建或打开文档'}><Add16Regular /></button>
       <div id={addMenuId} ref={addMenu} className="command-menu new-document-menu" popover="auto" onClick={event => {
         if ((event.target as Element).closest('button') && event.currentTarget.matches(':popover-open')) event.currentTarget.hidePopover();
       }}>
@@ -96,7 +100,7 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
     <div className="column-header-actions">
       {actions}
       {selected && <details className="toolbar-menu workspace-tab-menu">
-        <summary role="button" aria-label={columnName[column] + '标签操作'} title={columnName[column] + '标签操作'}><MoreHorizontal20Regular /></summary>
+        <summary role="button" aria-label={columnName[column] + '标签操作'} title={columnName[column] + '标签操作'}><MoreHorizontal16Regular /></summary>
         <div className="command-menu" onClick={event => {
           if ((event.target as Element).closest('button')) event.currentTarget.parentElement?.removeAttribute('open');
         }}>
@@ -105,7 +109,9 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
           <button onClick={onReset}>恢复默认比例</button>
         </div>
       </details>}
-      {onCollapse && <button type="button" aria-label={'收起' + columnName[column]} title={'收起' + columnName[column]} onClick={onCollapse}><ChevronDown20Regular /></button>}
+      {onCollapse && <button type="button" aria-label={'收起' + columnName[column]} title={'收起' + columnName[column]} onClick={onCollapse}>
+        {column === 'right' ? <ChevronRight16Regular /> : column === 'upper' ? <ChevronUp16Regular /> : <ChevronDown16Regular />}
+      </button>}
     </div>
   </div>;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { SaveArrowRight20Regular, ChevronLeft20Regular, ChevronRight20Regular, ZoomIn20Regular, ZoomOut20Regular, Highlight20Regular, TextUnderline20Regular, TextStrikethrough20Regular, TextT20Regular as Text20Regular, Edit20Regular as DrawShape20Regular, Comment20Regular, Translate20Regular, Wrench20Regular, Cursor20Regular, Print20Regular, ArrowRotateClockwise20Regular, BookOpen20Regular } from '@fluentui/react-icons';
+import { SaveArrowRight20Regular, ChevronLeft20Regular, ChevronRight20Regular, ZoomIn20Regular, ZoomOut20Regular, Highlight20Regular, TextUnderline20Regular, TextStrikethrough20Regular, TextT20Regular as Text20Regular, Edit20Regular as DrawShape20Regular, Comment20Regular, Translate20Regular, Options20Regular, Cursor20Regular, Print20Regular, ArrowRotateClockwise20Regular, BookOpen20Regular } from '@fluentui/react-icons';
 import type { ReaderAction, ReaderAdapter, ReaderState } from '../reader/ReaderAdapter';
 import { DocumentFind } from './DocumentFind';
 
@@ -20,7 +20,7 @@ export function DocumentToolbar({ reader, findAdapter, findModal, keyboardActive
   function dismissMenu(event: React.MouseEvent<HTMLDivElement>) { if ((event.target as Element).closest('button')) event.currentTarget.parentElement?.removeAttribute('open'); }
   const find = <DocumentFind key={reader?.documentId} adapter={findAdapter} result={reader?.find} disabled={disabled || findModal} keyboardActive={keyboardActive} />;
   const tools = <>
-    <div className="toolbar-group file-group"><button disabled={disabled} title="另存带批注的副本 (Ctrl+S)" onClick={onExport}><SaveArrowRight20Regular /><span>导出</span></button></div>
+    <div className="toolbar-group file-group"><button aria-label="导出" disabled={disabled} title="另存带批注的副本 (Ctrl+S)" onClick={onExport}><SaveArrowRight20Regular /><span>导出</span></button></div>
     <div className="toolbar-group paging-group"><button aria-label="上一页" title="上一页" disabled={disabled || reader?.page === 1} onClick={() => onAction('previous')}><ChevronLeft20Regular /></button><label className="page-control"><input aria-label="页码" inputMode="numeric" value={page} disabled={disabled} onChange={event => setPage(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') commit(); if (event.key === 'Escape') setPage(reader ? String(reader.page) : ''); }} /><span>/ {reader?.pages || '—'}</span></label><button aria-label="下一页" title="下一页" disabled={disabled || reader?.page === reader?.pages} onClick={() => onAction('next')}><ChevronRight20Regular /></button></div>
     <div className="toolbar-group zoom-group"><button aria-label="缩小" title="缩小" disabled={disabled} onClick={() => onAction('zoom-out')}><ZoomOut20Regular /></button><select aria-label="缩放" disabled={disabled} value={zoom} onChange={event => { if (reader) onPosition(reader.page, event.target.value); }}>{options.map(([value,label]) => <option key={value} value={value}>{label}</option>)}{!options.some(([value]) => value === zoom) && <option value={zoom}>{Math.round(Number(zoom) * 100)}%</option>}</select><button aria-label="放大" title="放大" disabled={disabled} onClick={() => onAction('zoom-in')}><ZoomIn20Regular /></button></div>
     <div className="toolbar-group action-group">{!compact && find}<details className="toolbar-menu"><summary role="button" title="批注工具" aria-label="批注工具"><Highlight20Regular /><span>批注</span></summary>
@@ -40,7 +40,7 @@ export function DocumentToolbar({ reader, findAdapter, findModal, keyboardActive
       <details className="toolbar-menu" onToggle={event => {
         if (event.target === event.currentTarget && !event.currentTarget.open) event.currentTarget.querySelector('.more-pdf-tools')?.removeAttribute('open');
       }}>
-        <summary role="button" aria-label="阅读工具" title="阅读工具"><Wrench20Regular /><span>工具</span></summary>
+        <summary role="button" aria-label="阅读工具" title="阅读工具"><Options20Regular /><span>工具</span></summary>
         <div className="command-menu" onClick={dismissMenu}>
           {onOcr && <button disabled={disabled} onClick={onOcr}>离线识别当前页</button>}
           <button disabled={disabled} onClick={() => onAction('thumbnails')}>页面缩略图</button>
@@ -60,7 +60,7 @@ export function DocumentToolbar({ reader, findAdapter, findModal, keyboardActive
   if (compact) return <div className="compact-document-actions">
     {find}
     <details className="toolbar-menu compact-document-menu">
-      <summary role="button" aria-label="PDF 工具" title="PDF 工具"><Wrench20Regular /></summary>
+      <summary role="button" aria-label="PDF 工具" title="PDF 工具"><Options20Regular /></summary>
       <div className="compact-document-popup document-toolbar" role="group" aria-label="文档工具栏">{tools}</div>
     </details>
   </div>;

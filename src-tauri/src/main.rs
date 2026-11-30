@@ -111,10 +111,18 @@ fn read_validated_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportPdfMeta {
+    suggested_name: String,
+}
+
 #[tauri::command]
-async fn export_pdf(bytes: Vec<u8>, suggested_name: String, state: tauri::State<'_, AllowedFiles>) -> Result<Option<String>, String> {
+async fn export_pdf(request: tauri::ipc::Request<'_>, state: tauri::State<'_, AllowedFiles>) -> Result<Option<String>, String> {
+    let (meta, bytes) = binary_request::<ExportPdfMeta>(&request)?;
+    let bytes = bytes.to_vec();
     let originals: Vec<PathBuf> = state.0.lock().map_err(|e| e.to_string())?.iter().cloned().collect();
-    tauri::async_runtime::spawn_blocking(move || files::choose_pdf_export(&bytes, &suggested_name, &originals))
+    tauri::async_runtime::spawn_blocking(move || files::choose_pdf_export(&bytes, &meta.suggested_name, &originals))
         .await.map_err(|e| e.to_string())?
 }
 

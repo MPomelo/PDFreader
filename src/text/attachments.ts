@@ -172,7 +172,7 @@ export async function saveNativeText(tab: TextTab, destination: Destination) {
   const source = spans.reduceRight((text, span, index) => text.slice(0, span.from) + saved.urls[links[index]] + text.slice(span.to), tab.source);
   return {
     tab: { ...tab, path: saved.path, name: saved.name, revision: saved.revision, assetsDir: saved.assetsDir,
-      source, savedSource: source, savedEncoding: tab.encoding, savedBom: tab.bom },
+      source, savedSource: source, savedEncoding: tab.encoding, savedBom: tab.bom, staged: {} },
     changes,
   };
 }

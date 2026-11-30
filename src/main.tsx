@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { isTauri } from '@tauri-apps/api/core';
-import { DocumentPdf20Regular, Dismiss20Regular, FolderOpen20Regular } from '@fluentui/react-icons';
+import { Dismiss16Regular, Dismiss20Regular, DocumentAdd20Regular, FolderOpen20Regular } from '@fluentui/react-icons';
 import { ReaderAdapter, type ReaderEvent, type ReaderState, type ReaderAction, type AnnotationWorkspace, type AnnotationDraft, type AnnotationAction } from './reader/ReaderAdapter';
 import { DocumentPane, type PdfTab } from './reader/DocumentPane';
 import { useDocumentLifecycle } from './reader/useDocumentLifecycle';
@@ -84,6 +84,8 @@ function App() {
   const [citationId, setCitationId] = useState('');
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [pdfRecoveryOpen, setPdfRecoveryOpen] = useState(false);
+  const [dismissedDraftBanner, setDismissedDraftBanner] = useState(false);
+  const [dismissedPdfBanner, setDismissedPdfBanner] = useState(false);
   const [ocr, setOcr] = useState<{ tab: PdfTab; page: number; pane: ReaderAdapter } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [viewport, setViewport] = useState(window.innerWidth);
@@ -304,7 +306,7 @@ function App() {
             if (current?.kind !== 'markdown') return;
             patchText(id, { staged: { ...current.staged, [path]: file } });
           }
-          const label = name.replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '\$&');
+          const label = name.replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '\\$&');
           const link = `![${label}](${markdownUrl(path)})`;
           editor.insert(link, nextPosition);
           if (nextPosition !== undefined) nextPosition += link.length;
@@ -552,13 +554,15 @@ function App() {
     }} />}
     {error && <div className="error" role="alert">{error}<button aria-label="关闭错误提示" onClick={() => setError('')}><Dismiss20Regular /></button></div>}
     {notice && <div className="notice" role="status">{notice}<button aria-label="关闭通知" onClick={() => setNotice('')}><Dismiss20Regular /></button></div>}
-    {!!recoverableDrafts.length && <div className="local-problem" role="status">
+    {!!recoverableDrafts.length && !dismissedDraftBanner && <div className="local-problem" role="status">
       <span>发现 {recoverableDrafts.length} 份未保存的文本草稿</span>
       <button type="button" disabled={!layoutReady || !!operation} onClick={() => setRecoveryOpen(true)}>查看恢复草稿</button>
+      <button type="button" className="local-problem-dismiss" aria-label="隐藏草稿恢复提示" title="本次运行隐藏此提示" onClick={() => setDismissedDraftBanner(true)}><Dismiss16Regular /></button>
     </div>}
-    {!!recoverablePdfs.length && <div className="local-problem" role="status">
+    {!!recoverablePdfs.length && !dismissedPdfBanner && <div className="local-problem" role="status">
       <span>发现 {recoverablePdfs.length} 份未导出的 PDF 批注快照</span>
       <button type="button" disabled={!layoutReady || !!operation} onClick={() => setPdfRecoveryOpen(true)}>查看批注恢复</button>
+      <button type="button" className="local-problem-dismiss" aria-label="隐藏批注恢复提示" title="本次运行隐藏此提示" onClick={() => setDismissedPdfBanner(true)}><Dismiss16Regular /></button>
     </div>}
     {library.problems.map(problem => <div className="local-problem" role="alert" key={problem.kind + problem.document}>
       <span>{problem.message}</span>
@@ -578,7 +582,7 @@ function App() {
             onRecent={recent => { void openRecent(recent); }} onRelocate={recent => { void relocate(recent); }}
             onNote={note => { void locateNote(note); }} onError={setError} />}
       </div>}
-      <section className="reader workspace-grid" data-split-lower={verticalSplit} aria-label="文档内容" style={gridLayout}>
+      <section className="reader workspace-grid" data-split-lower={verticalSplit} data-multi={openColumns.length > 1} aria-label="文档内容" style={gridLayout}>
         {openColumns.map(column => <div key={column} className="workspace-column" data-column={column} data-focused={column === workspace.focus} style={{ gridArea: column }}
           onPointerDownCapture={() => { if (workspaceRef.current.focus !== column) focusColumn(column); }}
           onFocusCapture={() => { if (workspaceRef.current.focus !== column) focusColumn(column); }}>
@@ -594,7 +598,22 @@ function App() {
             })()}
           </WorkspaceHeader>
           {!workspace.selected[column] && (column === 'upper'
-            ? <div className="welcome"><DocumentPdf20Regular /><h1>打开文档</h1><p>选择或拖入 PDF、Markdown 和 TXT 文件。</p><button className="primary" disabled={!!operation} onClick={() => { void choose(); }}><FolderOpen20Regular />打开文档</button><span>Ctrl + O 打开 · Ctrl + Tab 切换标签</span><button onClick={() => { void queueOpen(async () => { const response = await fetch('/pdfjs/web/compressed.tracemonkey-pldi-09.pdf'); if (!response.ok) throw Error('示例文件不可用'); await openData(new Uint8Array(await response.arrayBuffer()), '示例论文.pdf'); }); }}>阅读示例论文</button></div>
+            ? <div className="welcome">
+              <div className="welcome-card">
+                <h1>打开文档</h1>
+                <p>选择或拖入 PDF、Markdown 和 TXT 文件。</p>
+                <div className="welcome-actions">
+                  <button className="primary" disabled={!!operation} onClick={() => { void choose(); }}><FolderOpen20Regular />打开文档</button>
+                  <button className="btn-secondary" disabled={!!operation} onClick={() => createText('markdown', 'upper')}><DocumentAdd20Regular />新建 Markdown</button>
+                </div>
+                <button className="welcome-sample" disabled={!!operation} onClick={() => { void queueOpen(async () => { const response = await fetch('/pdfjs/web/compressed.tracemonkey-pldi-09.pdf'); if (!response.ok) throw Error('示例文件不可用'); await openData(new Uint8Array(await response.arrayBuffer()), '示例论文.pdf'); }); }}>阅读示例论文</button>
+                <div className="welcome-shortcuts" aria-label="常用快捷键">
+                  <span><kbd>Ctrl</kbd>+<kbd>O</kbd> 打开</span>
+                  <span><kbd>Ctrl</kbd>+<kbd>Tab</kbd> 切换标签</span>
+                  <span><kbd>F6</kbd> 切换分栏</span>
+                </div>
+              </div>
+            </div>
             : <p className="empty-column">用加号打开或新建标签。</p>)}
         </div>)}
         {horizontalSplit && !maximized && <WorkspaceSeparator vertical value={workspace.rightShare} onChange={value => resizeWorkspace('rightShare', value)} />}

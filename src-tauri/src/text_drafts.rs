@@ -146,7 +146,15 @@ fn list(root: &Path) -> Result<DraftList, String> {
                 Ok(meta) => result.drafts.push(DraftSummary { id: meta.id, name: meta.name, path: meta.path, updated: meta.updated }),
                 Err(_) => result.unreadable += 1,
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {},
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let stale = entry.metadata().ok()
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 60);
+                if stale {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+            }
             Err(_) => result.unreadable += 1,
         }
     }

@@ -210,8 +210,8 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     gridTemplateAreas: maximized ? `"${maximized}"` : verticalSplit
       ? horizontalSplit ? '"upper divider-right right" "divider-lower divider-right right" "lower divider-right right"' : '"upper" "divider-lower" "lower"'
       : horizontalSplit ? `"${leftColumn} divider-right right"` : `"${openColumns[0] ?? 'upper'}"`,
-    gridTemplateRows: verticalSplit ? `minmax(88px, ${1 - workspace.lowerShare}fr) 5px minmax(88px, ${workspace.lowerShare}fr)` : 'minmax(0, 1fr)',
-    gridTemplateColumns: horizontalSplit ? `minmax(135px, ${1 - workspace.rightShare}fr) 5px minmax(136px, ${workspace.rightShare}fr)` : 'minmax(0, 1fr)',
+    gridTemplateRows: verticalSplit ? `minmax(88px, ${1 - workspace.lowerShare}fr) 1px minmax(88px, ${workspace.lowerShare}fr)` : 'minmax(0, 1fr)',
+    gridTemplateColumns: horizontalSplit ? `minmax(135px, ${1 - workspace.rightShare}fr) 1px minmax(136px, ${workspace.rightShare}fr)` : 'minmax(0, 1fr)',
   };
 
   return {

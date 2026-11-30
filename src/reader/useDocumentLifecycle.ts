@@ -18,7 +18,8 @@ import type { StopChat } from '../chat/ChatPane';
 import { chatHistory } from '../chat/history';
 import { sourceKind, textQuote } from '../chat/source-location';
 import { listTextDrafts, loadDraftImages, removeTextDraft, reopenDraftOriginal, TextDraftWriter, type DraftSummary, type TextDraft } from '../text/drafts';
-import { PdfDraftWriter, type PdfDraft } from './pdfDrafts';
+import { binaryCommand, PdfDraftWriter, type PdfDraft } from './pdfDrafts';
+import { displayPath } from '../ui/display-path';
 import type { ReaderState } from './ReaderAdapter';
 import { columnOf, documentsToRestore, readWorkspace, saveWorkspace, singleTranslation, type Column, type Resource, type Workspace } from '../workspace/layout';
 import type { DocumentTab } from '../workspace/useWorkspaceStore';
@@ -366,7 +367,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     const suggestedName = tab.name.replace(/\.pdf$/i, '') + '-批注.pdf';
     let destination: string | null;
     if (isTauri()) {
-      destination = await invoke<string | null>('export_pdf', { bytes: Array.from(bytes), suggestedName });
+      destination = await binaryCommand<string | null>('export_pdf', bytes, { suggestedName });
     } else {
       const picker = (window as any).showSaveFilePicker;
       if (!picker) {
@@ -403,7 +404,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     const state = await pane.markExported(token);
     opts.current.updateTabs(items => items.map(item => item.id === id && item.kind === 'pdf' ? { ...item, state } : item));
     trackPdfDraft(id, state);
-    opts.current.onNotice('已导出 ' + destination);
+    opts.current.onNotice('已导出 ' + displayPath(destination));
     return !state.dirty;
   }
 

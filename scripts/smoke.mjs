@@ -14,7 +14,7 @@ page.on('pageerror', error => errors.push(error.message));
 const evidence = [];
 try {
   await page.goto(process.env.SMOKE_URL || 'http://127.0.0.1:1421');
-  await page.getByRole('heading', { name: '专注阅读，从一份 PDF 开始' }).waitFor();
+  await page.getByRole('heading', { name: '打开文档' }).waitFor();
   await page.screenshot({ path: 'test-results/welcome.png' });
   await page.locator('input[type=file]').setInputFiles(pdf);
   await page.getByText('第 1 / 14 页', { exact: true }).waitFor({ timeout: 30000 });
@@ -33,13 +33,15 @@ try {
   await page.locator('.selection').waitFor();
   evidence.push({ check: '文档ID桥接与选区回传', result: 'passed', selection: await page.locator('.selection').textContent() });
   await page.screenshot({ path: 'test-results/reader-panels.png' });
+  await page.getByRole('button', { name: '阅读工具', exact: true }).click();
   await page.getByRole('button', { name: '专注阅读', exact: true }).click();
-  if (await page.locator('aside').count() !== 0) throw Error('侧栏未完全移除');
+  if (await page.locator('aside.navigation').count() !== 0) throw Error('侧栏未完全移除');
   const box = await page.locator('.reader').boundingBox();
   if (box.width !== 1280 || box.x !== 0) throw Error('隐藏后仍有侧栏占位');
   await page.screenshot({ path: 'test-results/reader-focused.png' });
-  await page.getByRole('button', { name: '专注阅读', exact: true }).click();
-  if (await page.locator('aside').count() !== 2) throw Error('阅读模式未恢复双栏');
+  await page.getByRole('button', { name: '阅读工具', exact: true }).click();
+  await page.getByRole('button', { name: '退出专注阅读', exact: true }).click();
+  if (await page.locator('aside.navigation').count() !== 1) throw Error('阅读模式未恢复左侧导航栏');
   evidence.push({ check: '双侧栏完全隐藏与恢复', result: 'passed', readerWidth: box.width });
   await viewer.locator('#pageNumber').fill('2');
   await viewer.locator('#pageNumber').press('Enter');

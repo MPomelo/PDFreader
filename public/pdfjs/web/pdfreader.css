@@ -1,5 +1,5 @@
 /* Small shell integration patch. Upstream Viewer controls remain upstream. */
-:root{--toolbar-bg-color:#fafafa;--toolbar-border-color:#e0e0e0;--body-bg-color:#e8e8e8;--button-hover-color:#ebebeb}
+:root{--toolbar-bg-color:#f6f7f9;--toolbar-border-color:rgba(15,23,42,.09);--body-bg-color:#eef0f3;--button-hover-color:rgba(15,23,42,.055)}
 #openFile,#secondaryOpenFile{display:none!important}
 .pdfreader-host-toolbar #toolbarContainer{height:0!important;padding:0!important;overflow:visible}
 .pdfreader-host-toolbar #toolbarViewer{visibility:hidden;height:0;pointer-events:none}
@@ -9,9 +9,9 @@
 .pdfreader-host-toolbar :is(#findbar,#secondaryToolbar,#editorFreeTextParamsToolbar){display:none!important}
 /* Explicit theme follows the shell, rather than mixing a light toolbar with
    white masks selected from the OS dark preference. Keep the PDF page intact. */
-:root{color-scheme:light;--main-color:#242424;--toolbar-icon-bg-color:#242424;--toolbar-icon-hover-bg-color:#242424;--toolbar-icon-opacity:1;--field-color:#242424;--field-bg-color:#fff}
+:root{color-scheme:light;--main-color:#1f2328;--toolbar-icon-bg-color:#1f2328;--toolbar-icon-hover-bg-color:#1f2328;--toolbar-icon-opacity:1;--field-color:#1f2328;--field-bg-color:#fff}
 :root[data-theme=light]{color-scheme:light!important}
-:root[data-theme=dark]{color-scheme:dark!important;--toolbar-bg-color:#252525;--toolbar-border-color:#484848;--body-bg-color:#171717;--button-hover-color:#383838;--main-color:#eee;--toolbar-icon-bg-color:#eee;--toolbar-icon-hover-bg-color:#eee;--field-color:#eee;--field-bg-color:#303030}
+:root[data-theme=dark]{color-scheme:dark!important;--toolbar-bg-color:#202226;--toolbar-border-color:rgba(255,255,255,.1);--body-bg-color:#121316;--button-hover-color:rgba(255,255,255,.065);--main-color:#eceef2;--toolbar-icon-bg-color:#eceef2;--toolbar-icon-hover-bg-color:#eceef2;--field-color:#eceef2;--field-bg-color:#272a30}
 .pdfreader-host-toolbar :is(#passwordDialog, #documentPropertiesDialog) {
   --button-font-size: var(--ui-font-size);
   font: var(--ui-font-size)/1.45 var(--ui-font-family);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { displayPath } from '../ui/display-path';
 import type { PdfDraft } from './pdfDrafts';
 
 export function PdfRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
@@ -38,7 +39,7 @@ export function PdfRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
           {drafts.map(item => <option value={item.id} key={item.id}>{item.name} · {new Date(item.updated).toLocaleString()}</option>)}
         </select>
       </label>
-      <p className="draft-origin">{draft.path || '原文来自临时标签'}</p>
+      <p className="draft-origin">{displayPath(draft.path) || '原文来自临时标签'}</p>
       <p>{confirm ? '永久放弃这份批注快照？' : '选择保存位置后，PDFreader 会打开带批注的副本。'}</p>
       {error && <p role="alert">{error}</p>}
       <div className="dialog-actions">

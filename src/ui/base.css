@@ -21,24 +21,24 @@ textarea {
 }
 
 svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex: none;
 }
 
 /* 统一按钮体系：默认幽灵按钮 + 主/次/危险分级 */
 button {
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 6px 8px;
-  min-width: 32px;
-  min-height: 32px;
+  gap: 6px;
+  padding: 5px 8px;
+  min-width: 30px;
+  min-height: 30px;
   cursor: pointer;
 }
 
@@ -161,24 +161,25 @@ iframe {
 aside {
   background: var(--panel);
   flex: none;
-  padding: 18px 16px;
+  padding: 16px 14px;
   overflow: auto;
 }
 
 aside h2 {
   font-size: var(--ui-heading-font-size);
   font-weight: 600;
-  margin: 0 0 20px;
+  margin: 0 0 14px;
 }
 
 aside h3 {
   font-size: var(--ui-font-size);
   color: var(--muted);
-  margin-top: 24px;
+  margin-top: 20px;
 }
 
 .navigation {
   width: 220px;
+  background: var(--surface);
   border-right: 1px solid var(--border);
 }
 
@@ -221,33 +222,83 @@ nav button {
   align-items: center;
   justify-content: center;
   background: var(--surface);
-  padding: 30px;
+  padding: 32px 24px;
   text-align: center;
 }
 
-.welcome > svg {
-  width: 48px;
-  height: 48px;
-  color: var(--accent);
-  margin-bottom: 15px;
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 420px;
+  width: 100%;
 }
 
 .welcome h1 {
-  font-size: calc(var(--ui-font-size) + 8px);
-  font-weight: 500;
-  margin: 10px 0;
+  font-size: calc(var(--ui-font-size) + 7px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0 0 8px;
+  color: var(--text);
 }
 
 .welcome p {
   font-size: var(--ui-font-size);
   color: var(--muted);
-  margin-bottom: 24px;
+  margin: 0 0 22px;
+  line-height: 1.6;
 }
 
-.welcome span {
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.welcome-actions svg {
+  width: 16px;
+  height: 16px;
+}
+
+.welcome-sample {
+  margin-top: 6px;
+  font-size: var(--ui-font-size);
+  color: var(--muted);
+}
+
+.welcome-sample:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.welcome-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+  margin-top: 22px;
   font-size: var(--ui-compact-font-size);
   color: var(--muted);
-  margin-top: 16px;
+}
+
+.welcome-shortcuts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.welcome-shortcuts kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-family: inherit;
+  font-size: var(--ui-compact-font-size);
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
 }
 
 footer {
@@ -255,13 +306,13 @@ footer {
   justify-content: space-between;
   gap: 12px;
   align-items: center;
-  height: 26px;
+  height: 25px;
   flex: none;
-  padding: 0 14px;
+  padding: 0 12px;
   font-size: var(--ui-compact-font-size);
   color: var(--muted);
   border-top: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--surface);
 }
 
 /* 状态反馈条与语义错误区 */
@@ -296,9 +347,9 @@ footer {
   background: var(--warning);
   color: var(--warning-text);
   border-bottom: 1px solid var(--border);
-  padding: 8px 14px;
+  padding: 6px 12px;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   font-size: var(--ui-font-size);
   align-items: center;
@@ -312,8 +363,21 @@ footer {
 }
 
 .local-problem button {
-  border: 1px solid currentColor;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
   font-size: var(--ui-font-size);
+  min-height: 26px;
+  padding: 3px 9px;
+}
+
+.local-problem .local-problem-dismiss {
+  border-color: transparent;
+  min-width: 26px;
+  padding: 3px;
+}
+
+.local-problem .local-problem-dismiss svg {
+  width: 15px;
+  height: 15px;
 }
 
 .loading {
@@ -384,8 +448,8 @@ footer {
   color: inherit;
   background: var(--panel);
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 8px;
+  border-radius: 6px;
+  padding: 7px 9px;
 }
 
 .field textarea {
@@ -474,9 +538,9 @@ footer {
 
 .unsaved-dialog {
   max-width: min(480px, calc(100vw - 32px));
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 22px 24px;
   color: var(--text);
   background: var(--panel);
   box-shadow: var(--shadow-lg);
@@ -546,8 +610,8 @@ footer {
 
 .resize-handle:hover,
 .resize-handle:focus-visible {
-  background: var(--selected);
-  outline: 1px solid var(--accent);
+  background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
+  outline: none;
 }
 
 .resizing-panels,
@@ -565,24 +629,35 @@ footer {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
-  padding-bottom: 12px;
+  padding: 3px;
   margin-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--hover);
 }
 
 .library-tabs button {
+  flex: 1 1 auto;
   font-size: var(--ui-font-size);
-  gap: 3px;
-  padding: 5px;
+  gap: 4px;
+  min-height: 27px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.library-tabs button[aria-selected="true"] {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .library-tabs svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .library-item {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
   padding: 10px 0;
   overflow-wrap: anywhere;
 }
@@ -617,8 +692,8 @@ footer {
 .note-overlay {
   width: min(720px, calc(100vw - 40px));
   max-height: calc(100dvh - 50px);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   padding: 0;
   color: var(--text);
   background: var(--panel);

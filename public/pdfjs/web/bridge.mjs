@@ -157,7 +157,15 @@ let observeScheduled = false;
 function scheduleObserve() {
   if (observeScheduled) return;
   observeScheduled = true;
-  setTimeout(() => { observeScheduled = false; observe(); publish(); annotations.schedule(); }, 0);
+  setTimeout(() => {
+    observeScheduled = false;
+    observe();
+    if (pendingEdit && !document.querySelector('.annotationEditorLayer [contenteditable="true"], .annotationLayer :is(input, textarea):focus')) {
+      pendingEdit = false;
+    }
+    publish();
+    annotations.schedule();
+  }, 0);
 }
 async function readPageText() {
   const sequence = ++scanSequence, pdf = activeDocument, id = documentId;

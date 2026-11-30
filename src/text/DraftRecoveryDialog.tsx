@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { displayPath } from '../ui/display-path';
 import { readTextDraft, type DraftSummary, type TextDraft } from './drafts';
 
 export function DraftRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
@@ -67,7 +68,7 @@ export function DraftRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
           {drafts.map(item => <option key={item.id} value={item.id}>{item.name} · {new Date(item.updated).toLocaleString()}</option>)}
         </select>
       </label>
-      <p className="draft-origin">{selected.path || '未保存到文件'}</p>
+      <p className="draft-origin">{displayPath(selected.path) || '未保存到文件'}</p>
       {previewError && <p role="alert">{previewError}</p>}
       {preview ? <>
         <textarea className="draft-preview" aria-label="草稿正文预览" readOnly value={preview.source.slice(0, 12000)} />

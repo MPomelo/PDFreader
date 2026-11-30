@@ -1,5 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {adjacentTabId,shortcutTabId} from '../src/reader/tabs.ts';
+import {displayPath} from '../src/ui/display-path.ts';
 import {defaultWorkspace,documentsToRestore,move,singleTranslation} from '../src/workspace/layout.ts';
 import {build} from 'esbuild';import {pathToFileURL} from 'node:url';import {resolve} from 'node:path';
 await build({entryPoints:['src/local/repository.ts'],outfile:'.local/workspace-repository.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
@@ -92,4 +93,11 @@ test('a different service route does not receive historical excerpts unless expl
   assert.equal(allowed.usage.sharedAcrossRoutes, 1);
   assert.ok(JSON.stringify(allowed.messages).includes(material.text));
   assert.ok(!JSON.stringify(allowed.messages).includes(material.source.path));
+});
+
+test('displayPath strips Windows verbatim prefixes while preserving standard and UNC paths', () => {
+  assert.equal(displayPath('\\\\?\\D:\\Papers\\note.md'), 'D:\\Papers\\note.md');
+  assert.equal(displayPath('\\\\?\\UNC\\server\\share\\paper.pdf'), '\\\\server\\share\\paper.pdf');
+  assert.equal(displayPath('D:\\Papers\\note.md'), 'D:\\Papers\\note.md');
+  assert.equal(displayPath(''), '');
 });

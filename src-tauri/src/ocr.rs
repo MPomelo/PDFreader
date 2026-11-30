@@ -92,7 +92,9 @@ pub async fn ocr_recognize(request: Request<'_>, state: State<'_, OcrState>) -> 
         let run = || -> windows::core::Result<String> {
             let _runtime = Runtime::start()?;
             let max = OcrEngine::MaxImageDimension()?;
-            if image.width > max || image.height > max { return Ok(String::new()); }
+            if image.width > max || image.height > max {
+                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057_u32 as i32)));
+            }
             let language = Language::CreateLanguage(&HSTRING::from(image.language))?;
             let engine = OcrEngine::TryCreateFromLanguage(&language)?;
             if !image.split || width < 2 { return recognize(&engine, &pixels, image.width, image.height, &worker); }
