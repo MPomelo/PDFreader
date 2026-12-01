@@ -1,6 +1,6 @@
 {
   "name": "pdfreader",
-  "version": "2.2.7-rc02",
+  "version": "2.2.7-rc03",
   "private": true,
   "overrides": {
     "katex": "0.19.1"

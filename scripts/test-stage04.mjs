@@ -91,7 +91,7 @@ test('late A stream chunks after B/cancel/document changes cannot commit', () =>
   gate.invalidate(); assert.equal(gate.accepts(b, 'B'), false);
 });
 test('panel widths clamp corrupted preferences and preserve a readable desktop PDF region', () => {
-  assert.deepEqual(parseWidths('broken'), { left: 220, right: 340 });
+  assert.deepEqual(parseWidths('broken'), { left: 216, right: 340 });
   assert.deepEqual(parseWidths('{"left":10000,"right":-20}'), { left: 400, right: 280 });
   for (const viewport of [1001, 1280, 1920]) {
     const layout = panelLayout({ left: 400, right: 720 }, viewport, true, true);

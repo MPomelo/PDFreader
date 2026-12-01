@@ -55,6 +55,18 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
     <div ref={strip} className="document-tabs" role="tablist" aria-label={column === 'upper' ? '文档标签' : columnName[column] + '标签'}>
       {tabs.map((tab, index) => <div className={'document-tab' + (tab.id === selected ? ' selected' : '')} key={tab.id} data-tab-id={tab.id} data-kind={tab.kind}
         ref={tab.id === selected ? selectedTab : undefined}
+        onPointerEnter={event => {
+          const viewport = strip.current;
+          const close = event.currentTarget.querySelector('.close-document');
+          if (!viewport || !close || event.pointerType !== 'mouse') return;
+          const stripBounds = viewport.getBoundingClientRect();
+          const tabBounds = event.currentTarget.getBoundingClientRect();
+          const visible = Math.min(stripBounds.right, tabBounds.right) - Math.max(stripBounds.left, tabBounds.left);
+          const minimum = Math.min(close.clientWidth + 8, stripBounds.width, tabBounds.width);
+          if (visible > 0 && visible < minimum) {
+            viewport.scrollLeft += (tabBounds.left < stripBounds.left ? -1 : 1) * (minimum - visible);
+          }
+        }}
         draggable={!busy} onDragStart={event => { event.dataTransfer.setData(dragType, tab.id); event.dataTransfer.effectAllowed = 'move'; }}>
         <button id={'document-tab-' + tab.id} role="tab" aria-label={tab.name} aria-controls={'document-pane-' + tab.id}
           aria-description={tab.dirty ? (tab.kind === 'pdf' ? '有未导出批注' : '有未保存修改') : undefined}

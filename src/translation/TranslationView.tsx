@@ -450,7 +450,7 @@ export function TranslationView({
   }
 
   return <aside className="translation" aria-label="翻译面板">
-    <div className="translation-header">
+    <div className="feature-toolbar translation-header">
       <button className="translation-locate" type="button" disabled={!onLocate}
         title={documentName} onClick={() => onLocate?.(displayed?.page || selectedPage)}>
         <ArrowUpRight16Regular /><span>{temporarySource ? '本次来自：' : ''}{documentName}</span><small>第 {displayed?.page || selectedPage} 页</small>

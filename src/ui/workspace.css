@@ -136,7 +136,8 @@
 }
 
 /* 文档工具栏与弹出菜单 */
-.document-toolbar {
+.document-toolbar,
+.feature-toolbar {
   display: flex;
   align-items: center;
   gap: 0;
@@ -144,7 +145,7 @@
   flex: none;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
-  padding: 2px 6px;
+  padding: 2px 5px;
 }
 
 .toolbar-group {
@@ -152,6 +153,12 @@
   align-items: center;
   gap: 2px;
   padding: 0 4px;
+}
+
+.toolbar-group > .toolbar-menu,
+.feature-toolbar > .toolbar-menu {
+  display: flex;
+  align-items: center;
 }
 
 .toolbar-group:first-child {
@@ -216,18 +223,21 @@
   text-overflow: ellipsis;
 }
 
-.zoom-group select {
-  width: max(82px, 6em);
-  padding: 4px 5px;
+.pdf-zoom-select {
+  flex: none;
+  inline-size: max(100px, calc(4em + 34px));
+  block-size: var(--tool-button-height);
+  padding: 0 5px;
   border: 1px solid transparent;
   border-radius: 5px;
   background: var(--panel);
   font: inherit;
   color: var(--text);
   cursor: pointer;
+  font-variant-numeric: tabular-nums;
 }
 
-.zoom-group select:hover:not(:disabled) {
+.pdf-zoom-select:hover:not(:disabled) {
   background: var(--hover);
 }
 
@@ -471,18 +481,21 @@ details[open] > .disclosure-label > svg {
   margin-bottom: 1px;
   border-radius: 6px 6px 0 0;
   color: var(--muted);
+  --tab-fill: var(--surface);
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .document-tab:not(.selected):hover {
-  background: var(--hover);
+  --tab-fill: color-mix(in srgb, var(--text) 8%, var(--surface));
+  background: var(--tab-fill);
   color: var(--text);
 }
 
 .document-tab.selected {
   height: var(--tab-height);
   margin-bottom: 0;
-  background: var(--panel);
+  --tab-fill: var(--panel);
+  background: var(--tab-fill);
   color: var(--text);
   font-weight: 600;
   z-index: 2;
@@ -527,6 +540,9 @@ details[open] > .disclosure-label > svg {
 }
 
 .document-tab .close-document {
+  position: sticky;
+  inset-inline: 3px;
+  z-index: 1;
   flex: 0 0 22px;
   width: 22px;
   min-width: 0;
@@ -534,8 +550,13 @@ details[open] > .disclosure-label > svg {
   height: 22px;
   margin-inline: 2px 3px;
   padding: 0;
+  background: var(--tab-fill);
   opacity: 0;
   pointer-events: none;
+}
+
+.document-tab .close-document:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 12%, var(--tab-fill));
 }
 
 .document-tab.selected .close-document,
@@ -742,8 +763,7 @@ details[open] > .disclosure-label > svg {
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--border);
+  padding-inline: 8px;
   font-size: var(--ui-font-size);
 }
 

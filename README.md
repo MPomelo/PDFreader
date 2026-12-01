@@ -4,7 +4,7 @@
 
 A local Windows workspace for reading and annotating PDFs, writing Markdown notes, and editing plain text.
 
-[下载 2.2.6 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) · [下载 2.2.7-rc02 预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc02) · [使用说明](docs/WORKSPACE_TABS_AND_SETTINGS.md) · [构建与贡献](CONTRIBUTING.md) · [隐私说明](docs/PRIVACY.md)
+[下载 2.2.6 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) · [下载 2.2.7-rc03 预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc03) · [使用说明](docs/WORKSPACE_TABS_AND_SETTINGS.md) · [构建与贡献](CONTRIBUTING.md) · [隐私说明](docs/PRIVACY.md)
 
 ![PDFreader 阅读与翻译界面](docs/assets/workspace-light.png)
 
@@ -30,9 +30,9 @@ A local Windows workspace for reading and annotating PDFs, writing Markdown note
 
 ## 安装与开始
 
-当前源码版本为 **2.2.7-rc02**，适用于 Windows 10/11 x64。[查看版本说明](docs/RELEASE_NOTES.md)。
+当前源码版本为 **2.2.7-rc03**，适用于 Windows 10/11 x64。[查看版本说明](docs/RELEASE_NOTES.md)。
 
-1. 在 GitHub 下载所选版本的 Windows x64 `-setup.exe`，并用同页的 `SHA256SUMS.txt` 核对。[2.2.6 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) · [2.2.7-rc02 预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc02)
+1. 在 GitHub 下载所选版本的 Windows x64 `-setup.exe`，并用同页的 `SHA256SUMS.txt` 核对。[2.2.6 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) · [2.2.7-rc03 预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc03)
 2. 运行安装程序。应用使用 Microsoft Edge WebView2 Runtime；已有运行时可离线阅读，缺失时安装程序需要联网下载安装运行时。日常使用无需 Node.js 或 Python。
 3. 点击“打开”选择文档，或通过“＋”新建 Markdown 和 TXT。PDF 也可从资源管理器的“打开方式”打开。
 4. 要在应用内翻译，在「设置 → 翻译配置」添加服务，填写相应的语言或模型，按需要输入密钥。可先测试固定短句，再保存并设为当前服务。选中文字后按 `Ctrl+Shift+Enter`。要通过 Google 翻译或必应翻译官网翻译，可从译文栏的「网页翻译」复制文字并打开官网，然后手动粘贴。

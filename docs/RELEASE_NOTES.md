@@ -1,5 +1,15 @@
 # Release notes
 
+## PDFreader 2.2.7-rc03
+
+适用于 Windows 10/11 x64 的预发行版。
+
+- 统一标准和紧凑密度下 TXT、Markdown 与译文、AI 对话的工具栏高度和对齐。
+- 更新紧凑 PDF 和文本工具栏的分组、按钮样式与窄栏布局。PDF 缩放菜单完整显示「适合页宽」。
+- 文档标签显示不全时，鼠标悬停仍可使用关闭按钮。
+
+Windows x64 安装包未签名。可用发布页的 `SHA256SUMS.txt` 核对安装包。 [2.2.7-rc03 下载](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc03)
+
 ## PDFreader 2.2.7-rc02
 
 适用于 Windows 10/11 x64 的预发行版。

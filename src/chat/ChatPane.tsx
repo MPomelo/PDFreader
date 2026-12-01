@@ -381,12 +381,14 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
     } catch (error) { setMessage(String(error)); }
   }
   return <div className="chat-pane">
-    <div className="chat-header">
-      <button type="button" aria-expanded={showHistory} onClick={() => { void list(); }}><History16Regular />对话历史</button>
+    <div className="feature-toolbar chat-header">
+      <button type="button" aria-label="对话历史" title="对话历史" aria-expanded={showHistory}
+        onClick={() => { void list(); }}><History16Regular /><span>对话历史</span></button>
       <label><input type="checkbox" checked={temporary} disabled={busy || clearing || !ready} onChange={event => { void toggleTemporary(event.target.checked); }} />临时会话</label>
       <div className="chat-header-actions">
-        {turns.length > 0 && <button type="button" className="chat-export" title="导出 Markdown" onClick={() => { void exportMarkdown(); }}><ArrowDownload16Regular />导出 MD</button>}
-        <button type="button" className="chat-new" onClick={onNew}><Add16Regular />新对话</button>
+        {turns.length > 0 && <button type="button" className="chat-export" aria-label="导出 MD" title="导出 Markdown"
+          onClick={() => { void exportMarkdown(); }}><ArrowDownload16Regular /><span>导出 MD</span></button>}
+        <button type="button" className="chat-new" aria-label="新对话" title="新对话" onClick={onNew}><Add16Regular /><span>新对话</span></button>
       </div>
     </div>
     {showHistory && <ul className="chat-history">

@@ -41,7 +41,10 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
   useEffect(() => { setPage(reader ? String(reader.page) : ''); setPageError(''); }, [reader?.page, reader?.documentId]);
   const available = width - (fontSize - 12) * 15;
   const wide = available >= 820 && density === 'standard' && !reading;
-  const inlineZoom = available >= 460 || reading;
+  const inlineZoom = available >= 430 || reading;
+  const inlineCursor = available >= 520 && !reading;
+  const inlineZoomButtons = wide || available >= 600 && !reading;
+  const inlineResearch = wide || available >= 900 && !reading;
   const labelled = available >= 620 && !reading;
   const disabled = !reader || busy;
   const isHighlight = reader?.annotationMode === 'highlight';
@@ -65,7 +68,7 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
     <button type="button" aria-label="手形拖动" title="手形拖动" aria-pressed={reader?.cursor === 'hand'} disabled={disabled}
       onClick={() => onAction('cursor-hand')}><HandLeft16Regular />{wide && <span>手形</span>}</button>
   </div>;
-  const zoomSelect = <select aria-label="缩放" disabled={disabled} value={zoom} onChange={event => zoomTo(event.target.value)}>
+  const zoomSelect = <select className="pdf-zoom-select" aria-label="缩放" disabled={disabled} value={zoom} onChange={event => zoomTo(event.target.value)}>
     {zoomOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     {!zoomOptions.some(([value]) => value === zoom) && <option value={zoom}>{Math.round(Number(zoom) * 100)}%</option>}
   </select>;
@@ -111,7 +114,7 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
   </div>;
   return <div ref={toolbar} role="toolbar" className="document-toolbar pdf-toolbar" aria-label="文档工具栏"
     data-wide={wide} data-reading={reading} data-collapsed={collapsed && !reading}>
-    <div className="toolbar-group pdf-cursor-group">{inlineZoom && !reading && cursor}</div>
+    {inlineCursor && <div className="toolbar-group pdf-cursor-group">{cursor}</div>}
     <div className="toolbar-group paging-group">
       <button aria-label="上一页" title="上一页" disabled={disabled || reader?.page === 1} onClick={() => onAction('previous')}><ChevronLeft16Regular /></button>
       <label className="page-control"><input aria-label="页码" aria-invalid={pageError ? true : undefined} inputMode="numeric" value={page}
@@ -126,9 +129,9 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
     </div>
     {inlineZoom && <div className="toolbar-group pdf-zoom-group">
       <div className="zoom-group">
-        {wide && <button aria-label="缩小" title="缩小" disabled={disabled} onClick={() => onAction('zoom-out')}><ZoomOut16Regular /></button>}
+        {inlineZoomButtons && <button aria-label="缩小" title="缩小" disabled={disabled} onClick={() => onAction('zoom-out')}><ZoomOut16Regular /></button>}
         {zoomSelect}
-        {wide && <button aria-label="放大" title="放大" disabled={disabled} onClick={() => onAction('zoom-in')}><ZoomIn16Regular /></button>}
+        {inlineZoomButtons && <button aria-label="放大" title="放大" disabled={disabled} onClick={() => onAction('zoom-in')}><ZoomIn16Regular /></button>}
       </div>
       {wide && presets}
     </div>}
@@ -143,7 +146,7 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
       <button disabled={disabled} aria-label="译文" title="显示或收起译文" aria-pressed={right && !reading} onClick={onRight}>
         <Translate20Regular />{labelled && <span>译文</span>}
       </button>
-      {wide && <>
+      {inlineResearch && <>
         <button disabled={disabled} title="问 AI" onClick={onAsk}><ChatBubblesQuestion20Regular /><span>问 AI</span></button>
         {onOcr && <button disabled={disabled} className={reader?.pageHasText === false ? 'btn-soft' : undefined} aria-label="离线识别当前页"
           title="离线识别当前页" onClick={onOcr}><ScanText20Regular /><span>OCR</span></button>}
@@ -153,17 +156,19 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
     <div className="toolbar-group utilities-group">
       {reading ? <button type="button" title="退出专注阅读 (Esc)" onClick={onReading}>退出专注阅读</button> : <>
         <CommandMenu label="更多 PDF 工具" disabled={busy} preserveSelection trigger={<MoreHorizontal20Regular />}>
-          {!inlineZoom && <div className="compact-tools">{cursor}{zoomSelect}</div>}
+          {(!inlineCursor || !inlineZoom) && <div className="compact-tools">{!inlineCursor && cursor}{!inlineZoom && zoomSelect}</div>}
           {!wide && <section aria-label="页面视图"><p>页面视图</p>{presets}{pageView}
             <button disabled={disabled} aria-pressed={reader?.scrollMode === 0}
               onClick={() => onAction(reader?.scrollMode === 0 ? 'scroll-page' : 'scroll-vertical')}>连续滚动</button>
-            <button disabled={disabled} onClick={() => onAction('zoom-out')}>缩小</button>
-            <button disabled={disabled} onClick={() => onAction('zoom-in')}>放大</button>
+            {!inlineZoomButtons && <>
+              <button disabled={disabled} onClick={() => onAction('zoom-out')}><ZoomOut16Regular />缩小</button>
+              <button disabled={disabled} onClick={() => onAction('zoom-in')}><ZoomIn16Regular />放大</button>
+            </>}
           </section>}
           <section aria-label="文档"><p>文档</p>
             <button disabled={disabled} onClick={onExport}><SaveArrowRight20Regular />导出 PDF 副本</button>
             <button disabled={disabled} onClick={() => onAction('print')}><Print20Regular />打印</button>
-            {!wide && <><button disabled={disabled} onClick={onAsk}>问 AI</button>
+            {!inlineResearch && <><button disabled={disabled} onClick={onAsk}>问 AI</button>
               {onOcr && <button disabled={disabled} onClick={onOcr}>离线识别当前页</button>}
               <button disabled={disabled} onClick={onCitation}>生成引文</button></>}
             <button disabled={disabled} onClick={() => onAction('document-properties')}>文档属性</button>

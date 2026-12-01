@@ -345,7 +345,23 @@ try {
   await page.evaluate(path => { window.qa.open = [path]; }, otherPdfPath);
   await windowOpen.click();
   await expect(pane('right').getByRole('tab', { name: 'different.pdf' })).toBeVisible();
-  await button('关闭 different.pdf', pane('right')).click();
+  const clippedTab = pane('right').locator('.document-tab').filter({ has: differentTab });
+  const clippedClose = button('关闭 different.pdf', clippedTab);
+  const hover = await clippedTab.evaluate(element => {
+    const strip = element.parentElement;
+    const bounds = element.getBoundingClientRect();
+    strip.style.maxWidth = `${bounds.left - strip.getBoundingClientRect().left + 56}px`;
+    const visible = strip.getBoundingClientRect().right - bounds.left;
+    if (visible < 30 || visible >= bounds.width) throw new Error('Expected a partially visible tab');
+    return { x: bounds.left + 8, y: bounds.top + bounds.height / 2 };
+  });
+  await page.mouse.move(hover.x, hover.y);
+  await expect(clippedClose).toHaveCSS('pointer-events', 'auto');
+  const closeBounds = await clippedClose.boundingBox();
+  assert.ok(closeBounds);
+  await page.mouse.click(closeBounds.x + closeBounds.width / 2, closeBounds.y + closeBounds.height / 2);
+  await expect(differentTab).toHaveCount(0);
+  await pane('right').getByRole('tablist').evaluate(element => { element.style.maxWidth = ''; });
   await tab('notes.md').press('Control+o');
   await expect(pane('lower').getByRole('tab', { name: 'different.pdf' })).toBeVisible();
   await pane('lower').locator('.document-tab').filter({ has: differentTab }).dragTo(pane('right').locator('.column-tabs'));
@@ -373,11 +389,12 @@ try {
 
   const verifyRows = async (height, toolbarHeight) => {
     const geometry = await page.locator('.column-tabs, .document-toolbar, #left-panel .navigation-title').evaluateAll(elements =>
-      elements.map(element => ({ row: element.classList.contains('pdf-toolbar') ? 'pdf-toolbar' : element.classList.contains('document-toolbar') ? 'toolbar' : 'tabs',
+      elements.map(element => ({ row: element.classList.contains('document-toolbar') ? 'toolbar' : 'tabs',
+        wide: element.matches('.pdf-toolbar[data-wide="true"]'),
         top: element.getBoundingClientRect().top, height: element.getBoundingClientRect().height,
         column: element.closest('.workspace-column')?.dataset.column ?? 'navigation' })));
     const upper = geometry.find(item => item.row === 'tabs' && item.column === 'upper');
-    assert.ok(geometry.every(item => item.height === (item.row === 'tabs' ? height : item.row === 'pdf-toolbar' ? 38 : toolbarHeight)),
+    assert.ok(geometry.every(item => item.height === (item.row === 'tabs' ? height : item.wide ? 62 : toolbarHeight)),
       JSON.stringify(geometry));
     assert.ok(geometry.filter(item => item.row === 'tabs' && item.column !== 'lower').every(item => item.top === upper.top));
     assert.deepEqual(await page.locator('.workspace-slot:not([hidden])').evaluateAll(slots => slots.map(slot =>

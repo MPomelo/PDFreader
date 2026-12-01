@@ -57,7 +57,7 @@ export function WorkspaceTranslation({ sourceId, configuredSource, pdfs, visible
   const sourceClosed = activeSource ? !pdfs.some(pdf => pdf.id === activeSource.id) : false;
 
   return <>
-    {!activeSource && <div className="workspace-feature-header">{sourceControl}
+    {!activeSource && <div className="feature-toolbar workspace-feature-header">{sourceControl}
       <p className="translation-source-status" role="status">请打开 PDF 或切换来源。</p></div>}
     {activeSource && <div className="tab-translation" hidden={!visible}>
       <TranslationView
