@@ -32,7 +32,7 @@ export function PdfRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
 
   return <dialog ref={dialog} className="unsaved-dialog draft-recovery" aria-labelledby="pdf-recovery-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <h2 id="pdf-recovery-title">恢复 PDF 批注</h2>
+    <DialogHeading id="pdf-recovery-title" onClose={onClose} busy={busy}>恢复 PDF 批注</DialogHeading>
     {draft && <>
       <label className="draft-select">选择批注快照
         <select value={draft.id} disabled={busy || confirm} onChange={event => { setSelected(event.target.value); setError(''); }}>
@@ -54,3 +54,4 @@ export function PdfRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
     </>}
   </dialog>;
 }
+import { DialogHeading } from '../ui/DialogHeading';

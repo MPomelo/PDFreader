@@ -67,7 +67,8 @@ export function CommandMenu({ label, title = label, trigger, children, className
       const right = Math.min(document.documentElement.clientWidth, pane?.right ?? Infinity) - gap;
       popup.style.maxWidth = `${Math.max(0, right - left)}px`;
       const width = popup.offsetWidth;
-      popup.style.left = `${Math.max(left, Math.min(pane ? anchor.left : anchor.right - width, right - width))}px`;
+      const start = button.closest('.activity-rail') ? anchor.right + gap : pane ? anchor.left : anchor.right - width;
+      popup.style.left = `${Math.max(left, Math.min(start, right - width))}px`;
 
       const below = Math.min(document.documentElement.clientHeight, workspace?.bottom ?? Infinity) - anchor.bottom - 2 * gap;
       const above = anchor.top - Math.max(0, workspace?.top ?? 0) - 2 * gap;

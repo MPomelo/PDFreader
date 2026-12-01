@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useDeferredValue, useState } from 'react';
 import { Compartment, EditorState, Transaction, type ChangeSpec } from '@codemirror/state';
 import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, redo, undo } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { markdown } from '@codemirror/lang-markdown';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { MarkdownRenderer } from '../translation/MarkdownRenderer';
 import { isImage, loadImage, relativePath } from './attachments';
 import { attachmentSource, copyText, supportsNativeAttachments, type TextTab } from './document';
+import { StatusBar } from '../ui/StatusBar';
 import './text.css';
 
 export interface TextEditor {
@@ -16,6 +17,7 @@ export interface TextEditor {
   find(): void;
   undo(): void;
   redo(): void;
+  history(): { undo: boolean; redo: boolean };
   insert(text: string, position?: number): void;
   apply(changes: ChangeSpec[]): void;
   atCoordinates(x: number, y: number): number | undefined;
@@ -154,6 +156,7 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
       },
       undo: () => { undo(view); },
       redo: () => { redo(view); },
+      history: () => ({ undo: undoDepth(view.state) > 0, redo: redoDepth(view.state) > 0 }),
       insert(text, position) {
         const selection = view.state.selection.main;
         const from = position ?? selection.from, to = position ?? selection.to;
@@ -192,9 +195,12 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
 
   return <div id={'document-pane-' + tab.id} className="document-pane text-pane" data-active={active}
     data-mode={tab.mode} role="tabpanel" aria-labelledby={'document-tab-' + tab.id} aria-hidden={!active} inert={!active}>
-    <div className="text-editor" ref={editorHost} hidden={tab.mode === 'preview'} />
-    {tab.kind === 'markdown' && tab.mode !== 'edit' && <article className="text-preview" aria-label="Markdown 预览">
-      <MarkdownRenderer source={deferredSource} image={Image} onCopy={copyMath} onCopyCode={copyCode} />
-    </article>}
+    <div className="text-content">
+      <div className="text-editor" ref={editorHost} hidden={tab.mode === 'preview'} />
+      {tab.kind === 'markdown' && tab.mode !== 'edit' && <article className="text-preview" aria-label="Markdown 预览">
+        <MarkdownRenderer source={deferredSource} image={Image} onCopy={copyMath} onCopyCode={copyCode} />
+      </article>}
+    </div>
+    {tab.mode !== 'preview' && <StatusBar text={tab} />}
   </div>;
 }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowSync20Regular, Chat20Regular, Dismiss20Regular, Settings20Regular, Translate20Regular, PlugConnected20Regular, Database20Regular } from '@fluentui/react-icons';
+import { ArrowSync20Regular, Chat20Regular, Dismiss20Regular, Settings20Regular, Translate20Regular, Database20Regular } from '@fluentui/react-icons';
 import { TranslationSettings, type TranslationDirtyState } from '../translation/TranslationSettings';
 import { repository, exportNotes, UI_FONT_SIZES, TRANSLATION_FONT_SIZES, type ReaderPreferences } from '../local/repository';
+import { scrollbarOptions } from './WorkspaceRail';
 import { ChatSettings } from '../chat/ChatSettings';
 import { ACCENTS, DENSITIES, PALETTES, type Accent, type Density, type Palette, type ThemeMode } from './appearance';
 import { UpdatePanel } from './UpdatePanel';
@@ -30,7 +31,7 @@ function isChatGroup(value: SettingsSection) {
 
 export function SettingsDialog({
   open, initialSection, onClose, theme, onTheme, accent, onAccent, palette, onPalette, density, onDensity, preferences, onPreferences,
-  automatic, onAutomatic, documentKey, onClearChat, onInstallUpdate, installUpdateDisabled,
+  automatic, onAutomatic, documentKey, onClearChat, onInstallUpdate, installUpdateDisabled, onRecoverDrafts, onRecoverPdfs, onUpdateAvailable,
 }: {
   open: boolean;
   initialSection: SettingsSection;
@@ -51,6 +52,9 @@ export function SettingsDialog({
   onClearChat: () => void;
   onInstallUpdate: () => Promise<string | void>;
   installUpdateDisabled: boolean;
+  onRecoverDrafts?: () => void;
+  onRecoverPdfs?: () => void;
+  onUpdateAvailable?: (available: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -149,12 +153,11 @@ export function SettingsDialog({
   }
 
   const categories = [
-    { id: 'general', label: '阅读与外观', icon: <Settings20Regular /> },
-    { id: 'translation', label: '翻译偏好', icon: <Translate20Regular /> },
-    { id: 'api', label: '翻译配置', icon: <PlugConnected20Regular /> },
-    { id: 'chat', label: 'AI设置', icon: <Chat20Regular /> },
+    { id: 'general', label: '外观与阅读', icon: <Settings20Regular /> },
+    { id: 'translation', label: '翻译', icon: <Translate20Regular /> },
+    { id: 'chat', label: 'AI 问答', icon: <Chat20Regular /> },
     { id: 'data', label: '本地数据', icon: <Database20Regular /> },
-    { id: 'update', label: '应用更新', icon: <ArrowSync20Regular /> },
+    { id: 'update', label: '关于与更新', icon: <ArrowSync20Regular /> },
   ] as const;
 
   const chatSection = isChatGroup(section);
@@ -170,7 +173,7 @@ export function SettingsDialog({
           <button
             type="button"
             key={category.id}
-            aria-pressed={section === category.id || (chatSection && category.id === 'chat')}
+            aria-pressed={section === category.id || (chatSection && category.id === 'chat') || (isTranslationGroup(section) && category.id === 'translation')}
             disabled={translationSaving}
             onClick={() => requestSection(category.id)}
           >
@@ -180,7 +183,8 @@ export function SettingsDialog({
       </nav>
       <div className="settings-content" ref={content}>
         {section === 'general' && <section>
-          <h2>阅读与外观</h2>
+          <h2>外观与阅读</h2>
+          <p className="settings-auto-save">修改即时生效并自动保存</p>
           <label className="field">界面主题
             <select aria-label="界面主题" value={theme} onChange={event => onTheme(event.target.value as ThemeMode)}>
               <option value="system">跟随系统</option>
@@ -193,6 +197,13 @@ export function SettingsDialog({
               <input type="radio" name="palette" checked={palette === value} onChange={() => onPalette(value)} />
               <span className="palette-preview" data-palette={value} aria-hidden="true"><i /><i /><i /></span>
               {PALETTES[value]}
+            </label>)}
+          </fieldset>
+          <fieldset className="appearance-picker scrollbar-options"><legend>滚动条显示</legend>
+            {scrollbarOptions.map(([mode, label]) => <label key={mode}>
+              <input type="radio" name="scrollbar-mode" checked={preferences.scrollbarMode === mode}
+                onChange={() => onPreferences({ ...preferences, scrollbarMode: mode })} />
+              {label}{mode === 'auto-hide' ? '（推荐）' : ''}
             </label>)}
           </fieldset>
           <fieldset className="accent-picker"><legend>强调色</legend>
@@ -237,9 +248,12 @@ export function SettingsDialog({
           <label className="checkbox"><input type="checkbox" checked={preferences.selectionPopup} onChange={event => onPreferences({ ...preferences, selectionPopup: event.target.checked })} />拖选结束后显示操作栏</label>
           <label className="checkbox"><input type="checkbox" checked={preferences.showOriginal} onChange={event => onPreferences({ ...preferences, showOriginal: event.target.checked })} />译文中默认展开原文</label>
           <label className="checkbox"><input type="checkbox" checked={preferences.showMetadata} onChange={event => onPreferences({ ...preferences, showMetadata: event.target.checked })} />直接显示模型、耗时与用量</label>
-          <p className="muted">阅读与外观设置自动保存。</p>
         </section>}
         <div hidden={!isTranslationGroup(section)}>
+          <div className="settings-subnav" role="group" aria-label="翻译设置分类">
+            <button type="button" aria-pressed={section === 'translation'} onClick={() => requestSection('translation')}>翻译偏好</button>
+            <button type="button" aria-pressed={section === 'api'} onClick={() => requestSection('api')}>服务配置</button>
+          </div>
           <TranslationSettings
             key={translationResetKey}
             section={section === 'api' ? 'api' : 'translation'}
@@ -257,13 +271,18 @@ export function SettingsDialog({
           onDirtyChange={handleChatDirty}
           onApiDirtyChange={handleChatApiDirty}
         />}
-        {section === 'update' && <UpdatePanel onInstall={onInstallUpdate} installDisabled={installUpdateDisabled || hasDirty} unsavedSettings={hasDirty} />}
+        {section === 'update' && <><h2>PDFreader</h2>
+          <UpdatePanel onInstall={onInstallUpdate} installDisabled={installUpdateDisabled || hasDirty} unsavedSettings={hasDirty}
+            onAvailability={onUpdateAvailable} />
+        </>}
         {section === 'data' && <section>
           <h2>本地数据</h2>
           <p className="muted">缓存与笔记分开保存。清理缓存不会删除笔记。</p>
           <div className="data-actions">
             <button type="button" className="btn-danger" disabled={!documentKey} onClick={() => { void dataAction(() => repository.clearCache(documentKey), '当前文档缓存已清理'); }}>清理当前文档缓存</button>
             <button type="button" className="btn-secondary" onClick={() => { void dataAction(() => exportNotes(repository.snapshot.notes), '笔记导出操作已完成'); }}>导出全部笔记</button>
+            <button type="button" className="btn-secondary" disabled={!onRecoverDrafts} onClick={onRecoverDrafts}>恢复文本草稿</button>
+            <button type="button" className="btn-secondary" disabled={!onRecoverPdfs} onClick={onRecoverPdfs}>恢复 PDF 批注</button>
           </div>
           <p className="muted">最近文件与笔记可在顶部左侧“文档导航”面板中管理。</p>
         </section>}

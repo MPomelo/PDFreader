@@ -2,7 +2,7 @@ import { useRef, useState, type CSSProperties } from 'react';
 import type { PdfTab } from '../reader/DocumentPane';
 import { textDirty, type TextTab } from '../text/document';
 import type { ConversationSummary } from '../chat/model';
-import { columns, columnOf, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, move, remove, saveWorkspace, select, SPLITTER_SIZE, type Column, type Resource, type Workspace } from './layout';
+import { columns, columnOf, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, move, remove, saveWorkspace, select, SPLITTER_TRACK_SIZE, type Column, type Resource, type Workspace } from './layout';
 
 export type DocumentTab = PdfTab | TextTab;
 
@@ -191,8 +191,8 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     );
   }
 
-  function cycleColumns(reverse: boolean) {
-    const visible = columns.filter(column => !workspaceRef.current.collapsed[column] && (!maximizedRef.current || maximizedRef.current === column));
+  function cycleColumns(reverse: boolean, visible: Column[]) {
+    if (!visible.length) return;
     const index = visible.indexOf(workspaceRef.current.focus);
     const next = visible[(index + (reverse ? visible.length - 1 : 1)) % visible.length];
     if (!next) return;
@@ -216,8 +216,8 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     gridTemplateAreas: maximized ? `"${maximized}"` : verticalSplit
       ? horizontalSplit ? '"upper divider-right right" "divider-lower divider-right right" "lower divider-right right"' : '"upper" "divider-lower" "lower"'
       : horizontalSplit ? `"${leftColumn} divider-right right"` : `"${openColumns[0] ?? 'upper'}"`,
-    gridTemplateRows: verticalSplit ? `minmax(${MIN_PANE_HEIGHT}px, ${1 - workspace.lowerShare}fr) ${SPLITTER_SIZE}px minmax(${MIN_PANE_HEIGHT}px, ${workspace.lowerShare}fr)` : 'minmax(0, 1fr)',
-    gridTemplateColumns: horizontalSplit ? `minmax(${MIN_PANE_WIDTH}px, ${1 - workspace.rightShare}fr) ${SPLITTER_SIZE}px minmax(${MIN_PANE_WIDTH}px, ${workspace.rightShare}fr)` : 'minmax(0, 1fr)',
+    gridTemplateRows: verticalSplit ? `minmax(${MIN_PANE_HEIGHT}px, ${1 - workspace.lowerShare}fr) ${SPLITTER_TRACK_SIZE}px minmax(${MIN_PANE_HEIGHT}px, ${workspace.lowerShare}fr)` : 'minmax(0, 1fr)',
+    gridTemplateColumns: horizontalSplit ? `minmax(${MIN_PANE_WIDTH}px, ${1 - workspace.rightShare}fr) ${SPLITTER_TRACK_SIZE}px minmax(${MIN_PANE_WIDTH}px, ${workspace.rightShare}fr)` : 'minmax(0, 1fr)',
   };
 
   return {

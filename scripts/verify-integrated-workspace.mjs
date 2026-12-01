@@ -96,10 +96,9 @@ async function stop() {
 
 async function openOcr(lang) {
   const toolbar = page.getByRole('toolbar', { name: '文档工具栏' });
-  const compact = button('PDF 工具', toolbar);
-  if (await compact.isVisible()) await compact.click();
-  await button('阅读工具', toolbar).click();
-  await button('离线识别当前页').click();
+  const action = button('离线识别当前页', toolbar);
+  if (!await action.isVisible()) await button('更多 PDF 工具', toolbar).click();
+  await action.click();
   const dialog = page.getByRole('dialog', { name: '离线识别当前页' });
   await dialog.getByLabel('识别语言').selectOption(lang);
   return dialog;
@@ -209,7 +208,9 @@ try {
     getSelection().addRange(range);
   });
   await span.click({ button: 'right' });
-  await button('下划线', paperFrame.getByRole('toolbar', { name: '选区操作' })).click();
+  const selectionToolbar = paperFrame.getByRole('toolbar', { name: '选区操作' });
+  await button('更多', selectionToolbar).click();
+  await button('下划线', selectionToolbar).click();
   await expect.poll(async () => (await readDrafts(join(local, 'pdf-drafts-v1'))).filter(name => name.endsWith('.draft')).length).toBe(1);
   assert.deepEqual(await readFile(paper), oldPdf);
   await stop();

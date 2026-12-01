@@ -5,7 +5,7 @@
 .pdfreader-host-toolbar .editorParamsToolbar:not(.hidden){visibility:visible;pointer-events:auto;position:fixed;top:8px;right:8px;z-index:30;max-height:calc(100vh - 20px)}
 .pdfreader-host-toolbar #viewerContainer{inset-block-start:0}
 .pdfreader-host-toolbar #mainContainer{min-width:0}
-.pdfreader-host-toolbar :is(#findbar,#secondaryToolbar,#editorFreeTextParamsToolbar){display:none!important}
+.pdfreader-host-toolbar :is(#findbar,#secondaryToolbar,#editorFreeTextParamsToolbar,#editorInkParamsToolbar){display:none!important}
 /* Explicit theme follows the shell, rather than mixing a light toolbar with
    white masks selected from the OS dark preference. Keep the PDF page intact. */
 :root {
@@ -23,7 +23,12 @@
 .pdfreader-host-toolbar :is(#passwordDialog, #documentPropertiesDialog) {
   --button-font-size: var(--ui-font-size);
   font: var(--ui-font-size)/1.45 var(--ui-font-family);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
+.pdfreader-host-toolbar :is(#passwordDialog, #documentPropertiesDialog)::backdrop { background: light-dark(#16213260, #0009); }
 .pdfreader-host-toolbar #passwordDialog input { font: inherit; }
 .toolbarButton:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 /* Standalone note editors contain only the upstream comment marker. */
@@ -64,6 +69,9 @@
   flex-wrap: wrap;
   gap: 2px;
 }
+.pdfreader-selection-more { flex-basis: 100%; padding-top: 3px; border-top: 1px solid var(--border-subtle); }
+.pdfreader-selection-more[hidden] { display: none; }
+.pdfreader-selection-toolbar [data-action="more"]::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 1px 3px 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
 .pdfreader-selection-toolbar button:hover { background: var(--selected); color: var(--accent); }
 .pdfreader-selection-toolbar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pdfreader-selection-toolbar [data-action="translate"] { color: var(--accent); }
@@ -99,6 +107,8 @@
 }
 .pdfreader-link-preview-image { overflow: hidden; border-radius: 4px; }
 .pdfreader-link-preview canvas { display: block; }
+.pdfreader-source-page { inset: 3px; }
+.pdfreader-annotation-location.pdfreader-source-point { width: 18px; height: 18px; border-radius: 50%; transform: translate(-50%, -50%); }
 
 .pdfreader-host-toolbar .pdfreaderNoteEditor .annotationCommentButton.hidden {
   display: block !important;

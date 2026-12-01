@@ -6,10 +6,11 @@ type UpdateStatus = { currentVersion: string; available: UpdateInfo | null; down
 type DownloadProgress = { downloaded: number; total: number };
 const mib = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
 
-export function UpdatePanel({ onInstall, installDisabled, unsavedSettings }: {
+export function UpdatePanel({ onInstall, installDisabled, unsavedSettings, onAvailability }: {
   onInstall: () => Promise<string | void>;
   installDisabled: boolean;
   unsavedSettings: boolean;
+  onAvailability?: (available: boolean) => void;
 }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [prerelease, setPrerelease] = useState(true);
@@ -18,6 +19,7 @@ export function UpdatePanel({ onInstall, installDisabled, unsavedSettings }: {
   const [message, setMessage] = useState('');
   const busy = !!work || !!status?.busy;
   const downloading = work === 'download' || !!status?.downloading;
+  useEffect(() => { if (status) onAvailability?.(!!status.available); }, [status?.available, onAvailability]);
 
   useEffect(() => {
     if (!isTauri()) return;

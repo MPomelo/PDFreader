@@ -271,19 +271,15 @@ try {
     await button('显示' + column).click();
   };
   const expectPdfTools = async () => {
-    const trigger = button('PDF 工具');
+    const trigger = button('更多 PDF 工具');
     await trigger.press('ArrowDown');
     await expect(page.getByRole('combobox', { name: '缩放', exact: true })).toBeVisible();
-    const reading = button('阅读工具');
-    await reading.press('Enter');
-    const more = button('更多 PDF 工具');
+    const more = button('更多页面选项');
     await more.press('Enter');
     await expect(button('首页')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(more).toBeFocused();
     await expect(button('首页')).toBeHidden();
-    await page.keyboard.press('Escape');
-    await expect(reading).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
   };
@@ -294,7 +290,7 @@ try {
     return { width, height, fontSize, lineHeight, fontFamily };
   }), selectors);
   const changeTheme = async theme => {
-    await button('设置').click();
+    await page.keyboard.press('Control+,');
     await page.getByLabel('界面主题', { exact: true }).selectOption(theme);
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await button('关闭设置').click();
@@ -305,16 +301,19 @@ try {
   const layout = button('布局');
   await expect(layout).toBeEnabled();
   await layout.press('ArrowDown');
-  await expect(button('显示下栏')).toBeFocused();
+  await expect(button('单栏阅读')).toBeFocused();
   await expect(button('收起上栏')).toBeDisabled();
   await page.keyboard.press('End');
-  await expect(button('恢复默认比例')).toBeFocused();
+  await expect(button('滚动条显示')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(layout).toBeFocused();
   await expect(layout).toHaveAttribute('aria-expanded', 'false');
   await openIn('', pdfPath);
   const frame = page.frameLocator('iframe[title="PDF · paper.pdf"]');
   await expect(frame.locator('.textLayer span').first()).toBeVisible({ timeout: 45000 });
+  await expect(page.locator('.workspace > footer')).toHaveCount(0);
+  const tabsBackground = await pane('upper').locator('.document-tab.selected').evaluate(element => getComputedStyle(element).backgroundColor);
+  await expect(pane('upper').locator('.document-toolbar')).toHaveCSS('background-color', tabsBackground);
   await frame.locator('body').evaluate(() => { window.workspaceIdentity = 22; });
   await showColumn('下栏');
   await openIn('下栏', markdownPath);
@@ -355,37 +354,37 @@ try {
   await differentTab.press('Control+w');
   await expect(differentTab).toHaveCount(0);
 
-  const nav = button('文档导航');
-  const navView = page.getByRole('tab', { name: '最近', exact: true });
+  const nav = page.locator('#activity-outline');
+  const annotationNav = page.locator('#activity-annotations');
   await nav.click();
-  await navView.click();
+  await expect(nav).toHaveAttribute('aria-pressed', 'true');
   await nav.click();
   await expect(nav).toBeFocused();
   await nav.click();
-  await expect(navView).toHaveAttribute('aria-selected', 'true');
   await tab('paper.pdf').click();
-  await button('批注', page.locator('#left-panel')).click();
+  await annotationNav.click();
   const annotations = page.getByRole('complementary', { name: '批注管理' });
   await expect(annotations).toBeVisible();
-  await nav.click();
-  await nav.click();
+  await annotationNav.click();
+  await annotationNav.click();
   await expect(annotations).toBeVisible();
   await button('返回文档导航', annotations).click();
-  await expect(navView).toBeFocused();
+  await expect(nav).toHaveAttribute('aria-pressed', 'true');
 
   const verifyRows = async (height, toolbarHeight) => {
     const geometry = await page.locator('.column-tabs, .document-toolbar, #left-panel .navigation-title').evaluateAll(elements =>
-      elements.map(element => ({ row: element.classList.contains('document-toolbar') ? 'toolbar' : 'tabs',
+      elements.map(element => ({ row: element.classList.contains('pdf-toolbar') ? 'pdf-toolbar' : element.classList.contains('document-toolbar') ? 'toolbar' : 'tabs',
         top: element.getBoundingClientRect().top, height: element.getBoundingClientRect().height,
         column: element.closest('.workspace-column')?.dataset.column ?? 'navigation' })));
     const upper = geometry.find(item => item.row === 'tabs' && item.column === 'upper');
-    assert.ok(geometry.every(item => item.height === (item.row === 'tabs' ? height : toolbarHeight)));
+    assert.ok(geometry.every(item => item.height === (item.row === 'tabs' ? height : item.row === 'pdf-toolbar' ? 38 : toolbarHeight)),
+      JSON.stringify(geometry));
     assert.ok(geometry.filter(item => item.row === 'tabs' && item.column !== 'lower').every(item => item.top === upper.top));
     assert.deepEqual(await page.locator('.workspace-slot:not([hidden])').evaluateAll(slots => slots.map(slot =>
       slot.getBoundingClientRect().top - document.querySelector('#workspace-column-' + slot.dataset.column + ' .workspace-column-head').getBoundingClientRect().bottom)),
     [0, 0, 0]);
   };
-  await expect(page.locator('.workspace-title-bar')).toHaveCSS('height', '40px');
+  await expect(page.locator('.workspace-title-bar')).toHaveCSS('height', '34px');
   await verifyRows(34, 38);
   const surface = page.locator('.workspace-title-bar');
   const pdfBody = frame.locator('body');
@@ -393,8 +392,8 @@ try {
     Array.from(canvas.getContext('2d').getImageData(0, 0, 1, 1).data));
   await expect.poll(pdfPixel).toEqual([255, 255, 255, 255]);
   const paletteCases = [
-    ['中性灰', 'neutral', ['246, 247, 249', '255, 255, 255', '237, 240, 244'], ['25, 27, 32', '34, 38, 45', '19, 22, 27']],
-    ['暖纸', 'paper', ['243, 238, 229', '255, 252, 245', '237, 228, 214'], ['37, 33, 29', '48, 41, 35', '28, 25, 22']],
+    ['中性灰', 'neutral', ['243, 245, 248', '255, 255, 255', '232, 236, 241'], ['24, 26, 31', '34, 38, 45', '18, 21, 26']],
+    ['暖纸', 'paper', ['239, 233, 221', '255, 252, 245', '230, 221, 208'], ['37, 33, 29', '48, 41, 35', '28, 25, 22']],
     ['冷雾蓝', 'mist', ['237, 242, 247', '248, 250, 253', '229, 237, 245'], ['25, 35, 47', '34, 47, 62', '19, 28, 38']],
   ];
   const luminance = color => color.map(channel => channel / 255)
@@ -404,6 +403,12 @@ try {
   const rgb = css => css.match(/\d+/g).map(Number);
   await button('设置').click();
   const theme = page.getByLabel('界面主题', { exact: true });
+  await page.getByRole('radio', { name: '始终显示', exact: true }).check();
+  await expect(frame.locator('html')).toHaveAttribute('data-scrollbar-mode', 'always');
+  await page.getByRole('radio', { name: '完全隐藏', exact: true }).check();
+  await expect(frame.locator('html')).toHaveAttribute('data-scrollbar-mode', 'hidden');
+  await page.getByRole('radio', { name: '自动隐藏（推荐）', exact: true }).check();
+  await expect(frame.locator('html')).toHaveAttribute('data-scrollbar-mode', 'auto-hide');
   for (const [label, value, light, dark] of paletteCases) {
     await page.getByRole('radio', { name: label, exact: true }).check();
     for (const [mode, [chrome, content, backing]] of [['light', light], ['dark', dark]]) {
@@ -414,7 +419,7 @@ try {
       await expect(frame.locator('html')).toHaveAttribute('data-palette', value);
       await expect.poll(pdfPixel).toEqual([255, 255, 255, 255]);
       const foreground = rgb(await page.locator('.settings-dialog').evaluate(element => getComputedStyle(element).color));
-      const muted = rgb(await page.locator('.settings-content .muted').first().evaluate(element => getComputedStyle(element).color));
+      const muted = rgb(await page.locator('.settings-dialog').evaluate(element => { const swatch = document.createElement('span'); swatch.style.color = 'var(--muted)'; element.append(swatch); const color = getComputedStyle(swatch).color; swatch.remove(); return color; }));
       const border = rgb(await pane('upper').getByRole('textbox', { name: '页码' }).evaluate(element => getComputedStyle(element).borderTopColor));
       const accents = await page.locator('.accent-swatch').evaluateAll(elements => elements.map(element =>
         getComputedStyle(element).backgroundColor));
@@ -435,6 +440,7 @@ try {
   await page.getByRole('radio', { name: '青绿', exact: true }).check();
   await page.getByRole('radio', { name: '紧凑', exact: true }).check();
   await expect(frame.locator('html')).toHaveAttribute('data-density', 'compact');
+  await expect(surface).toHaveCSS('height', '32px');
   await expect(frame.locator('html')).toHaveAttribute('data-accent', 'teal');
   await verifyRows(30, 34);
   await page.emulateMedia({ colorScheme: 'light' });
@@ -465,12 +471,13 @@ try {
   await expectAddMenuWithin('right');
   await page.setViewportSize({ width: 720, height: 500 });
   await changeTheme('dark');
-  await nav.click();
-  await page.getByRole('separator', { name: '调整左侧栏宽度' }).press('End');
-  assert.ok((await pane('right').boundingBox()).x + (await pane('right').boundingBox()).width <= 720);
+  const narrowNavigation = button('文档导航');
+  await narrowNavigation.click();
+  await expect(page.locator('#left-panel')).toBeVisible();
+  await expect(pane('right')).toBeHidden();
   assert.ok(await page.locator('.document-toolbar').evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth)));
-  await page.getByRole('separator', { name: '调整左侧栏宽度' }).press('Home');
-  await nav.click();
+  await narrowNavigation.click();
+  await page.setViewportSize({ width: 1200, height: 875 });
   await layout.click();
   await expect(layout).toHaveAttribute('aria-expanded', 'true');
   await tab('paper.pdf').click();
@@ -503,7 +510,7 @@ try {
   const textPopup = page.getByRole('group', { name: '更多文本操作' });
   await expect(textPopup).toBeVisible();
   const textBounds = await textPopup.boundingBox();
-  assert.ok(textBounds.x >= 0 && textBounds.x + textBounds.width <= 720 && textBounds.y + textBounds.height <= 500);
+  assert.ok(textBounds.x >= 0 && textBounds.x + textBounds.width <= 1200 && textBounds.y + textBounds.height <= 875);
   await button('文本工具', textPopup).click();
   await expect(button('自动换行')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -546,7 +553,7 @@ try {
   await expect(tab('paper.pdf')).toHaveAttribute('aria-selected', 'true');
   await expectPdfTools();
   await page.keyboard.press('Shift+F6');
-  await expect(page.locator('footer')).toContainText('UTF-8');
+  await expect(page.locator('.workspace-slot:not([hidden]) .text-status').first()).toContainText('UTF-8');
 
   await button('新建或打开文档').click();
   await button('新建译文').click();
@@ -554,7 +561,7 @@ try {
   await button('固定当前 PDF').click();
   await expect(button('译文来源 · 固定来源')).toBeVisible();
   await expect(page.locator('.workspace-column[data-column=upper] .document-toolbar')).toHaveCount(0);
-  await expect(page.getByRole('complementary', { name: '翻译面板' })).not.toContainText('paper.pdf');
+  await expect(page.getByRole('complementary', { name: '翻译面板' })).toContainText('paper.pdf');
   const selection = async (index, target = frame) => {
     return target.locator('.textLayer span[dir]').nth(index).evaluate(element => {
       const range = document.createRange();
@@ -573,8 +580,7 @@ try {
   await button('网页翻译').click();
   await button('复制选区并打开必应翻译').click();
   await expect.poll(() => page.evaluate(() => window.qa.translationLinks[1])).toEqual({ id: 'bing-web', clipboard: selectedText.trim() });
-  await button('PDF 工具').click();
-  await button('阅读工具').click();
+  await button('更多 PDF 工具').click();
   await button('离线识别当前页').click();
   const ocrEditor = page.getByRole('dialog', { name: '离线识别当前页' });
   await ocrEditor.getByLabel('校对识别结果').fill('  Corrected OCR sample.  ');
@@ -649,7 +655,7 @@ try {
   await button('翻译选区').click();
   await expect(original).toHaveAttribute('aria-expanded', 'false');
   await expect(sourceCode).toBeHidden();
-  await button('取消').click();
+  await button('停止').click();
   await expect(output.getByText('已取消 · 内容未完成', { exact: true })).toBeVisible();
   await page.evaluate(() => window.qa.translations[1].finish());
   await expect(output.getByText('已取消 · 内容未完成', { exact: true })).toBeVisible();
@@ -807,7 +813,8 @@ try {
   await expect(button('发送')).toBeDisabled();
 
   await button('设置').click();
-  await button('翻译配置', chatSettings).click();
+  await button('翻译', chatSettings).click();
+  await button('服务配置', chatSettings).click();
   await expect(chatSettings.getByRole('heading', { name: '翻译配置' })).toBeVisible();
   const translationSettings = chatSettings.locator('.translation-settings');
   const configured = translationSettings.getByRole('list', { name: '已配置服务' });
@@ -848,7 +855,7 @@ try {
   assert.deepEqual(calls.map(call => call.kind), ['models', 'test', 'test']);
   assert.ok(calls.every(call => call.profile.presetId === 'ollama-local' && !('text' in call) && !('documentId' in call)));
   assert.ok((await page.evaluate(() => window.qa.cancels)).includes(calls[1].requestId));
-  await button('保存设置', translationSettings).click();
+  await button('保存配置', translationSettings).click();
   await expect(serviceRow('Ollama 本地')).toContainText('测试通过');
   await expect(serviceRow('Mock')).toContainText('当前');
   await button('设为当前服务', translationSettings).click();
@@ -883,20 +890,20 @@ try {
   const dedicatedCalls = await page.evaluate(() => window.qa.translationTests.slice(-2));
   assert.deepEqual(dedicatedCalls.map(call => call.kind), ['languages', 'test']);
   assert.ok(dedicatedCalls.every(call => !('text' in call) && !('documentId' in call)));
-  await button('保存设置', translationSettings).click();
+  await button('保存配置', translationSettings).click();
   await button('设为当前服务', translationSettings).click();
   await expect(serviceRow('LibreTranslate')).toContainText('当前');
   await button('翻译偏好', chatSettings).click();
   await expect(translationSettings.getByRole('checkbox', { name: '流式输出' })).toHaveCount(0);
   await expect(translationSettings.getByText('提示词与术语')).toHaveCount(0);
-  await button('翻译配置', chatSettings).click();
+  await button('服务配置', chatSettings).click();
   await serviceRow('Mock').click();
   await button('设为当前服务', translationSettings).click();
   await button('翻译偏好', chatSettings).click();
   const prompts = chatSettings.locator('summary').filter({ hasText: '提示词与术语' });
   await prompts.press('Enter');
   await expect(prompts.locator('..')).toHaveAttribute('open', '');
-  await button('AI设置', chatSettings).click();
+  await button('AI 问答', chatSettings).click();
   await button('模型服务', chatSettings).click();
   await chatSettings.getByLabel('配置服务', { exact: true }).selectOption('compatible');
   const apiSettings = chatSettings.locator('.chat-api-settings');
@@ -961,7 +968,7 @@ try {
   await tab('notes.txt').click();
   await txt.fill('通过更新前的未保存内容');
   await button('设置').click();
-  await button('应用更新', chatSettings).click();
+  await button('关于与更新', chatSettings).click();
   await expect(chatSettings.getByText(`当前版本 ${appVersion}`, { exact: true })).toBeVisible();
   const includePrerelease = chatSettings.getByRole('checkbox', { name: '包括预发行版' });
   await includePrerelease.uncheck();

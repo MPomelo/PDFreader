@@ -1,0 +1,30 @@
+:root[data-overlay-scrollbars] :is(#viewerContainer,.cm-scroller,.text-preview,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.welcome,dialog,.note-sheet,.command-popup) {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+.overlay-scroll-thumb {
+  position: fixed;
+  z-index: 50;
+  padding: 0;
+  opacity: 0;
+  touch-action: none;
+  pointer-events: none;
+  transition: opacity 250ms ease-out;
+}
+.overlay-scroll-thumb[data-visible] { opacity: 1; pointer-events: auto; }
+.overlay-scroll-thumb[data-axis="vertical"] { width: 11px; cursor: ns-resize; }
+.overlay-scroll-thumb[data-axis="horizontal"] { height: 11px; cursor: ew-resize; }
+.overlay-scroll-thumb::before {
+  content: "";
+  position: absolute;
+  inset: 0 1px 0 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 28%, transparent);
+}
+.overlay-scroll-thumb[data-axis="horizontal"]::before { inset: 4px 0 1px; }
+:root[data-scrollbar-mode="always"] .overlay-scroll-thumb[data-axis="vertical"]::before { inset-inline-start: 2px; }
+:root[data-scrollbar-mode="always"] .overlay-scroll-thumb[data-axis="horizontal"]::before { inset-block-start: 2px; }
+.overlay-scroll-thumb:is(:hover,[data-dragging])::before { inset: 0; background: color-mix(in srgb, var(--text) 52%, transparent); }
+@media (prefers-reduced-motion: reduce) { .overlay-scroll-thumb { transition: none; } }
+@media (forced-colors: active) { .overlay-scroll-thumb { display: none; } }

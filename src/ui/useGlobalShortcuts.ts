@@ -12,6 +12,10 @@ export type GlobalShortcutsOptions = {
   getTextEditor: (id: string) => TextEditor | undefined;
   getTabOrder: () => string[];
   onDismissLinkPreview: (id: string) => void;
+  onEscape: (id: string) => boolean;
+  onSettings: () => void;
+  onPrint: (id: string) => void;
+  onReading: () => void;
   onCycleColumns: (reverse: boolean) => void;
   onRequestTranslation: (id: string) => void;
   onChoose: () => void;
@@ -29,18 +33,29 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       const api = latest.current;
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         if (dismissTopCommandMenu()) {
           event.preventDefault();
           event.stopImmediatePropagation();
+          return;
         }
-        api.onDismissLinkPreview(api.getActiveId());
+        const target = event.target instanceof Element ? event.target : document.activeElement;
+        if (api.isModalOpen() || document.querySelector('.document-find-panel') ||
+            target?.closest('.chat-composer, .annotation-panel form, .page-control') ||
+            document.querySelector('.chat-picker')) return;
+        const id = api.getActiveId();
+        api.onDismissLinkPreview(id);
+        if (api.onEscape(id)) { event.preventDefault(); event.stopImmediatePropagation(); }
+        return;
       }
       if (event.key === 'F6' && !api.isModalOpen() && !api.isExclusive()) {
         event.preventDefault();
         api.onCycleColumns(event.shiftKey);
         return;
+      }
+      if (event.altKey && event.key.toLowerCase() === 'z' && !api.isModalOpen() && !api.isExclusive()) {
+        event.preventDefault(); api.onReading(); return;
       }
       if (!(event.ctrlKey || event.metaKey)) return;
       const value = event.key.toLowerCase();
@@ -57,6 +72,12 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
       } else if (value === 'o') {
         event.preventDefault();
         api.onChoose();
+      } else if (value === ',') {
+        event.preventDefault();
+        api.onSettings();
+      } else if (value === 'p' && api.hasPdfPane(activeId)) {
+        event.preventDefault();
+        api.onPrint(activeId);
       } else if (value === 's' && api.hasDocumentTab(activeId)) {
         event.preventDefault();
         api.onSaveTab(activeId, event.shiftKey);

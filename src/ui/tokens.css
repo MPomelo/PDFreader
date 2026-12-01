@@ -1,4 +1,5 @@
 @import url("/appearance.css");
+@import url("/overlay-scrollbars.css");
 
 :root {
   font: var(--ui-font-size)/1.45 var(--ui-font-family);

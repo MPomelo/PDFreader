@@ -1,21 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PdfTab } from '../reader/DocumentPane';
 import { TranslationView, type TranslationExcerpt, type TranslationSnapshot } from '../translation/TranslationView';
 
 type SourceRecord = Pick<PdfTab, 'id' | 'name' | 'fingerprint' | 'state'>;
 
-export function WorkspaceTranslation({ sourceId, pdfs, visible, focusedPdf, automatic, signal, showMetadata, showOriginal,
-  onSettings, disabled }: {
+export function WorkspaceTranslation({ sourceId, configuredSource, pdfs, visible, focusedPdf, automatic, signal, showMetadata, showOriginal,
+  onSettings, disabled, sourceControl, onLocate, onNotes, onOcr }: {
   sourceId: string; pdfs: PdfTab[]; visible: boolean; focusedPdf: string; automatic: boolean;
+  configuredSource?: string; sourceControl?: ReactNode;
   signal?: { pdf: string; count: number; excerpt?: TranslationExcerpt }; showMetadata: boolean; showOriginal: boolean;
-  onSettings: () => void; disabled: boolean;
+  onSettings: () => void; disabled: boolean; onLocate: (id: string, page: number) => void; onNotes: () => void;
+  onOcr?: (id: string) => void;
 }) {
   // 按文档 ID 在内存 Map 中缓存上次译文与选区快照，避免挂载多个隐藏译文实例
   const snapshotsRef = useRef(new Map<string, TranslationSnapshot>());
   const consumedSignalRef = useRef(0);
   const [lastSource, setLastSource] = useState<SourceRecord | null>(null);
+  const [requestSource, setRequestSource] = useState<{ id: string; configured?: string; sourceId: string } | null>(null);
+  const signalCount = useRef(0);
+  useEffect(() => {
+    if (!signal || signal.count === signalCount.current) return;
+    signalCount.current = signal.count;
+    setRequestSource({ id: signal.pdf, configured: configuredSource, sourceId });
+  }, [signal, configuredSource, sourceId]);
+  const temporaryId = requestSource?.configured === configuredSource && requestSource?.sourceId === sourceId
+    ? requestSource?.id : undefined;
 
-  const current = pdfs.find(pdf => pdf.id === sourceId && pdf.state) ?? null;
+  const current = pdfs.find(pdf => pdf.id === (temporaryId ?? sourceId) && pdf.state) ?? null;
   const activeSource: SourceRecord | null = current
     ? { id: current.id, name: current.name, fingerprint: current.fingerprint, state: current.state }
     : lastSource;
@@ -46,14 +57,15 @@ export function WorkspaceTranslation({ sourceId, pdfs, visible, focusedPdf, auto
   const sourceClosed = activeSource ? !pdfs.some(pdf => pdf.id === activeSource.id) : false;
 
   return <>
-    {!current && <p className="translation-source-status" role="status">来源暂不可用。请打开 PDF 或切换来源。</p>}
-    {visible && activeSource && <div className="tab-translation">
+    {!activeSource && <div className="workspace-feature-header">{sourceControl}
+      <p className="translation-source-status" role="status">请打开 PDF 或切换来源。</p></div>}
+    {activeSource && <div className="tab-translation" hidden={!visible}>
       <TranslationView
         sourceId={activeSource.id}
         reader={activeSource.state}
         documentKey={activeSource.fingerprint}
         documentName={activeSource.name}
-        active={current?.id === activeSource.id && focusedPdf === activeSource.id}
+        active={visible && current?.id === activeSource.id && focusedPdf === activeSource.id}
         automatic={automatic}
         showMetadata={showMetadata}
         showOriginal={showOriginal}
@@ -64,6 +76,11 @@ export function WorkspaceTranslation({ sourceId, pdfs, visible, focusedPdf, auto
         sourceClosed={sourceClosed}
         disabled={disabled || current?.id !== activeSource.id}
         onSettings={onSettings}
+        sourceControl={sourceControl}
+        temporarySource={!!temporaryId && temporaryId !== sourceId}
+        onLocate={sourceClosed ? undefined : page => onLocate(activeSource.id, page)}
+        onNotes={onNotes}
+        onOcr={onOcr && !sourceClosed ? () => onOcr(activeSource.id) : undefined}
         getSnapshot={getSnapshot}
         onSnapshotChange={saveSnapshot}
       />

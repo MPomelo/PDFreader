@@ -1,9 +1,11 @@
 import type { CitationMetadata } from '../citation/format';
 import type { Accent, ColorScheme, Density, Palette } from '../ui/appearance';
+import type { ScrollbarMode } from '../local/repository';
 
 export type SelectionRect = { page: number; x: number; y: number; width: number; height: number };
 export type ReaderAction = 'previous' | 'next' | 'zoom-in' | 'zoom-out' | 'rotate' | 'print' | 'highlight' | 'underline' | 'strikeout' | 'text' | 'ink' | 'select' | 'thumbnails' | 'hide-navigation'
-  | 'first-page' | 'last-page' | 'rotate-left' | 'cursor-select' | 'cursor-hand' | 'scroll-page' | 'scroll-vertical' | 'scroll-horizontal' | 'scroll-wrapped' | 'spread-none' | 'spread-odd' | 'spread-even' | 'document-properties' | 'undo' | 'redo' | 'finish-text-box';
+  | 'first-page' | 'last-page' | 'rotate-left' | 'cursor-select' | 'cursor-hand' | 'scroll-page' | 'scroll-vertical' | 'scroll-horizontal' | 'scroll-wrapped' | 'spread-none' | 'spread-odd' | 'spread-even' | 'document-properties' | 'undo' | 'redo' | 'finish-text-box' | 'toggle-highlight';
+export type InkStyle = { color: string; width: number; opacity: number };
 export type AnnotationEntry = {
   id: string; page: number; lastPage?: number; kind: 'highlight' | 'underline' | 'strikeout' | 'comment' | 'freetext' | 'ink';
   editable: boolean; changed: boolean; quote: string; text: string; width?: number;
@@ -21,8 +23,14 @@ export type TextBoxStyleChange =
 export type ReaderState = {
   documentId: string; page: number; pages: number; selection: string; selectionRaw: string;
   selectionRects: SelectionRect[]; pageHasText: boolean | null;
-  outline: { title: string; index: number }[]; dirty: boolean; revision: number;
+  outline: { title: string; index: number; level?: number; page?: number }[]; outlineIndex?: number; dirty: boolean; revision: number;
   textBox?: TextBoxStyle | null;
+  annotationMode?: 'highlight' | 'text' | 'ink' | null;
+  highlightColor?: string;
+  inkStyle?: InkStyle;
+  cursor?: 'select' | 'hand';
+  spreadMode?: number;
+  scrollMode?: number;
   annotationHistory?: { undo: boolean; redo: boolean };
   zoom?: string; selectionAnchor?: string;
   find?: { requestId: string; status: 'pending' | 'found' | 'not-found' | 'wrapped'; current: number; total: number; previous: boolean } | null;
@@ -30,7 +38,7 @@ export type ReaderState = {
 export type FindOptions = { highlightAll: boolean; caseSensitive: boolean; entireWord: boolean; matchDiacritics: boolean };
 export type ReaderEvent = { type: 'state'; state: ReaderState } | { type: 'error'; message: string } | { type: 'export-requested' } | { type: 'file-open-requested'; bytes: Uint8Array; filename: string }
   | { type: 'annotations'; workspace: AnnotationWorkspace } | { type: 'annotations-open' } | { type: 'first-page-rendered' }
-  | { type: 'focus' } | { type: 'ask-selection' } | { type: 'shortcut'; keys: KeyboardEventInit & { key: string } } | { type: 'dismiss-menus' } | { type: 'translate-selection' } | { type: 'selection-copied' } | { type: 'cite-document' };
+  | { type: 'focus' } | { type: 'ask-selection' } | { type: 'shortcut'; keys: KeyboardEventInit & { key: string } } | { type: 'dismiss-menus' } | { type: 'translate-selection' } | { type: 'selection-copied' } | { type: 'cite-document' } | { type: 'scan-selection-attempt' };
 type Pending = { resolve: (value: any) => void; reject: (reason: Error) => void; timer: ReturnType<typeof setTimeout> };
 export type NativePageLayout = {
   width: number; height: number;
@@ -74,7 +82,7 @@ export class ReaderAdapter {
     else if (message.type === 'file-open-requested') this.onEvent({ type: 'file-open-requested', bytes: message.bytes, filename: message.filename });
     else if (message.type === 'annotations') this.onEvent({ type: 'annotations', workspace: message.workspace });
     else if (message.type === 'shortcut' && typeof message.keys?.key === 'string') this.onEvent({ type: 'shortcut', keys: message.keys });
-    else if (['focus', 'ask-selection', 'annotations-open', 'dismiss-menus', 'translate-selection', 'selection-copied', 'cite-document', 'first-page-rendered'].includes(message.type)) this.onEvent({ type: message.type });
+    else if (['focus', 'ask-selection', 'annotations-open', 'dismiss-menus', 'translate-selection', 'selection-copied', 'cite-document', 'first-page-rendered', 'scan-selection-attempt'].includes(message.type)) this.onEvent({ type: message.type });
   };
   private rejectPending(reason: string) {
     for (const request of this.pending.values()) { clearTimeout(request.timer); request.reject(new Error(reason)); }
@@ -102,6 +110,7 @@ export class ReaderAdapter {
   }
   locateSource(page: number, position?: { x: number; y: number }) { return this.request<void>('locate-source', { page, position }); }
   pageText(page: number) { return this.request<string>('page-text', { page }); }
+  thumbnail(page: number) { return this.request<Blob | null>('thumbnail', { page }); }
   flush() { return this.request<ReaderState>('flush'); }
   export() { return this.request<{ bytes: Uint8Array; token: string }>('export'); }
   snapshot() { return this.request<Uint8Array | null>('pdf-draft'); }
@@ -130,9 +139,9 @@ export class ReaderAdapter {
   dismissLinkPreview() { this.send('dismiss-link-preview'); }
   navigate(index: number) { this.send('outline', { index }); }
   restore(page: number, zoom = 'auto') { return this.request<ReaderState>('restore', { page, zoom }); }
-  setAppearance(theme: ColorScheme, accent: Accent, palette: Palette, density: Density, uiFontSize: number) {
+  setAppearance(theme: ColorScheme, accent: Accent, palette: Palette, density: Density, uiFontSize: number, scrollbarMode: ScrollbarMode) {
     void this.ready.then(() => {
-      if (!this.disposed) this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type: 'theme', theme, accent, palette, density, uiFontSize }, location.origin);
+      if (!this.disposed) this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type: 'theme', theme, accent, palette, density, uiFontSize, scrollbarMode }, location.origin);
     });
   }
   setSelectionToolbar(enabled: boolean) { void this.ready.then(() => { if (!this.disposed) this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type: 'selection-toolbar', enabled }, location.origin); }); }
@@ -141,6 +150,8 @@ export class ReaderAdapter {
   }
   setHostToolbar(enabled: boolean) { void this.ready.then(() => { if (!this.disposed) this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type: 'host-ui', enabled }, location.origin); }); }
   action(action: ReaderAction) { return this.request<ReaderState>('action', { action }); }
+  setHighlightColor(color: string) { return this.request<void>('highlight-color', { color }); }
+  setInkStyle(style: InkStyle) { return this.request<void>('ink-style', { style }); }
   private send(type: string, extra = {}) { this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type, documentId: this.documentId, ...extra }, location.origin); }
   dispose() { this.disposed = true; this.rejectPending('阅读器已关闭'); window.removeEventListener('message', this.receive); }
 }

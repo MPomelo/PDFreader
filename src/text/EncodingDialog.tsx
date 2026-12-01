@@ -10,7 +10,7 @@ export function EncodingDialog({ name, error, onAnswer }: { name: string; error:
     onAnswer(null);
   }}>
     <form onSubmit={event => { event.preventDefault(); onAnswer(encoding); }}>
-      <h2 id="encoding-title">选择文件编码</h2>
+      <DialogHeading id="encoding-title" onClose={() => onAnswer(null)}>选择文件编码</DialogHeading>
       <p>无法按 UTF-8 读取“{name}”。请选择该文件使用的编码。</p>
       {error && <p role="alert">{error}</p>}
       <label>文件编码<select value={encoding} onChange={event => setEncoding(event.target.value as TextEncoding)}>
@@ -23,3 +23,4 @@ export function EncodingDialog({ name, error, onAnswer }: { name: string; error:
     </form>
   </dialog>;
 }
+import { DialogHeading } from '../ui/DialogHeading';

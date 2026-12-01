@@ -193,5 +193,5 @@ export function createLinkPreview(viewer, app, { getDocument, enabled }) {
     app.eventBus.on(name, close);
   }
   app.eventBus.on('optionalcontentconfigchanged', reset);
-  return { close, reset };
+  return { close, reset, get isOpen() { return !popup.hidden; } };
 }

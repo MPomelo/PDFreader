@@ -65,6 +65,12 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
   const alive = useRef(true);
   const [temporary, setTemporary] = useState(false), temp = useRef(false);
   const [message, setMessage] = useState('');
+  const [copiedReply, setCopiedReply] = useState('');
+  useEffect(() => {
+    if (!copiedReply) return;
+    const timer = setTimeout(() => setCopiedReply(''), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedReply]);
   const [history, setHistory] = useState<ConversationSummary[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
@@ -410,7 +416,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
         const element = event.currentTarget;
         followReply.current = element.scrollHeight - element.scrollTop - element.clientHeight < 28;
       }}>
-      {ready && !turns.length && <p className="chat-empty">输入 @ 添加打开的文档，输入 / 使用快捷命令。</p>}
+      {ready && !turns.length && <p className="chat-empty">点击「添加资料」或输入 @ 添加打开的文档，输入 / 使用快捷命令。</p>}
       {turns.map((turn, index) => {
         const cited = citedMaterials(turn.text);
         const canRetry = index === turns.length - 1 && ['failed', 'stopped'].includes(turn.state);
@@ -431,7 +437,8 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
           {turn.usage && <p className="chat-model">输入 {turn.usage.input_tokens ?? '—'} · 输出 {turn.usage.output_tokens ?? '—'} tokens</p>}
           {turn.error && <p className="panel-error" role="alert">{turn.error}</p>}
           {(turn.text || canRetry) && <div className="chat-turn-actions">
-            {turn.text && <button type="button" onClick={() => { void navigator.clipboard.writeText(turn.text).catch(error => setMessage(String(error))); }}><Copy16Regular />复制回复</button>}
+            {turn.text && <button type="button" className="chat-copy" onClick={() => { void navigator.clipboard.writeText(turn.text)
+              .then(() => setCopiedReply(turn.id)).catch(error => setMessage(String(error))); }}><Copy16Regular />{copiedReply === turn.id ? '已复制' : '复制回复'}</button>}
             {canRetry && <button type="button" onClick={() => {
               void run({ ...turn, id: crypto.randomUUID(), text: '', error: undefined, usage: undefined, state: 'streaming' }, turnsRef.current.slice(0, -1));
             }}><ArrowClockwise16Regular />重试</button>}
@@ -536,7 +543,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
           }
         }} />
       <div className="chat-composer-actions">
-        <button type="button" aria-label="添加资料" title="添加资料（@）" aria-expanded={picker === 'materials'} aria-controls={picker === 'materials' ? choicesId : undefined} onClick={() => togglePicker('materials')}><Add16Regular /></button>
+        <button className="chat-add-material" type="button" aria-label="添加资料" title="添加资料（@）" aria-expanded={picker === 'materials'} aria-controls={picker === 'materials' ? choicesId : undefined} onClick={() => togglePicker('materials')}><Add16Regular /><span>添加资料</span></button>
         <button type="button" aria-label="快捷命令" title="快捷命令（/）" aria-expanded={picker === 'commands'} aria-controls={picker === 'commands' ? choicesId : undefined} onClick={() => togglePicker('commands')}>/</button>
         <button type="button" className="chat-model-select" aria-label="选择模型" aria-expanded={picker === 'model'} aria-controls={picker === 'model' ? choicesId : undefined} title={`${provider === 'compatible' ? apiProfile?.name ?? providerName[provider] : providerName[provider]} · ${displayedModel ?? ''}`}
           onClick={() => togglePicker('model')}><span>{displayedModel || '选择模型'}</span><ChevronDown16Regular /></button>

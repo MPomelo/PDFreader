@@ -57,7 +57,7 @@ export function DraftRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
 
   return <dialog ref={dialog} className="unsaved-dialog draft-recovery" aria-labelledby="draft-recovery-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <h2 id="draft-recovery-title">恢复文本草稿</h2>
+    <DialogHeading id="draft-recovery-title" onClose={onClose} busy={busy}>恢复文本草稿</DialogHeading>
     {selected && <>
       <label className="draft-select">选择草稿
         <select value={id} disabled={busy || confirmDiscard} onChange={event => {
@@ -90,3 +90,4 @@ export function DraftRecoveryDialog({ drafts, onRestore, onDiscard, onClose }: {
     </>}
   </dialog>;
 }
+import { DialogHeading } from '../ui/DialogHeading';

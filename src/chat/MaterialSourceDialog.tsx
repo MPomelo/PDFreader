@@ -20,7 +20,7 @@ export function MaterialSourceDialog({ material, reason, onChoose, onClose }: {
 
   return <dialog ref={dialog} className="unsaved-dialog chat-source-dialog" aria-labelledby="chat-source-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <h2 id="chat-source-title">引用原文暂不可定位</h2>
+    <DialogHeading id="chat-source-title" onClose={onClose} busy={busy}>引用原文暂不可定位</DialogHeading>
     <p className="chat-source-name">{material.name}</p>
     <p role="status">{reason}</p>
     <label>发送时的原文片段<textarea aria-label="发送时的原文片段" readOnly value={material.text} /></label>
@@ -30,3 +30,4 @@ export function MaterialSourceDialog({ material, reason, onChoose, onClose }: {
     </div>
   </dialog>;
 }
+import { DialogHeading } from '../ui/DialogHeading';

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Copy20Regular, ArrowClockwise20Regular, NoteAdd20Regular, Code20Regular, ChevronRight16Regular, MoreHorizontal20Regular } from '@fluentui/react-icons';
 import { CommandMenu } from '../ui/CommandMenu';
 import { Disclosure } from '../ui/Disclosure';
@@ -11,7 +11,7 @@ export type ResultExpansion = { original?: boolean; source?: boolean };
 export function TranslationOutput({ result, copy, retry, disabled, saveNote, showMetadata = false, showOriginal = false,
   expansion, onExpansionChange }: {
   result: DisplayResult;
-  copy: (value: string) => void;
+  copy: (value: string) => void | Promise<boolean>;
   retry: () => void;
   disabled: boolean;
   saveNote?: () => void;
@@ -28,6 +28,16 @@ export function TranslationOutput({ result, copy, retry, disabled, saveNote, sho
   const originalId = useId();
   const sourceId = useId();
   const actions = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copiedTimer.current), []);
+
+  async function copyResult(value: string) {
+    if ((await copy(value)) === false) return;
+    clearTimeout(copiedTimer.current);
+    setCopied(true);
+    copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+  }
 
   const finished = result.outcome === 'complete';
   const plain = result.response.outputFormat === 'plain';
@@ -76,8 +86,11 @@ export function TranslationOutput({ result, copy, retry, disabled, saveNote, sho
     {plain ? <div className="translation-plain-text">{result.response.text}</div>
       : <MarkdownRenderer source={result.response.text} pending={!finished} onCopy={copy} />}
     <div className="result-actions" ref={actions}>
-      <button type="button" className="primary" aria-label={finished ? '复制纯文本' : '复制当前文本（未完成）'} title={finished ? '复制纯文本' : '复制当前文本（未完成）'} disabled={!result.response.text} onClick={() => copy(plain ? result.response.text : plainText(result.response.text))}>
-        <Copy20Regular />{finished ? '复制' : '复制未完成文本'}
+      <button type="button" className="btn-soft result-copy" data-incomplete={!finished}
+        aria-label={copied ? '已复制' : finished ? '复制纯文本' : '复制当前文本（未完成）'}
+        title={finished ? '复制纯文本' : '复制当前文本（未完成）'} disabled={!result.response.text}
+        onClick={() => { void copyResult(plain ? result.response.text : plainText(result.response.text)); }}>
+        <Copy20Regular /><span aria-live="polite">{copied ? '已复制' : finished ? '复制' : '复制未完成文本'}</span>
       </button>
       {finished && !result.test && saveNote && (
         <button type="button" aria-label="保存为笔记" title="保存为笔记" onClick={saveNote}>

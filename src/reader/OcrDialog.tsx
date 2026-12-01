@@ -101,7 +101,7 @@ export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
 
   return <dialog ref={dialog} className="unsaved-dialog draft-recovery pdf-ocr" aria-labelledby="ocr-title"
     onCancel={event => { event.preventDefault(); if (busy) cancel(); else onClose(); }}>
-    <h2 id="ocr-title">离线识别当前页</h2>
+    <DialogHeading id="ocr-title" onClose={busy ? cancel : onClose} closeLabel={busy ? '停止当前识别' : '关闭识别窗口'}>离线识别当前页</DialogHeading>
     <p className="draft-origin">{name} · 第 {page} 页</p>
     <div className="ocr-options">
       <label>识别语言 <select value={language} disabled={busy || !options?.languages.length} onChange={event => setLanguage(event.target.value)}>
@@ -117,10 +117,11 @@ export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
     </label>
     <div className="dialog-actions">
       <button className="btn-secondary" type="button" onClick={busy ? cancel : onClose}>{busy ? '取消识别' : '关闭'}</button>
-      <button className="btn-secondary" type="button" disabled={busy || !text.trim()} onClick={() => { void copy(); }}>复制</button>
+      <button className="btn-soft" type="button" disabled={busy || !text.trim()} onClick={() => { void copy(); }}>复制</button>
       <button className="btn-secondary" type="button" disabled={busy || !text.trim()} onClick={() => useText(40000, onTranslate)}>翻译</button>
       <WebTranslationMenu disabled={busy || !text.trim()} onOpen={service => void openWebTranslator(service)} />
       <button className="btn-secondary" type="button" disabled={busy || !text.trim()} onClick={() => useText(32000, onAsk)}>加入问答</button>
     </div>
   </dialog>;
 }
+import { DialogHeading } from '../ui/DialogHeading';

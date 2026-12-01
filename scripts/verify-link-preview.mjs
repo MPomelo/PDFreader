@@ -47,7 +47,8 @@ try {
   };
   const figureLink = at(72, 699), referenceLink = at(195, 699), tableLink = at(252, 699);
   const exactLink = at(72, 659), pageLink = at(195, 659), externalLink = at(300, 659), brokenLink = at(428, 659);
-  await expect(page.locator('footer')).toContainText('第 1 / 6 页');
+  const pageNumber = page.getByRole('textbox', { name: '页码' });
+  await expect(pageNumber).toHaveValue('1');
   const readState = () => body.evaluate(() => {
     const { pdfViewer, pdfDocument } = window.PDFViewerApplication;
     const { scrollTop, scrollLeft } = pdfViewer.container;
@@ -114,14 +115,13 @@ try {
   await expect(popover).toContainText('第 2 页');
   await figureLink.click();
   await expect(popover).toBeHidden();
-  await expect(page.locator('footer')).toContainText('第 2 / 6 页');
+  await expect(pageNumber).toHaveValue('2');
   await expect.poll(() => body.evaluate(() => window.PDFViewerApplication.pdfViewer.container.scrollTop)).toBeGreaterThan(initial.scrollTop);
 
   // A fresh open of a different tab or a tool switch never inherits the popup.
-  const pageNumber = page.getByRole('textbox', { name: '页码' });
   await pageNumber.fill('1');
   await pageNumber.press('Enter');
-  await expect(page.locator('footer')).toContainText('第 1 / 6 页');
+  await expect(pageNumber).toHaveValue('1');
   await page.mouse.move(10, 12);
   await figureLink.hover();
   await expect(popover).toBeVisible();

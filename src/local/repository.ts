@@ -7,8 +7,10 @@ export type Layout = { left: boolean; reading: boolean; leftWidth: number; right
 export type Recent = { fingerprint: string; name: string; path: string; page: number; zoom: string; time: string };
 export const UI_FONT_SIZES = [12, 13, 14, 16];
 export const TRANSLATION_FONT_SIZES = [14, 16, 18, 20];
-export type ReaderPreferences = { restoreProgress: boolean; defaultZoom: string; selectionPopup: boolean; showMetadata: boolean; showOriginal: boolean; uiFontSize: number; translationFontSize: number };
-export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { restoreProgress: true, defaultZoom: 'auto', selectionPopup: true, showMetadata: false, showOriginal: false, uiFontSize: UI_FONT_SIZES[0], translationFontSize: TRANSLATION_FONT_SIZES[0] };
+export const SCROLLBAR_MODES = { 'auto-hide': '自动隐藏', always: '始终显示', hidden: '完全隐藏' } as const;
+export type ScrollbarMode = keyof typeof SCROLLBAR_MODES;
+export type ReaderPreferences = { restoreProgress: boolean; defaultZoom: string; selectionPopup: boolean; showMetadata: boolean; showOriginal: boolean; uiFontSize: number; translationFontSize: number; scrollbarMode: ScrollbarMode };
+export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { restoreProgress: true, defaultZoom: 'auto', selectionPopup: true, showMetadata: false, showOriginal: false, uiFontSize: UI_FONT_SIZES[0], translationFontSize: TRANSLATION_FONT_SIZES[0], scrollbarMode: 'auto-hide' };
 export type Book = { version: 1; layout: Layout; recents: Recent[]; preferences?: ReaderPreferences; workspace?: unknown };
 export type Note = { id: string; fingerprint: string; name: string; page: number; original: string; originalRaw: string; markdown: string;
   outputFormat?: 'plain'; model: string; service: string; domain: string; language: string; time: string };
@@ -20,7 +22,7 @@ export type Envelope = { version: number; revision: number; data: unknown };
 export type Backend = { read(kind: Kind, document: string): Promise<Envelope>; write(kind: Kind, document: string, revision: number, data: unknown): Promise<Envelope>; recover(kind: Kind, document: string): Promise<string> };
 export const defaultLayout = (): Layout => {
   let widths; try { widths = JSON.parse(localStorage.getItem('pdfreader.panel-widths.v1') || 'null'); } catch { /* optional old preference */ }
-  return { left: false, reading: false, leftWidth: Math.max(160, Math.min(400, widths?.left || 220)), rightWidth: Math.max(280, Math.min(720, widths?.right || 340)), theme: 'system', accent: DEFAULT_ACCENT, palette: DEFAULT_PALETTE, density: DEFAULT_DENSITY };
+  return { left: false, reading: false, leftWidth: Math.max(160, Math.min(400, widths?.left || 216)), rightWidth: Math.max(280, Math.min(720, widths?.right || 340)), theme: 'system', accent: DEFAULT_ACCENT, palette: DEFAULT_PALETTE, density: DEFAULT_DENSITY };
 };
 function empty(kind: Kind): RecordData { return kind === 'chat' ? defaultChat() : kind === 'state' ? { version: 1, layout: defaultLayout(), recents: [] } : kind === 'notes' ? { version: 1, notes: [] } : { version: 1, entries: [] }; }
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -37,6 +39,9 @@ export function validate(kind: Kind, value: unknown): RecordData {
         if (!sizes.includes(data.preferences[setting])) {
           data.preferences = { ...data.preferences, [setting]: DEFAULT_READER_PREFERENCES[setting] };
         }
+      }
+      if (!Object.hasOwn(SCROLLBAR_MODES, data.preferences.scrollbarMode)) {
+        data.preferences = { ...data.preferences, scrollbarMode: DEFAULT_READER_PREFERENCES.scrollbarMode };
       }
     }
     if (!layout || !['left','reading'].every(k => typeof layout[k] === 'boolean') || (layout.right !== undefined && typeof layout.right !== 'boolean') || (layout.floating !== undefined && typeof layout.floating !== 'boolean') || !Number.isFinite(layout.leftWidth) || layout.leftWidth < 160 || layout.leftWidth > 400 || !Number.isFinite(layout.rightWidth) || layout.rightWidth < 280 || layout.rightWidth > 720 || !Array.isArray(data.recents) || data.recents.length > 20 || !data.recents.every((r: Recent) => r && hashPattern.test(r.fingerprint) && text(r.name, 1000) && text(r.path, 32768) && Number.isSafeInteger(r.page) && r.page > 0 && text(r.zoom, 40) && text(r.time, 50))) throw Error('阅读进度数据损坏，未覆盖原文件');
@@ -122,6 +127,7 @@ export class LocalRepository {
   savePreferences(preferences: ReaderPreferences) { return this.update('state', '', (book: Book) => ({ ...book, preferences })); }
   progress(recent: Recent) { return this.update('state', '', (book: Book) => ({ ...book, recents: [recent, ...book.recents.filter(r => r.fingerprint !== recent.fingerprint && (!recent.path || r.path !== recent.path))].slice(0,20) })); }
   removeRecent(fingerprint: string) { return this.update('state', '', (book: Book) => ({ ...book, recents: book.recents.filter(r => r.fingerprint !== fingerprint) })); }
+  clearRecents() { return this.update('state', '', (book: Book) => ({ ...book, recents: [] })); }
   async cached(document: string, key: string): Promise<ApiResult | null> { const cache = (await this.read('cache', document)).data as Cache; return cache.entries.find(e => e.key === key)?.response || null; }
   cache(document: string, key: string, response: ApiResult) {
     return this.update('cache', document, (cache: Cache) => {

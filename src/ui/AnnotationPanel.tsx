@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowLeft16Regular, ArrowRedo20Regular, ArrowUndo20Regular, Delete20Regular, Dismiss20Regular, Edit20Regular } from '@fluentui/react-icons';
+import { ArrowLeft16Regular, ArrowRedo20Regular, ArrowUndo20Regular, Delete20Regular, Dismiss20Regular, Edit20Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import type { AnnotationAction, AnnotationEntry, AnnotationWorkspace } from '../reader/ReaderAdapter';
+import { CommandMenu } from './CommandMenu';
 
 const labels: Record<AnnotationEntry['kind'], string> = {
   highlight: '高亮', underline: '下划线', strikeout: '删除线', comment: '注释', freetext: '文本框', ink: '画笔',
@@ -19,7 +20,8 @@ type Props = {
 };
 
 export function AnnotationPanel({ workspace, draftValue, busy, onClose, onBack, onHistory, onDraftValue, onNote, onAction }: Props) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(true);
+  const [kind, setKind] = useState<AnnotationEntry['kind'] | 'all'>('all');
   const [sending, setSending] = useState(false);
   const [widthEditor, setWidthEditor] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -38,7 +40,7 @@ export function AnnotationPanel({ workspace, draftValue, busy, onClose, onBack, 
       void run(() => onNote(draft.id, event.key === 'Escape' ? null : draftValue));
     }
   }
-  const entries = workspace?.entries.filter(item => all || item.changed) || [];
+  const entries = workspace?.entries.filter(item => (all || item.changed) && (kind === 'all' || kind === item.kind)) || [];
   const pages = new Map<number, AnnotationEntry[]>();
   for (const item of entries) {
     const items = pages.get(item.page);
@@ -72,36 +74,44 @@ export function AnnotationPanel({ workspace, draftValue, busy, onClose, onBack, 
       </form>}
     </> : <>
       <div className="annotation-controls">
-        <button aria-pressed={!all} onClick={() => setAll(false)}>本次修改</button>
         <button aria-pressed={all} onClick={() => setAll(true)}>全部批注</button>
+        <button aria-pressed={!all} onClick={() => setAll(false)}>本次修改</button>
         <button aria-label="撤销批注" title="撤销" disabled={disabled || !workspace?.undo} onClick={() => onHistory('undo')}><ArrowUndo20Regular /></button>
         <button aria-label="重做批注" title="重做" disabled={disabled || !workspace?.redo} onClick={() => onHistory('redo')}><ArrowRedo20Regular /></button>
       </div>
+      <div className="annotation-filters" role="group" aria-label="批注类型">
+        <button type="button" aria-pressed={kind === 'all'} onClick={() => setKind('all')}>全部</button>
+        {(Object.keys(labels) as AnnotationEntry['kind'][]).map(value => <button type="button" key={value}
+          aria-pressed={value === kind} onClick={() => setKind(value)}>{labels[value]}</button>)}
+      </div>
       {!!workspace?.deleted && <p className="annotation-meta">待导出的删除操作 · {workspace.deleted} 项</p>}
-      {!entries.length && <p className="hint">{workspace ? (all ? '此文档暂无批注。' : '暂无未导出的批注。') : '正在读取批注…'}</p>}
+      {!entries.length && <p className="hint">{workspace ? (kind !== 'all' ? '没有符合筛选条件的批注。' : all ? '此文档暂无批注。' : '暂无未导出的批注。') : '正在读取批注…'}</p>}
       {[...pages].map(([page, items]) => <section key={page} className="annotation-page">
         <h3>第 {page} 页</h3>
         {items.map(item => {
           const label = labels[item.kind];
-          return <div key={item.id} className="annotation-item">
+          return <div key={item.id} className="annotation-item" data-kind={item.kind}>
             <div className="annotation-item-row">
               <button className="annotation-entry" disabled={disabled} onClick={() => void run(() => onAction('locate', item.id))} title="定位到批注">
                 <strong>{label}{item.lastPage ? ` · 至第 ${item.lastPage} 页` : ''}</strong>
                 {(item.text || item.quote) && <span>{item.text || item.quote}</span>}
               </button>
-              {item.editable && (item.kind === 'comment' || item.kind === 'freetext') && <button disabled={disabled} aria-label={`编辑${label}`} title={`编辑${label}`} onClick={() => void run(() => onAction('edit', item.id))}><Edit20Regular /></button>}
-              {item.editable && <button disabled={disabled} aria-label={`删除${label}`} title={`删除${label}`} onClick={() => void run(() => onAction('delete', item.id))}><Delete20Regular /></button>}
+              {item.editable && <CommandMenu label={label + '操作'} disabled={disabled} trigger={<MoreHorizontal16Regular />}>
+                {(item.kind === 'comment' || item.kind === 'freetext') && <button aria-label={`编辑${label}`}
+                  onClick={() => void run(() => onAction('edit', item.id))}><Edit20Regular />编辑{label}</button>}
+                {!!item.width && <button onClick={() => setWidthEditor(item.id)}>调整宽度</button>}
+                <button aria-label={`删除${label}`} onClick={() => void run(() => onAction('delete', item.id))}><Delete20Regular />删除{label}</button>
+              </CommandMenu>}
             </div>
-            {!!item.width && item.editable && (widthEditor === item.id
-              ? <form className="annotation-width" onSubmit={event => {
+            {!!item.width && item.editable && widthEditor === item.id &&
+              <form className="annotation-width" onSubmit={event => {
                 event.preventDefault();
                 const width = Number(new FormData(event.currentTarget).get('width'));
                 void run(async () => { if (await onAction('resize', item.id, width)) setWidthEditor(undefined); });
               }}>
                 <label>宽度（pt） <input type="number" min="12" name="width" defaultValue={item.width} required /></label>
                 <button type="submit" disabled={disabled}>应用</button>
-              </form>
-              : <button className="annotation-width-button" disabled={disabled} onClick={() => setWidthEditor(item.id)}>调整宽度</button>)}
+              </form>}
           </div>;
         })}
       </section>)}

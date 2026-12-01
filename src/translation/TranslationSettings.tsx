@@ -323,8 +323,8 @@ export function TranslationSettings({
   }
 
   async function copy(value: string) {
-    try { await navigator.clipboard.writeText(value); setNotice('已复制。'); }
-    catch { setError('复制失败，请选择源码后手动复制。'); }
+    try { await navigator.clipboard.writeText(value); setNotice('已复制。'); return true; }
+    catch { setError('复制失败，请选择源码后手动复制。'); return false; }
   }
 
   function serviceStatus(item: Profile) {
@@ -427,8 +427,8 @@ export function TranslationSettings({
             </div>
             <p className="muted">连接测试只发送固定样例。在线服务可能产生费用，失败后可手动重试。</p>
           </fieldset>
-          <div className="panel-actions">
-            <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存设置</button>
+          <div className="panel-actions settings-save-bar">
+            {dirty && <span className="settings-dirty"><i className="dirty-dot" />有未保存更改</span>}
             {apiDirty && <button type="button" className="btn-secondary" disabled={saving} onClick={discardServiceDraft}>放弃服务更改</button>}
             {savedProfile && <>
               <button type="button" className="btn-secondary"
@@ -437,6 +437,7 @@ export function TranslationSettings({
               <button type="button" className="btn-danger" disabled={dirty || saving || !!busy}
                 onClick={() => setConfirmDelete(true)}>删除服务配置</button>
             </>}
+            <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存配置</button>
           </div>
           {confirmDelete && <div role="alert">
             <p>删除「{profile.name}」及其密钥？{savedConfig.activeId === profile.id && '删除后请另选当前服务。'}</p>
@@ -477,12 +478,14 @@ export function TranslationSettings({
           {!machineActive && <label className="field">输出 token 上限<input type="number" min={128} max={32768} value={config.maxTokens} onChange={event => editPreference({ maxTokens: Number(event.target.value) })} /></label>}
         </div>
       </fieldset>
-      <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存设置</button>
+      <div className="panel-actions settings-save-bar">
+        {dirty && <span className="settings-dirty"><i className="dirty-dot" />有未保存更改</span>}
+        <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存设置</button>
+      </div>
     </>}
-    {dirty && <p className="muted">设置尚未保存。</p>}
     {!!busy && <div role="status" className="panel-actions"><span>{busy === 'models' ? '正在读取模型…' : busy === 'languages' ? '正在读取语言…' : '正在测试…'}</span>
       <button type="button" className="btn-secondary" onClick={() => { cancelTest(); setNotice('已取消请求。'); }}>取消测试</button></div>}
-    {section === 'api' && !catalog && result && <TranslationOutput key={result.response.requestId} result={result} copy={value => void copy(value)}
+    {section === 'api' && !catalog && result && <TranslationOutput key={result.response.requestId} result={result} copy={copy}
       showMetadata={showMetadata} showOriginal={showOriginal} retry={() => void run(result.testKind || 'test')} disabled={!canConnect || !!busy || saving} />}
     {error && <p className="panel-error" role="alert">{error}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}

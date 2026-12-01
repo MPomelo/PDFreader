@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { DialogHeading } from './DialogHeading';
 import type { LeaveChoice } from '../reader/leave-document';
 import { columnOf, columnName, type Column, type Workspace } from '../workspace/layout';
 import type { DocumentTab } from '../workspace/useWorkspaceStore';
@@ -43,7 +44,7 @@ export function ConfirmDialogs({
         if (!from) return null;
         const to = translationConflict.to;
         return <>
-          <h2 id="translation-conflict-title">译文已在{columnName[from]}打开</h2>
+          <DialogHeading id="translation-conflict-title" onClose={() => onAnswerTranslationConflict('cancel')}>译文已在{columnName[from]}打开</DialogHeading>
           <p>要把当前译文移到{columnName[to]}吗？</p>
           <div className="dialog-actions">
             <button type="button" className="btn-secondary" onClick={() => onAnswerTranslationConflict('cancel')}>取消</button>
@@ -55,12 +56,12 @@ export function ConfirmDialogs({
     </dialog>
     <dialog ref={leaveDialog} className="unsaved-dialog" aria-labelledby="unsaved-title"
       onCancel={event => { event.preventDefault(); onAnswerLeave('cancel'); }}>
-      <h2 id="unsaved-title">{promptIsText ? '有尚未保存的修改' : '有尚未导出的修改'}</h2>
-      <p>{promptIsText ? `是否保存“${prompt?.name}”的修改？` : `是否先导出“${prompt?.name}”的批注？`}</p>
+      <DialogHeading id="unsaved-title" onClose={() => onAnswerLeave('cancel')}>{promptIsText ? '有尚未保存的修改' : '有尚未导出的批注'}</DialogHeading>
+      <p>{promptIsText ? `关闭前是否保存“${prompt?.name}”的修改？` : `关闭前是否先导出“${prompt?.name}”的 PDF 副本？`}</p>
       <div className="dialog-actions">
         <button type="button" className="btn-danger" onClick={() => onAnswerLeave('discard')}>放弃修改</button>
         <button type="button" className="btn-secondary" autoFocus onClick={() => onAnswerLeave('cancel')}>取消</button>
-        <button type="button" className="btn-primary" onClick={() => onAnswerLeave('save')}>保存并继续</button>
+        <button type="button" className="btn-primary" onClick={() => onAnswerLeave('save')}>{promptIsText ? '保存并关闭' : '导出并关闭'}</button>
       </div>
     </dialog>
   </>;

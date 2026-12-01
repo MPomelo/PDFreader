@@ -5,6 +5,8 @@ import {
 import type { ReactNode } from 'react';
 import type { TextMode, TextTab } from './document';
 import { CommandMenu } from '../ui/CommandMenu';
+import { scrollbarOptions } from '../ui/WorkspaceRail';
+import type { ScrollbarMode } from '../local/repository';
 import { useToolbarWidth } from '../ui/useToolbarWidth';
 
 const modes: [TextMode, string][] = [['edit', '编辑'], ['preview', '预览'], ['split', '左右分栏']];
@@ -14,11 +16,13 @@ const compactModes: [TextMode, string, ReactNode][] = [
   ['preview', '预览', <Eye16Regular key="preview" />],
 ];
 
-export function TextToolbar({ tab, busy, attachments, fontSize, onSave, onFind, onUndo, onRedo, onWrap, onMode, onImage, onUtf8 }: {
+export function TextToolbar({ tab, busy, attachments, fontSize, scrollbarMode, onScrollbar, onSave, onFind, onUndo, onRedo, onWrap, onMode, onImage, onUtf8 }: {
   tab: TextTab;
   busy: boolean;
   attachments: boolean;
   fontSize: number;
+  scrollbarMode: ScrollbarMode;
+  onScrollbar: (mode: ScrollbarMode) => void;
   onSave: (saveAs: boolean) => void;
   onFind: () => void;
   onUndo: () => void;
@@ -39,6 +43,10 @@ export function TextToolbar({ tab, busy, attachments, fontSize, onSave, onFind, 
           <button type="button" disabled={busy} onClick={onRedo}>重做</button>
           <button type="button" disabled={busy} aria-pressed={tab.wrap} onClick={onWrap}>自动换行</button>
           {(tab.encoding !== 'UTF-8' || tab.bom) && <button type="button" disabled={busy} onClick={onUtf8}>转换为 UTF-8</button>}
+          <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
+            {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={mode === scrollbarMode}
+              onClick={() => onScrollbar(mode)}>{label}</button>)}
+          </CommandMenu>
       </CommandMenu>
     </div>
   </>;

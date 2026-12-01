@@ -1,23 +1,45 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Add16Regular, ArrowExpand16Regular, ChatBubblesQuestion16Regular, ChevronDown16Regular, ChevronUp16Regular, PanelRight16Regular,
-  Dismiss16Regular, DocumentPdf16Regular, DocumentText16Regular, MoreHorizontal16Regular, Translate16Regular,
+  Add16Regular, ArrowExpand16Regular, ChatBubblesQuestion16Regular, ChevronDown16Regular,
+  Dismiss16Regular, DocumentPdf16Regular, DocumentText16Regular, List16Regular, PanelBottomContract20Regular,
+  PanelRightContract16Regular, PanelTopContract20Regular, Translate16Regular, WindowMultiple16Regular,
 } from '@fluentui/react-icons';
 import { CommandMenu, dismissToolbarMenus } from '../ui/CommandMenu';
 import { displayPath } from '../ui/display-path';
-import { columns, columnName, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, SPLITTER_SIZE, type Column } from './layout';
+import { columns, columnName, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, SPLITTER_SIZE, SPLITTER_TRACK_SIZE, type Column } from './layout';
 
 export type HeaderTab = { id: string; kind: string; name: string; path?: string; dirty?: boolean };
 const dragType = 'application/x-pdfreader-tab';
 
-export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose, onMove, onOpen, onNew, onCollapse, onMaximize, maximized, onReset, actions }: {
-  column: Column; tabs: HeaderTab[]; selected: string; busy: boolean; maximized: boolean; actions?: ReactNode;
+export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose, onMove, onOpen, onNew, onCollapse, onMaximize, maximized, onReset, onExpandTools, narrowCommands }: {
+  column: Column; tabs: HeaderTab[]; selected: string; busy: boolean; maximized: boolean;
   onSelect: (id: string) => void; onClose: (id: string) => void;
   onMove: (id: string, column: Column, before?: string) => void;
   onOpen: () => void; onNew: (kind: 'markdown' | 'txt' | 'translation' | 'chat') => void;
   onCollapse?: () => void; onMaximize: () => void; onReset: () => void;
+  onExpandTools?: () => void; narrowCommands?: ReactNode;
 }) {
   const selectedTab = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  const [filter, setFilter] = useState('');
+  useLayoutEffect(() => {
+    const element = strip.current!;
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const count = element.children.length;
+        const length = [...element.children].reduce((total, child) => total + child.getBoundingClientRect().width, 0) + Math.max(0, count - 1) * 2;
+        setOverflow(previous => count > 1 && length > element.clientWidth + (previous ? -30 : 1));
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    measure();
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [tabs.map(tab => tab.id + tab.name).join()]);
   useLayoutEffect(() => {
     selectedTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selected]);
@@ -30,11 +52,12 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
     const before = (event.target as Element).closest<HTMLElement>('[data-tab-id]')?.dataset.tabId;
     onMove(id, column, before);
   }}>
-    <div className="document-tabs" role="tablist" aria-label={column === 'upper' ? '文档标签' : columnName[column] + '标签'}>
-      {tabs.map((tab, index) => <div className={'document-tab' + (tab.id === selected ? ' selected' : '')} key={tab.id} data-tab-id={tab.id}
+    <div ref={strip} className="document-tabs" role="tablist" aria-label={column === 'upper' ? '文档标签' : columnName[column] + '标签'}>
+      {tabs.map((tab, index) => <div className={'document-tab' + (tab.id === selected ? ' selected' : '')} key={tab.id} data-tab-id={tab.id} data-kind={tab.kind}
         ref={tab.id === selected ? selectedTab : undefined}
         draggable={!busy} onDragStart={event => { event.dataTransfer.setData(dragType, tab.id); event.dataTransfer.effectAllowed = 'move'; }}>
         <button id={'document-tab-' + tab.id} role="tab" aria-label={tab.name} aria-controls={'document-pane-' + tab.id}
+          aria-description={tab.dirty ? (tab.kind === 'pdf' ? '有未导出批注' : '有未保存修改') : undefined}
           aria-selected={tab.id === selected} aria-disabled={busy || undefined} tabIndex={tab.id === selected ? 0 : -1} title={displayPath(tab.path) || tab.name} onClick={() => { if (!busy) onSelect(tab.id); }}
           onKeyDown={event => {
             if (busy || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -45,7 +68,9 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
           }}>
           {tab.kind === 'translation' ? <Translate16Regular /> : tab.kind === 'chat' ? <ChatBubblesQuestion16Regular />
             : tab.kind === 'pdf' ? <DocumentPdf16Regular /> : <DocumentText16Regular />}
-          <span>{tab.name}</span>{tab.dirty && <span className="dirty-dot" aria-label={tab.kind === 'pdf' ? '有未导出修改' : '有未保存修改'} />}
+          <span>{tab.name}{tabs.some(other => other.id !== tab.id && other.name === tab.name) && tab.path &&
+            <small> · {tab.path.split(/[\\/]/).at(-2)}/</small>}</span>
+          {tab.dirty && <span className="dirty-dot" role="img" aria-label={tab.kind === 'pdf' ? '有未导出批注' : '有未保存修改'} />}
         </button>
         <button className="close-document" aria-label={'关闭 ' + tab.name} title={'关闭 ' + tab.name} disabled={busy} onClick={() => onClose(tab.id)}><Dismiss16Regular /></button>
       </div>)}
@@ -59,15 +84,22 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
         <button disabled={busy} onClick={() => onNew('chat')}>新建 AI 对话</button>
     </CommandMenu>
     <div className="column-header-actions">
-      {actions}
-      {selected && <CommandMenu className="workspace-tab-menu" disabled={busy}
-        label={columnName[column] + '标签操作'} trigger={<MoreHorizontal16Regular />}>
-          {columns.filter(target => target !== column).map(target => <button key={target} disabled={busy} onClick={() => onMove(selected, target)}>移到{columnName[target]}</button>)}
+      {overflow && <CommandMenu label="已打开文档" disabled={busy} trigger={<List16Regular />} popupClassName="command-menu tab-overflow-popup">
+        <p>已打开文档 ({tabs.length})</p>
+        <input type="search" aria-label="筛选已打开文档" placeholder="筛选文档" value={filter} onChange={event => setFilter(event.target.value)} />
+        {tabs.filter(tab => tab.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())).map(tab => <button key={tab.id}
+          aria-pressed={tab.id === selected} title={displayPath(tab.path) || tab.name} onClick={() => { onSelect(tab.id); setFilter(''); }}>{tab.name}</button>)}
+      </CommandMenu>}
+      {onExpandTools && <button type="button" aria-label="展开 PDF 工具栏" title="展开工具栏" onClick={onExpandTools}><ChevronDown16Regular /></button>}
+      {(selected || narrowCommands) && <CommandMenu className="workspace-tab-menu" disabled={busy}
+        label={columnName[column] + '标签操作'} title={columnName[column] + '窗格操作'} trigger={<WindowMultiple16Regular />}>
+          {selected && columns.filter(target => target !== column).map(target => <button key={target} disabled={busy} onClick={() => onMove(selected, target)}>移到{columnName[target]}</button>)}
           <button onClick={onMaximize}><ArrowExpand16Regular />{maximized ? '退出单栏' : '单栏显示' + columnName[column]}</button>
           <button onClick={onReset}>恢复默认比例</button>
+          {narrowCommands}
       </CommandMenu>}
       {onCollapse && <button type="button" aria-label={'收起' + columnName[column]} title={'收起' + columnName[column]} onClick={onCollapse} disabled={busy}>
-        {column === 'right' ? <PanelRight16Regular /> : column === 'upper' ? <ChevronUp16Regular /> : <ChevronDown16Regular />}
+        {column === 'right' ? <PanelRightContract16Regular /> : column === 'upper' ? <PanelTopContract20Regular /> : <PanelBottomContract20Regular />}
       </button>}
     </div>
   </div>;
@@ -87,8 +119,9 @@ export function WorkspaceSeparator({ vertical, value, onChange, disabled }: { ve
   function measure(element: HTMLElement) {
     const grid = element.parentElement!.getBoundingClientRect();
     const bar = element.getBoundingClientRect();
-    const space = (vertical ? grid.width : grid.height) - SPLITTER_SIZE;
-    const share = (vertical ? grid.right - bar.right : grid.bottom - bar.bottom) / space;
+    const space = (vertical ? grid.width : grid.height) - SPLITTER_TRACK_SIZE;
+    const overlap = (SPLITTER_SIZE - SPLITTER_TRACK_SIZE) / 2;
+    const share = (vertical ? grid.right - bar.right + overlap : grid.bottom - bar.bottom + overlap) / space;
     return { space, share };
   }
   function resize(share: number, space: number) {

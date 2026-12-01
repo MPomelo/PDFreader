@@ -1,4 +1,6 @@
-.text-pane { display: flex; background: var(--panel); }
+.text-pane { display: flex; flex-direction: column; background: var(--panel); }
+.text-content { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.text-status { flex: none; min-height: 24px; display: flex; align-items: center; justify-content: end; padding-inline: 10px; background: var(--surface); color: var(--muted); border-block-start: 1px solid var(--border-subtle); font-size: var(--ui-compact-font-size); }
 .text-editor, .text-preview { flex: 1 1 0; min-width: 0; }
 .text-editor[hidden] { display: none; }
 .text-preview { overflow: auto; padding: 24px clamp(18px, 5vw, 72px); }
@@ -24,6 +26,7 @@
 .text-editor .cm-panel.cm-search input { font: inherit; }
 .text-editor .cm-panel.cm-search input[main-field], .text-editor .cm-panel.cm-search .cm-textfield { width: min(150px, 40%); }
 .text-editor .cm-panel.cm-search button { display: inline-flex; min-height: 26px; }
+.unsaved-dialog.text-encoding-dialog { width: min(420px, calc(100% - 32px)); }
 .text-encoding-dialog label { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
 .text-encoding-dialog select { color: var(--text); background: var(--panel); border: 1px solid var(--border); padding: 5px; }
 .unsaved-dialog.draft-recovery { width: min(560px, calc(100% - 32px)); }

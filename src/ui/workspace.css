@@ -10,8 +10,8 @@
 
 .workspace > .notice {
   position: fixed;
-  bottom: 38px;
-  right: 18px;
+  bottom: 16px;
+  right: 16px;
   z-index: 50;
   max-width: min(560px, calc(100vw - 36px));
   border: 1px solid var(--border);
@@ -32,8 +32,8 @@
 }
 
 .dirty-dot {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   flex-shrink: 0;
   border-radius: 50%;
   background: var(--dirty-dot);
@@ -47,8 +47,8 @@
   flex: none;
   align-items: center;
   gap: 3px;
-  height: 40px;
-  padding-inline: 10px 8px;
+  height: 34px;
+  padding-inline: 8px 0;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -112,11 +112,10 @@
   display: flex;
   align-self: stretch;
   flex: none;
-  margin-inline-end: -8px;
 }
 
 .window-controls button {
-  min-width: 44px;
+  min-width: 46px;
   padding: 0;
   border-radius: 0;
   color: var(--muted);
@@ -143,7 +142,7 @@
   gap: 0;
   min-height: var(--toolbar-height);
   flex: none;
-  background: var(--surface);
+  background: var(--panel);
   border-bottom: 1px solid var(--border);
   padding: 2px 6px;
 }
@@ -416,26 +415,37 @@ details[open] > .disclosure-label > svg {
 
 .workspace-focus-line {
   position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
+  inset: 9px auto auto 1px;
+  width: 3px;
+  height: 16px;
+  border-radius: 3px;
   z-index: 4;
   pointer-events: none;
   background: transparent;
 }
 
-.workspace-grid[data-multi="true"] .workspace-column[data-focused="true"]:not(:has(.document-tab.selected)) .workspace-focus-line {
-  background: var(--accent);
+.workspace-grid[data-multi="true"] .workspace-column[data-focused="true"] .workspace-focus-line {
+  background: color-mix(in srgb, var(--accent) 78%, var(--surface));
 }
 
 .column-tabs {
   container-type: inline-size;
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
   height: var(--tab-height);
-  padding-inline-start: 4px;
+  padding-inline-start: 5px;
   background: var(--surface);
+}
+
+.column-tabs::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-bottom: 1px solid var(--border);
+  pointer-events: none;
 }
 
 .document-tabs {
@@ -455,8 +465,8 @@ details[open] > .disclosure-label > svg {
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  min-width: 80px;
-  max-width: clamp(80px, calc(100cqw - 93px), 220px);
+  min-width: 96px;
+  max-width: clamp(96px, calc(100cqw - 93px), 220px);
   height: calc(var(--tab-height) - 1px);
   margin-bottom: 1px;
   border-radius: 6px 6px 0 0;
@@ -474,12 +484,10 @@ details[open] > .disclosure-label > svg {
   margin-bottom: 0;
   background: var(--panel);
   color: var(--text);
+  font-weight: 600;
   z-index: 2;
 }
 
-.workspace-grid[data-multi="true"] .workspace-column[data-focused="true"] .document-tab.selected {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
 
 .document-tab > [role="tab"] {
   min-width: 0;
@@ -636,7 +644,7 @@ details[open] > .disclosure-label > svg {
 .workspace-separator {
   position: relative;
   z-index: 16;
-  color: var(--border-strong);
+  color: var(--border-subtle);
   touch-action: none;
 }
 
@@ -650,7 +658,6 @@ details[open] > .disclosure-label > svg {
 .workspace-separator:focus-visible,
 .workspace-separator:hover {
   color: var(--focus);
-  background: var(--hover);
   outline-offset: -2px;
 }
 
@@ -995,7 +1002,7 @@ details[open] > .disclosure-label > svg {
 
 /* 设置弹窗与表单布局 */
 .settings-dialog {
-  width: min(820px, calc(100vw - 36px));
+  width: min(860px, calc(100vw - 36px));
   max-width: none;
   max-height: calc(100dvh - 40px);
   padding: 0;
@@ -1015,7 +1022,8 @@ details[open] > .disclosure-label > svg {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 14px 20px;
+  min-height: 48px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -1027,12 +1035,12 @@ details[open] > .disclosure-label > svg {
 
 .settings-body {
   display: flex;
-  height: min(620px, calc(100dvh - 120px));
+  height: min(610px, calc(100dvh - 100px));
   min-height: 280px;
 }
 
 .settings-nav {
-  flex: 0 0 162px;
+  flex: 0 0 168px;
   padding: 14px 10px;
   background: var(--surface);
   border-right: 1px solid var(--border);

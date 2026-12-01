@@ -14,6 +14,8 @@ export type Resource = { id: string; kind: 'pdf' | 'markdown' | 'txt' | 'chat' |
 export type SavedWorkspace = Workspace & { version: 1; resources: Resource[] };
 
 export const SPLITTER_SIZE = 9;
+export const SPLITTER_TRACK_SIZE = 1;
+export const DEFAULT_RIGHT_SHARE = 0.34;
 export const MIN_PANE_WIDTH = 178;
 export const MIN_PANE_HEIGHT = 96;
 
@@ -22,7 +24,7 @@ export function defaultWorkspace(): Workspace {
     order: { upper: [], lower: [], right: [] },
     selected: { upper: '', lower: '', right: '' },
     focus: 'upper', collapsed: { upper: false, lower: true, right: true },
-    lowerShare: 0.4, rightShare: 0.34,
+    lowerShare: 0.4, rightShare: DEFAULT_RIGHT_SHARE,
   };
 }
 

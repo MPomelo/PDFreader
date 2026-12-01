@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight16Regular, Note20Regular, ScanText20Regular } from '@fluentui/react-icons';
 import {
   api, isMachineTranslation, profileIsReady, RequestGate, StreamAccumulator, selectionIdentity, translationTarget,
   type ApiConfig, type ApiResult, type DisplayResult, type SecretStatus,
@@ -45,6 +46,8 @@ type Props = {
   sourceClosed?: boolean;
   disabled: boolean;
   onSettings: () => void;
+  sourceControl?: ReactNode; temporarySource?: boolean; onLocate?: (page: number) => void;
+  onNotes?: () => void; onOcr?: () => void;
   getSnapshot: (sourceId: string) => TranslationSnapshot | undefined;
   onSnapshotChange: (sourceId: string, snapshot: TranslationSnapshot) => void;
 };
@@ -53,7 +56,7 @@ export function TranslationView({
   sourceId, reader, documentKey, documentName, active, automatic,
   showMetadata = false, showOriginal = false, translateSignal = 0, translateExcerpt,
   isSignalConsumed, onSignalConsumed, sourceClosed = false, disabled,
-  onSettings, getSnapshot, onSnapshotChange,
+  onSettings, getSnapshot, onSnapshotChange, sourceControl, temporarySource, onLocate, onNotes, onOcr,
 }: Props) {
   const [config, setConfig] = useState<ApiConfig | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -238,8 +241,10 @@ export function TranslationView({
     try {
       await navigator.clipboard.writeText(value);
       setNotice('已复制。');
+      return true;
     } catch {
       setError('复制失败，请选择源码后手动复制。');
+      return false;
     }
   }
 
@@ -445,9 +450,16 @@ export function TranslationView({
   }
 
   return <aside className="translation" aria-label="翻译面板">
-    {!!text && <div className="panel-actions translation-web-tools">
-      <WebTranslationMenu disabled={disabled || sourceClosed} onOpen={service => void openWebTranslator(service)} />
-    </div>}
+    <div className="translation-header">
+      <button className="translation-locate" type="button" disabled={!onLocate}
+        title={documentName} onClick={() => onLocate?.(displayed?.page || selectedPage)}>
+        <ArrowUpRight16Regular /><span>{temporarySource ? '本次来自：' : ''}{documentName}</span><small>第 {displayed?.page || selectedPage} 页</small>
+      </button>
+      {sourceControl}
+      {!!text && <WebTranslationMenu disabled={disabled || sourceClosed} onOpen={service => void openWebTranslator(service)} />}
+      {onNotes && <button type="button" title="翻译笔记" aria-label="翻译笔记" onClick={onNotes}><Note20Regular /></button>}
+    </div>
+    {sourceClosed && <p className="translation-source-status" role="status">来源文档已关闭，已保留上次译文结果。</p>}
     {loadError ? <p className="panel-error" role="alert">{loadError}</p>
       : !api.desktop() ? <p className="hint">在桌面版设置中配置翻译服务。</p>
       : !config ? <p className="hint">正在读取设置…</p>
@@ -465,16 +477,17 @@ export function TranslationView({
             {!canTranslate && <button className="muted" onClick={onSettings}>配置翻译服务</button>}
           </> : <div className="translation-empty">
             <p>{reader?.pageHasText === false ? '此页暂无可提取文字' : '选择文字，开始翻译'}</p>
-            <span>Ctrl + Shift + Enter</span>
+            {reader?.pageHasText === false && onOcr ? <button className="btn-soft" onClick={onOcr}>
+              <ScanText20Regular />离线识别本页</button> : <span>Ctrl + Shift + Enter</span>}
           </div>}
         </>}
         {displayed && !!text && displayed.originalRaw !== selectedRaw && <button className="translate-primary"
           disabled={disabled || !!busy || !canTranslate}
           onMouseDown={event => event.preventDefault()}
           onClick={() => { void run(); }}>翻译当前选区</button>}
-        {!!busy && <div className="request-actions"><span role="status">翻译中</span><button onClick={cancel}>取消</button></div>}
+        {!!busy && <div className="request-actions"><span role="status">翻译中</span><button className="btn-soft" onClick={cancel}>停止</button></div>}
       </>}
-    {displayed && <TranslationOutput key={displayed.response.requestId} result={displayed} copy={value => { void copy(value); }}
+    {displayed && <TranslationOutput key={displayed.response.requestId} result={displayed} copy={copy}
       showMetadata={showMetadata} showOriginal={showOriginal}
       expansion={resultExpansion?.requestId === displayed.response.requestId ? resultExpansion.value : undefined}
       onExpansionChange={value => {

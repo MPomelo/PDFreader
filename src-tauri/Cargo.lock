@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "pdfreader"
-version = "2.2.7-rc01"
+version = "2.2.7-rc02"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",

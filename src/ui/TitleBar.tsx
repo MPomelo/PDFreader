@@ -1,58 +1,94 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { FolderOpen20Regular, PanelLeft20Regular, Settings20Regular, WindowMultiple20Regular } from '@fluentui/react-icons';
-import { columns, columnName, type Column, type Workspace } from '../workspace/layout';
+import {
+  ArrowRedo16Regular, ArrowUndo16Regular, FolderOpen16Regular, Navigation16Regular,
+  PanelLeft20Regular, Print16Regular, SaveArrowRight20Regular, Save16Regular,
+} from '@fluentui/react-icons';
+import { useState, type ReactNode } from 'react';
+import type { Recent } from '../local/repository';
 import { WindowControls } from './WindowControls';
 import { CommandMenu } from './CommandMenu';
-
-const brandIcon = new URL('../../src-tauri/icons/app-icon.svg', import.meta.url).href;
+import { displayPath } from './display-path';
 
 type Props = {
   busy: boolean;
   navigationPressed: boolean;
-  workspace: Workspace;
-  maximized: Column | null;
+  kind?: 'pdf' | 'markdown' | 'txt';
+  ready: boolean;
+  undo: boolean;
+  redo: boolean;
+  recents: Recent[];
+  layoutMenu: ReactNode;
   onOpen: () => void;
+  onNew: (kind: 'markdown' | 'txt') => void;
+  onRecent: (recent: Recent) => void;
+  onClearRecents: () => void;
+  onSave: (asCopy?: boolean) => void;
+  onPrint: () => void;
+  onUndoRedo: (command: 'undo' | 'redo') => void;
+  onProperties: () => void;
+  onCitation: () => void;
   onToggleNavigation: () => void;
-  onToggleColumn: (column: Column) => void;
-  onRestoreMaximized: () => void;
-  onResetWorkspace: () => void;
   onOpenSettings: () => void;
   onCloseWindow: () => void;
   onError: (message: string) => void;
 };
 
 export function TitleBar({
-  busy, navigationPressed, workspace, maximized,
-  onOpen, onToggleNavigation, onToggleColumn, onRestoreMaximized,
-  onResetWorkspace, onOpenSettings, onCloseWindow, onError,
+  busy, navigationPressed, kind, ready, undo, redo, recents, layoutMenu,
+  onOpen, onNew, onRecent, onClearRecents, onSave, onPrint, onUndoRedo, onProperties,
+  onCitation, onToggleNavigation, onOpenSettings, onCloseWindow, onError,
 }: Props) {
-  return <div className="workspace-title-bar">
-    <div className="workspace-brand">
-      <img src={brandIcon} width={21} height={21} alt="" />
-      <strong>PDFreader</strong>
-    </div>
-    <button className="window-command" disabled={busy} title="打开文档 (Ctrl+O)"
-      onMouseDown={event => { if (event.button === 0) event.preventDefault(); }} onClick={() => onOpen()}>
-      <FolderOpen20Regular />打开
-    </button>
-    <button id="workspace-navigation-button" className="window-command window-navigation" aria-label="文档导航"
-      title="目录、最近文件、笔记与批注" disabled={busy}
-      aria-controls={navigationPressed ? 'left-panel' : undefined} aria-pressed={navigationPressed} onClick={onToggleNavigation}>
-      <PanelLeft20Regular />
-    </button>
-    <div className="workspace-drag" data-tauri-drag-region aria-hidden="true" />
-    <CommandMenu label="布局" className="workspace-layout-menu" disabled={busy} trigger={<><WindowMultiple20Regular />布局</>}>
-        {columns.map(column => <button key={column} type="button"
-          disabled={!workspace.collapsed[column] && columns.filter(item => !workspace.collapsed[item]).length === 1}
-          onClick={() => onToggleColumn(column)}>
-          {workspace.collapsed[column] ? '显示' : '收起'}{columnName[column]}
-        </button>)}
-        {maximized && <button onClick={onRestoreMaximized}>退出单栏</button>}
-        <button onClick={onResetWorkspace}>恢复默认比例</button>
+  const [clearRecents, setClearRecents] = useState(false);
+  const saveLabel = kind === 'pdf' ? '导出 PDF 副本' : '保存';
+  const saveIcon = kind === 'pdf' ? <SaveArrowRight20Regular /> : <Save16Regular />;
+  const pdfReady = kind === 'pdf' && ready;
+  return <header className="workspace-title-bar">
+    <CommandMenu label="文件" className="workspace-file-menu" popupClassName="command-menu workspace-file-popup"
+      disabled={busy} trigger={<><Navigation16Regular /><span>文件</span></>}>
+      <section aria-label="新建与打开">
+        <button onClick={() => onOpen()}><FolderOpen16Regular />打开文档<kbd>Ctrl+O</kbd></button>
+        <button onClick={() => onNew('markdown')}>新建 Markdown</button>
+        <button onClick={() => onNew('txt')}>新建 TXT</button>
+        <CommandMenu label="最近打开的文件" popupClassName="command-menu recent-file-popup" keepOpen
+          trigger={<span>最近打开的文件</span>}>
+          {recents.length ? recents.map(recent => <button key={recent.fingerprint} title={displayPath(recent.path)}
+            onClick={event => { event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover(); onRecent(recent); }}>
+            <span>{recent.name}<small>第 {recent.page} 页 · {displayPath(recent.path)}</small></span>
+          </button>) : <p>暂无最近文件</p>}
+          {!!recents.length && (clearRecents ? <div className="recent-clear">
+            <button onClick={() => setClearRecents(false)}>取消</button><button className="btn-danger" onClick={() => { onClearRecents(); setClearRecents(false); }}>确认清空</button>
+          </div> : <button onClick={() => setClearRecents(true)}>清空历史记录</button>)}
+        </CommandMenu>
+      </section>
+      <section aria-label="保存与输出">
+        <button disabled={!ready} onClick={() => onSave()}>{saveIcon}{saveLabel}<kbd>Ctrl+S</kbd></button>
+        <button disabled={!ready || kind === 'pdf'} onClick={() => onSave(true)}>另存为<kbd>Ctrl+Shift+S</kbd></button>
+        <button disabled={!pdfReady} onClick={onPrint}><Print16Regular />打印<kbd>Ctrl+P</kbd></button>
+      </section>
+      <section aria-label="文档信息">
+        <button disabled={!pdfReady} onClick={onProperties}>文档属性</button>
+        <button disabled={!pdfReady} onClick={onCitation}>生成引文</button>
+      </section>
+      <section aria-label="窗口与偏好">
+        {layoutMenu}
+        <button onClick={onOpenSettings}>偏好设置<kbd>Ctrl+,</kbd></button>
+        {isTauri() && <button onClick={onCloseWindow}>退出应用<kbd>Alt+F4</kbd></button>}
+      </section>
     </CommandMenu>
-    <button className="window-command window-settings" aria-label="设置" title="设置" disabled={busy} onClick={onOpenSettings}>
-      <Settings20Regular /><span>设置</span>
-    </button>
+    <div className="quick-access" role="group" aria-label="快速访问">
+      <button aria-label="打开" title="打开文档 (Ctrl+O)" disabled={busy}
+        onMouseDown={event => { if (event.button === 0) event.preventDefault(); }} onClick={() => onOpen()}><FolderOpen16Regular /></button>
+      <button aria-label={saveLabel} title={saveLabel + ' (Ctrl+S)'} disabled={busy || !ready} onClick={() => onSave()}>{saveIcon}</button>
+      <button aria-label="快速打印" title="打印 (Ctrl+P)" disabled={busy || !pdfReady} onClick={onPrint}><Print16Regular /></button>
+    </div>
+    <div className="quick-access quick-history" role="group" aria-label="编辑历史">
+      <button aria-label="快速撤销" title="撤销 (Ctrl+Z)" disabled={busy || !undo} onClick={() => onUndoRedo('undo')}><ArrowUndo16Regular /></button>
+      <button aria-label="快速重做" title="重做 (Ctrl+Y)" disabled={busy || !redo} onClick={() => onUndoRedo('redo')}><ArrowRedo16Regular /></button>
+    </div>
+    <button id="workspace-navigation-button" className="window-command window-navigation" aria-label="文档导航"
+      title="文档导航" disabled={busy} aria-controls={navigationPressed ? 'left-panel' : undefined}
+      aria-pressed={navigationPressed} onClick={onToggleNavigation}><PanelLeft20Regular /></button>
+    <div className="workspace-drag" data-tauri-drag-region aria-hidden="true" />
     {isTauri() && <WindowControls busy={busy} onClose={onCloseWindow} onError={onError} />}
-  </div>;
+  </header>;
 }

@@ -15,6 +15,9 @@
 .annotation-controls button {
   padding-inline: 5px;
 }
+.annotation-filters { display: flex; align-items: center; gap: 3px; overflow: auto; scrollbar-width: none; padding-block: 4px; }
+.annotation-filters button { flex: none; min-height: 25px; padding-inline: 7px; border-radius: 12px; }
+.annotation-filters button[aria-pressed="true"] { color: var(--soft-text); background: var(--soft-bg); }
 .annotation-meta {
   color: var(--muted);
   font-size: var(--ui-font-size);
@@ -34,6 +37,14 @@
   padding: 4px 0;
   border-block-end: 1px solid var(--border-subtle);
 }
+.annotation-item .annotation-entry { border-inline-start: 3px solid var(--annotation-tone, var(--border-strong)); }
+.annotation-item[data-kind="highlight"] { --annotation-tone: light-dark(#b7860a, #fde047); }
+.annotation-item[data-kind="underline"] { --annotation-tone: light-dark(#35775c, #86efac); }
+.annotation-item[data-kind="strikeout"] { --annotation-tone: light-dark(#ac4c73, #f9a8d4); }
+.annotation-item[data-kind="comment"] { --annotation-tone: var(--accent); }
+.annotation-item[data-kind="freetext"] { --annotation-tone: light-dark(#6948a2, #d8b4fe); }
+.annotation-item-row > .toolbar-menu { opacity: .7; }
+.annotation-item-row:is(:hover,:focus-within) > .toolbar-menu { opacity: 1; }
 .annotation-item-row {
   align-items: start;
 }
@@ -78,5 +89,6 @@
   overflow-wrap: anywhere;
 }
 .pdf-ocr .ocr-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.unsaved-dialog.draft-recovery.pdf-ocr { width: min(600px, calc(100% - 32px)); }
 .pdf-ocr .ocr-options label { display: inline-flex; align-items: center; gap: 5px; }
 .pdf-ocr textarea { resize: vertical; min-height: 180px; }

@@ -1,6 +1,7 @@
 // PDFreader bridge for PDF.js 6.5.438. Upstream integration stays in this file.
 import { PDFViewerApplication as app, PDFViewerApplicationOptions as options } from './viewer.mjs';
-import { AnnotationEditorType } from '../build/pdf.mjs';
+import { AnnotationEditorParamsType, AnnotationEditorType } from '../build/pdf.mjs';
+import '../../overlay-scrollbars.mjs';
 import { expandLigatures, normalizeSelectionText } from './selection-text.mjs';
 import { ExportState } from './export-state.mjs';
 import { hasCommentDraft, commitCommentDraft } from './comment-tools.mjs';
@@ -20,6 +21,9 @@ let citationMetadata = null;
 let nativeLayoutRequested = false, linkPreviewActive = false;
 let firstPageRendered = false;
 let pageRaster = null;
+let highlightColor = '#FDE047';
+let inkStyle = { color: '#23262b', width: 2, opacity: 1 };
+let thumbnailQueue = Promise.resolve();
 const snapshots = new Map();
 const post = data => parent.postMessage({ channel: 'pdfreader', documentId, ...data }, location.origin);
 const viewer = document.getElementById('viewer');
@@ -95,9 +99,18 @@ app.eventBus.on('annotationeditormodechanged', ({ mode }) => {
   publish();
 });
 app.eventBus.on('pdfreadertextdismiss', finishTextBox);
+for (const event of ['cursortoolchanged', 'scrollmodechanged', 'spreadmodechanged']) app.eventBus.on(event, publish);
+
+function editorParam(type, value) {
+  app.eventBus.dispatch('switchannotationeditorparams', { source: app, type, value });
+}
 
 function addMarkup(action, source, selected = precise.current) {
   const manager = app.pdfViewer._layerProperties.annotationEditorUIManager;
+  if (action === 'highlight') {
+    manager?.unselectAll();
+    editorParam(AnnotationEditorParamsType.HIGHLIGHT_COLOR, highlightColor);
+  }
   if (!manager?.addSelectionMarkup(action === 'highlight' ? undefined : action, source, selected?.groups)) {
     throw Error('无法标记这段文字，请重新选择已加载的 PDF 文字。');
   }
@@ -129,9 +142,15 @@ async function runSelectionAction(action, selected = precise.current) {
 }
 const storageHash = () => activeDocument?.annotationStorage.serializable.hash || '';
 function state() {
+  const editorMode = app.pdfViewer.annotationEditorMode;
+  const annotationMode = editorMode === AnnotationEditorType.HIGHLIGHT ? 'highlight' :
+    editorMode === AnnotationEditorType.FREETEXT ? 'text' : editorMode === AnnotationEditorType.INK ? 'ink' : null;
+  const page = app.pdfViewer.currentPageNumber;
   return { documentId, page: app.pdfViewer.currentPageNumber, pages: activeDocument.numPages,
     selection, selectionRaw, selectionRects, selectionAnchor, pageHasText, outline, zoom: String(app.pdfViewer.currentScaleValue || 'auto'),
-    find: findResult, textBox: textBoxStyle(),
+    outlineIndex: outline.reduce((current, item) => item.page && item.page <= page && item.page >= (current?.page ?? 0) ? item : current, null)?.index,
+    find: findResult, textBox: textBoxStyle(), annotationMode, highlightColor, inkStyle,
+    cursor: app.pdfCursorTools?.activeTool === 1 ? 'hand' : 'select', scrollMode: app.pdfViewer.scrollMode, spreadMode: app.pdfViewer.spreadMode,
     annotationHistory: app.pdfViewer._layerProperties.annotationEditorUIManager?.pdfreaderHistory?.(),
     dirty: ledger.dirty || pendingEdit || hasCommentDraft(document), revision: ledger.revision };
 }
@@ -314,6 +333,7 @@ window.addEventListener('message', event => {
     document.documentElement.dataset.accent = message.accent;
     document.documentElement.dataset.palette = ['neutral', 'paper', 'mist'].includes(message.palette) ? message.palette : 'neutral';
     document.documentElement.dataset.density = message.density === 'compact' ? 'compact' : 'standard';
+    document.documentElement.dataset.scrollbarMode = ['auto-hide', 'always', 'hidden'].includes(message.scrollbarMode) ? message.scrollbarMode : 'auto-hide';
     const { uiFontSize } = message;
     if (Number.isInteger(uiFontSize) && uiFontSize >= 12 && uiFontSize <= 16) {
       document.documentElement.style.setProperty('--ui-font-size', uiFontSize + 'px');
@@ -357,6 +377,24 @@ window.addEventListener('message', event => {
     return;
   }
   if (message.type === 'native-layout') { precise.setNativeLayout(message.page, message.layout); return; }
+  if (message.type === 'thumbnail') {
+    const pdf = activeDocument;
+    const respond = result => post({ type: 'reply', documentId: message.documentId, requestId: message.requestId, result });
+    thumbnailQueue = thumbnailQueue.catch(() => {}).then(async () => {
+      if (!pdf || pdf !== activeDocument || documentId !== message.documentId) { respond(null); return; }
+      const page = await pdf.getPage(message.page);
+      const original = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: 144 / Math.max(original.width, original.height) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvas, viewport, annotationMode: 0, background: '#ffffff' }).promise;
+      const result = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      canvas.width = canvas.height = 0;
+      respond(result);
+    }).catch(() => respond(null));
+    return;
+  }
   if (message.type === 'dismiss-link-preview') { linkPreview.close(); return; }
   if (message.type === 'dismiss-selection-menu') { selectionMenu.close(); linkPreview.close(); return; }
   if (message.type === 'find' || message.type === 'close-find') {
@@ -394,8 +432,26 @@ window.addEventListener('message', event => {
         ledger = new ExportState(storageHash());
         const entries = await activeDocument.getOutline();
         if (message.documentId !== documentId) return;
-        function flatten(items) { for (const item of items || []) { const index = destinations.length; destinations.push(item.dest); outline.push({ title: item.title, index }); flatten(item.items); } }
+        function flatten(items, level = 0) {
+          for (const item of items || []) {
+            const index = destinations.length;
+            destinations.push(item.dest);
+            outline.push({ title: item.title, index, level });
+            flatten(item.items, level + 1);
+          }
+        }
         flatten(entries); publish(); reply(state()); void readPageText();
+        const pdf = activeDocument;
+        const resolved = outline;
+        void Promise.all(resolved.map(async item => {
+          try {
+            const source = destinations[item.index];
+            const destination = typeof source === 'string' ? await pdf.getDestination(source) : source;
+            const ref = destination?.[0];
+            if (Number.isInteger(ref)) item.page = ref + 1;
+            else if (ref && typeof ref === 'object') item.page = await pdf.getPageIndex(ref) + 1;
+          } catch { /* Some outlines refer to external files. */ }
+        })).then(() => { if (activeDocument === pdf) publish(); });
       } else if (message.type === 'outline') {
         const dest = destinations[message.index];
         if (dest) void app.pdfLinkService.goToDestination(dest);
@@ -434,11 +490,20 @@ window.addEventListener('message', event => {
           const { page, position } = message;
           const view = app.pdfViewer.getPageView(page - 1);
           if (!view) throw Error('此来源页已不可用。');
-          if (position && [position.x, position.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+          const pinpoint = position && [position.x, position.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1);
+          if (pinpoint) {
             const { viewport } = view;
             const [x, y] = viewport.convertToPdfPoint(position.x * viewport.width, position.y * viewport.height);
             app.pdfViewer.scrollPageIntoView({ pageNumber: page, destArray: [null, { name: 'XYZ' }, x, y, null], ignoreDestinationZoom: true });
           } else app.pdfViewer.scrollPageIntoView({ pageNumber: page });
+          const marker = document.createElement('div');
+          marker.className = pinpoint ? 'pdfreader-annotation-location pdfreader-source-point' : 'pdfreader-annotation-location pdfreader-source-page';
+          if (pinpoint) {
+            marker.style.left = position.x * 100 + '%';
+            marker.style.top = position.y * 100 + '%';
+          }
+          view.div.append(marker);
+          setTimeout(() => marker.remove(), 1400);
           reply();
         } else if (message.type === 'citation-metadata') {
           citationMetadata ??= readCitationMetadata(activeDocument).catch(error => {
@@ -455,6 +520,16 @@ window.addEventListener('message', event => {
           else if (action === 'zoom-out') app.zoomOut();
           else if (action === 'rotate') app.rotatePages(90);
           else if (action === 'print') app.triggerPrinting();
+          else if (action === 'toggle-highlight') {
+            const enabled = app.pdfViewer.annotationEditorMode !== AnnotationEditorType.HIGHLIGHT;
+            finishTextBox();
+            if (enabled) {
+              document.getElementById(controls['cursor-select'])?.click();
+              editorManager()?.unselectAll();
+              editorParam(AnnotationEditorParamsType.HIGHLIGHT_COLOR, highlightColor);
+              app.eventBus.dispatch('switchannotationeditormode', { source: app, mode: AnnotationEditorType.HIGHLIGHT });
+            }
+          }
           else if (action === 'select' || action === 'finish-text-box') finishTextBox();
           else if (hostToolbar && action === 'text') {
             const manager = editorManager();
@@ -499,6 +574,24 @@ window.addEventListener('message', event => {
         } else if (message.type === 'show-comments') {
           annotations.show(message.reveal !== false);
           reply(true);
+        } else if (message.type === 'highlight-color') {
+          if (typeof message.color === 'string' && /^#[0-9a-f]{6}$/i.test(message.color)) {
+            highlightColor = message.color;
+            editorManager()?.unselectAll();
+            editorParam(AnnotationEditorParamsType.HIGHLIGHT_COLOR, highlightColor);
+            publish();
+          }
+          reply();
+        } else if (message.type === 'ink-style') {
+          const { color, width, opacity } = message.style ?? {};
+          if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) && Number.isInteger(width) && width >= 1 && width <= 12 &&
+              Number.isFinite(opacity) && opacity >= .2 && opacity <= 1) {
+            inkStyle = { color, width, opacity };
+            editorParam(AnnotationEditorParamsType.INK_COLOR_AND_OPACITY, { color, opacity });
+            editorParam(AnnotationEditorParamsType.INK_THICKNESS, width);
+            scheduleObserve();
+          }
+          reply();
         } else if (message.type === 'text-box-style') {
           const { target, property, value } = message;
           const valid = property === 'size' && Number.isInteger(value) && value >= 5 && value <= 100 ||
@@ -552,6 +645,22 @@ for (const event of ['pointerdown', 'focusin']) {
     if (hostToolbar && activeDocument) post({ type: 'focus' });
   }, true);
 }
+let scanDrag = null;
+viewer?.addEventListener('pointerdown', event => {
+  if (hostToolbar && pageHasText === false && event.button === 0 && (app.pdfCursorTools?.activeTool ?? 0) === 0 &&
+      app.pdfViewer.annotationEditorMode <= AnnotationEditorType.NONE &&
+      event.target instanceof Element && event.target.closest('.page')) {
+    scanDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+});
+document.addEventListener('pointerup', event => {
+  if (event.pointerId !== scanDrag?.id) return;
+  if (pageHasText === false && Math.hypot(event.clientX - scanDrag.x, event.clientY - scanDrag.y) > 4) {
+    post({ type: 'scan-selection-attempt' });
+  }
+  scanDrag = null;
+});
+document.addEventListener('pointercancel', () => { scanDrag = null; });
 document.addEventListener('focusin', event => {
   if (event.target instanceof Element && event.target.closest('.pdfreader-text-box') && textBoxStyle()) publish();
 });
@@ -559,8 +668,8 @@ document.addEventListener('focusin', event => {
 window.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   if (event.isComposing || event.keyCode === 229) return;
-  const forward = () => post({ type: 'shortcut', keys: { key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey } });
-  if (hostToolbar && !app.overlayManager?.active && key === 'f6') {
+  const forward = () => post({ type: 'shortcut', keys: { key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey } });
+  if (hostToolbar && !app.overlayManager?.active && (key === 'f6' || key === 'z' && event.altKey)) {
     event.preventDefault();
     event.stopImmediatePropagation();
     forward();
@@ -592,6 +701,9 @@ window.addEventListener('keydown', event => {
   }
   if (hostToolbar && key === 'escape' && !event.isComposing && !selectionMenu.isOpen && !app.overlayManager?.active &&
       !(event.target instanceof Element && event.target.closest('textarea, [contenteditable=true]'))) {
+    if (linkPreview.isOpen) {
+      linkPreview.close(); event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
     if (!parent.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))) {
       event.preventDefault(); event.stopImmediatePropagation();
       return;
@@ -607,7 +719,7 @@ window.addEventListener('keydown', event => {
     forward();
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && ['o', 's'].includes(event.key.toLowerCase())) {
+  if ((event.ctrlKey || event.metaKey) && ['o', 's', 'p', ','].includes(key)) {
     event.preventDefault(); event.stopImmediatePropagation();
     forward();
   }

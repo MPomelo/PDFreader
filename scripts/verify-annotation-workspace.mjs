@@ -48,7 +48,12 @@ try {
   const resize = box.getByRole('button', { name: '拖动或按方向键调整宽度' });
   const menu = async name => {
     await button('批注工具', toolbar).click();
-    await button(name, toolbar).click();
+    await button(name, toolbar.locator('.annotation-tool-popup:popover-open')).click();
+  };
+  const annotationMenu = kind => button(kind + '操作', panel);
+  const annotate = async (kind, action) => {
+    await annotationMenu(kind).click();
+    await button(action, panel).click();
   };
   const select = async index => {
     const span = text(index);
@@ -65,6 +70,7 @@ try {
     await select(index);
     await page.keyboard.press('Shift+F10');
     await expect(markMenu).toBeVisible();
+    if (['下划线', '删除线', '问 AI', '生成引文'].includes(name)) await button('更多', markMenu).click();
     await button(name, markMenu).click();
   };
   async function exportCopy(path) {
@@ -75,7 +81,7 @@ try {
         close: async () => {}, abort: async () => {},
       }) });
     });
-    await button('导出', toolbar).click();
+    await button('导出 PDF 副本', page.locator('.quick-access')).click();
     await expect.poll(() => page.evaluate(() => window.exportBytes?.length || 0)).toBeGreaterThan(0);
     await expect(page.locator('.document-tab.selected .dirty-dot')).toBeHidden();
     await writeFile(path, Buffer.from(await page.evaluate(() => window.exportBytes)));
@@ -95,22 +101,22 @@ try {
   await button('下划线', toolbar).click();
   await useSelection('删除线', 1);
   await menu('管理批注');
-  await expect(button('删除下划线', panel)).toBeVisible();
-  await button('删除下划线', panel).click();
-  await expect(button('删除下划线', panel)).toHaveCount(0);
-  await expect(button('删除删除线', panel)).toBeVisible();
+  await expect(annotationMenu('下划线')).toBeVisible();
+  await annotate('下划线', '删除下划线');
+  await expect(annotationMenu('下划线')).toHaveCount(0);
+  await expect(annotationMenu('删除线')).toBeVisible();
   await button('撤销批注', panel).click();
-  await expect(button('删除下划线', panel)).toBeVisible();
+  await expect(annotationMenu('下划线')).toBeVisible();
   await button('重做批注', panel).click();
-  await expect(button('删除下划线', panel)).toHaveCount(0);
+  await expect(annotationMenu('下划线')).toHaveCount(0);
   await button('撤销批注', panel).click();
-  await expect(button('删除下划线', panel)).toBeVisible();
+  await expect(annotationMenu('下划线')).toBeVisible();
 
   await useSelection('写注释', 0);
   await expect(panel.getByRole('heading', { name: '添加注释' })).toBeVisible();
   await expect(frame.locator('#commentManagerDialog')).toBeHidden();
   await expect(frame.locator('#editorCommentsSidebar')).toBeHidden();
-  await expect(button('删除下划线', panel)).toHaveCount(0);
+  await expect(annotationMenu('下划线')).toHaveCount(0);
   const note = panel.getByRole('textbox', { name: '注释内容' });
   await expect(note).toBeFocused();
   await note.fill('先取消这一条');
@@ -121,10 +127,10 @@ try {
   await useSelection('写注释', 1);
   await note.fill('导出后仍可编辑的中文注释');
   await button('保存批注', panel).click();
-  await expect(button('编辑注释', panel)).toBeVisible();
+  await expect(annotationMenu('注释')).toBeVisible();
   const marker = frame.locator('.pdfreaderNoteEditor .annotationCommentButton');
   await expect(marker).toBeVisible();
-  await button('删除注释', panel).click();
+  await annotate('注释', '删除注释');
   await expect(marker).toHaveCount(0);
   await button('撤销批注', panel).click();
   await expect(marker).toBeVisible();
@@ -165,7 +171,7 @@ try {
   await expect.poll(async () => (await box.boundingBox()).width).toBeGreaterThan(initialWidth + 10);
   await content.press('Control+Enter');
   await expect(textSettings).toBeHidden();
-  await expect(button('编辑文本框', panel)).toBeVisible();
+  await expect(annotationMenu('文本框')).toBeVisible();
   // With page-width zoom, showing the contextual row doesn't rescale the page
   // between measuring the drag handle and delivering the pointer gesture.
   await page.getByRole('combobox', { name: '缩放' }).selectOption('page-width');
@@ -184,23 +190,24 @@ try {
   await expect.poll(pdfX).toBeGreaterThan(previousPosition + 7);
   await button('完成', textSettings).click();
   await expect(textSettings).toBeHidden();
-  await button('删除文本框', panel).click();
+  await annotate('文本框', '删除文本框');
   await expect(content).toHaveCount(0);
   await button('撤销批注', panel).click();
-  await expect(button('编辑文本框', panel)).toBeVisible();
-  await button('调整宽度', panel).click();
+  await expect(annotationMenu('文本框')).toBeVisible();
+  await annotate('文本框', '调整宽度');
   await panel.getByRole('spinbutton').fill('90');
   await button('应用', panel).click();
   await expect.poll(async () => ({
     width: (await annotationStorage()).find(mark => mark.pdfreaderBoxWidth)?.pdfreaderBoxWidth,
     error: await page.locator('.error').allTextContents(),
   })).toEqual({ width: 90, error: [] });
-  await button('编辑文本框', panel).click();
+  await annotate('文本框', '编辑文本框');
   await expect(content).toBeFocused();
   await content.press('End');
   await content.press('Escape');
   await menu('选择文字');
   await exportCopy(firstExport);
+  await button('本次修改', panel).click();
   await expect(panel.getByText('暂无未导出的批注。')).toBeVisible();
   assert.deepEqual(await readFile(original), originalBytes);
 
@@ -222,14 +229,14 @@ try {
   await expect(textSettings).toBeHidden();
   await menu('管理批注');
   await button('全部批注', panel).click();
-  await expect(button('编辑文本框', panel)).toBeVisible();
-  await expect(button('编辑注释', panel)).toBeVisible();
-  await button('编辑注释', panel).click();
+  await expect(annotationMenu('文本框')).toBeVisible();
+  await expect(annotationMenu('注释')).toBeVisible();
+  await annotate('注释', '编辑注释');
   await expect(note).toHaveValue('导出后仍可编辑的中文注释');
   await note.fill('重新打开后修改注释');
   await button('保存批注', panel).click();
 
-  await button('编辑文本框', panel).click();
+  await annotate('文本框', '编辑文本框');
   await expect(content).toBeFocused();
   await expect(content).toContainText('科研笔记');
   await content.fill('重新打开后修改文本框\nUpdated text');
@@ -242,8 +249,8 @@ try {
 
   await button('关闭批注侧栏', panel).click();
   await page.getByRole('combobox', { name: '缩放' }).selectOption('page-fit');
-  await button('阅读工具', toolbar).click();
-  await button('旋转页面', toolbar).click();
+  await button('更多 PDF 工具', toolbar).click();
+  await button('顺时针旋转', toolbar).click();
   await expect.poll(() => frame.locator('body').evaluate(() => PDFViewerApplication.pdfViewer.pagesRotation)).toBe(90);
   await menu('添加文本框');
   await expect(textSettings).toBeVisible();

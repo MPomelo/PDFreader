@@ -48,12 +48,14 @@ test('older layouts keep the focused translation and fill the vacated tab select
   assert.equal(restored.focus, 'right');
 });
 
-test('older preferences gain the default interface size and preserve their translation size', () => {
-  const { uiFontSize, ...older } = DEFAULT_READER_PREFERENCES;
+test('older preferences gain the default interface size and scrolling mode and preserve their translation size', () => {
+  const { uiFontSize, scrollbarMode, ...older } = DEFAULT_READER_PREFERENCES;
   const layout = { left: false, right: false, reading: false, floating: false, leftWidth: 220, rightWidth: 340, theme: 'light' };
   const migrated = validate('state', { version: 1, layout, recents: [], preferences: { ...older, translationFontSize: 18 } });
   assert.equal(migrated.preferences.uiFontSize, uiFontSize);
+  assert.equal(migrated.preferences.scrollbarMode, scrollbarMode);
   assert.equal(migrated.preferences.translationFontSize, 18);
+  assert.equal(validate('state', { ...migrated, preferences: { ...migrated.preferences, scrollbarMode: 'hidden' } }).preferences.scrollbarMode, 'hidden');
 });
 
 test('session restore reads the focused visible file first without rearranging tabs', () => {

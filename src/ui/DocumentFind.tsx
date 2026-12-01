@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown20Regular, ChevronUp20Regular, Dismiss20Regular, Search20Regular } from '@fluentui/react-icons';
+import { ChevronDown20Regular, ChevronUp20Regular, Dismiss20Regular, Filter16Regular, Search20Regular } from '@fluentui/react-icons';
 import type { FindOptions, ReaderAdapter, ReaderState } from '../reader/ReaderAdapter';
 
 const optionLabels: ReadonlyArray<[keyof FindOptions, string]> = [
@@ -7,14 +7,15 @@ const optionLabels: ReadonlyArray<[keyof FindOptions, string]> = [
   ['entireWord', '全字匹配'], ['matchDiacritics', '区分变音符号'],
 ];
 
-export function DocumentFind({ adapter, result, disabled, keyboardActive = true }: {
-  adapter?: ReaderAdapter; result?: ReaderState['find']; disabled: boolean; keyboardActive?: boolean;
+export function DocumentFind({ adapter, result, disabled, keyboardActive = true, labelled = false, onOpen }: {
+  adapter?: ReaderAdapter; result?: ReaderState['find']; disabled: boolean; keyboardActive?: boolean; labelled?: boolean; onOpen?: () => void;
 }) {
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [requestId, setRequestId] = useState('');
   const [options, setOptions] = useState<FindOptions>({ highlightAll: false, caseSensitive: false, entireWord: false, matchDiacritics: false });
+  const [advanced, setAdvanced] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -26,6 +27,7 @@ export function DocumentFind({ adapter, result, disabled, keyboardActive = true 
     adapter?.find(id, term, settings, again, previous);
   }
   function show() {
+    onOpen?.();
     if (open) {
       input.current?.focus();
       input.current?.select();
@@ -112,7 +114,7 @@ export function DocumentFind({ adapter, result, disabled, keyboardActive = true 
   }
   return <div className="document-find">
     <button ref={trigger} type="button" aria-label="查找" aria-expanded={visible} aria-controls={panelId}
-      title="查找文档文字 (Ctrl+F)" disabled={disabled} onClick={() => visible ? close(true) : show()}><Search20Regular /></button>
+      title="查找文档文字 (Ctrl+F)" disabled={disabled} onClick={() => visible ? close(true) : show()}><Search20Regular />{labelled && <span>查找</span>}</button>
     {visible && <div ref={panel} className="document-find-panel" id={panelId} role="search" aria-label="文档内查找">
       <div className="document-find-controls">
         <input ref={input} type="search" value={query} aria-label="查找文档文字" aria-invalid={match?.status === 'not-found'} placeholder="查找文档文字"
@@ -125,20 +127,23 @@ export function DocumentFind({ adapter, result, disabled, keyboardActive = true 
               search(query, options, true, event.shiftKey);
             }
           }} />
+        <span role="status" className="document-find-status">{status}</span>
         <button type="button" title="上一个匹配项 (Shift+Enter)" aria-label="上一个匹配项" disabled={!query.trim()}
           onClick={() => search(query, options, true, true)}><ChevronUp20Regular /></button>
         <button type="button" title="下一个匹配项 (Enter)" aria-label="下一个匹配项" disabled={!query.trim()}
           onClick={() => search(query, options, true)}><ChevronDown20Regular /></button>
+        <button type="button" aria-label="高级查找选项" title="高级查找选项" aria-expanded={advanced}
+          aria-controls={panelId + '-advanced'} onClick={() => setAdvanced(value => !value)}><Filter16Regular />
+          {Object.values(options).some(Boolean) && <span className="filter-dot" />}</button>
         <button type="button" title="关闭查找 (Esc)" aria-label="关闭查找" onClick={() => close(true)}><Dismiss20Regular /></button>
       </div>
-      <div className="document-find-options">{optionLabels.map(([key, label]) => <label key={key}>
+      <div className="document-find-options" id={panelId + '-advanced'} hidden={!advanced}>{optionLabels.map(([key, label]) => <label key={key}>
         <input type="checkbox" checked={options[key]} onChange={event => {
           const next = { ...options, [key]: event.target.checked };
           setOptions(next);
           if (query) search(query, next);
         }} />{label}
       </label>)}</div>
-      <div role="status" className="document-find-status">{status}</div>
     </div>}
   </div>;
 }

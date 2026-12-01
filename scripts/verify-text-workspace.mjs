@@ -135,7 +135,7 @@ try {
   await newTab('TXT');
   const txt = editor('TXT');
   await txt.fill('# 原样 $20 `代码`\n找我');
-  await expect(page.locator('footer')).toContainText('UTF-8');
+  await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('UTF-8');
   await txt.press('Control+f');
   await page.getByRole('textbox', { name: '查找', exact: true }).fill('找我');
   await page.getByRole('textbox', { name: '替换', exact: true }).fill('已替换');
@@ -167,7 +167,7 @@ try {
   await expect(page.getByRole('dialog', { name: '选择文件编码' })).toBeVisible();
   await button('打开').last().click();
   await expect(editor('TXT')).toContainText('旧文本');
-  await expect(page.locator('footer')).toContainText('GB18030 · CRLF');
+  await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('GB18030 · CRLF');
 
   await button('打开').click();
   await expect(tab('例子.markdown')).toHaveAttribute('aria-selected', 'true');
@@ -219,7 +219,7 @@ try {
   await expect(preview.getByRole('img')).toHaveCount(3);
   assert.equal(await page.evaluate(() => window.fixture.saved.at(-1).attachments.length), 3);
   await tab('research-notes.pdf').click();
-  await expect(page.getByRole('button', { name: '导出' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '导出 PDF 副本', exact: true })).toBeVisible();
 
   const draftPath = 'C:/samples/恢复测试.txt';
   const pendingDrafts = () => page.evaluate(() => Object.values(JSON.parse(sessionStorage.getItem('fixture-drafts') ?? '{}')));
