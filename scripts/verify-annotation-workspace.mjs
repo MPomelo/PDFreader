@@ -61,8 +61,10 @@ try {
     });
   };
   const useSelection = async (name, index) => {
+    await frame.locator('#viewerContainer').focus();
     await select(index);
-    await text(index).click({ button: 'right' });
+    await page.keyboard.press('Shift+F10');
+    await expect(markMenu).toBeVisible();
     await button(name, markMenu).click();
   };
   async function exportCopy(path) {
