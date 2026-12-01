@@ -136,6 +136,20 @@ verify the target Windows installer before considering bundling. PDFs that
 need a password in the Viewer, have an intrinsic rotation, or cannot be aligned
 use the browser layout.
 
+## Release versioning
+
+Keep `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, Git
+tags, and GitHub Release titles on one SemVer 2.0.0 naming scheme so Cargo,
+NSIS, and the in-app `semver` updater agree:
+
+- Stable releases: `X.Y.Z`, tag `vX.Y.Z`, release title `PDFreader X.Y.Z`,
+  installer `PDFreader_X.Y.Z_x64-setup.exe`.
+- Release candidates: `X.Y.Z-rcNN` with a hyphen and two-digit sequence
+  (`01`–`99`, e.g., `2.2.7-rc01`, `3.5.2-rc01`), tag `vX.Y.Z-rcNN`, release
+  title `PDFreader X.Y.Z-rcNN`, installer `PDFreader_X.Y.Z-rcNN_x64-setup.exe`,
+  published with `--prerelease --latest=false`. Do not use a fourth dot segment
+  (`X.Y.Z.rcNN`) or dot-prefixed leading zeroes (`X.Y.Z-rc.01`).
+
 ## PDF.js and licensing
 
 The pinned generic viewer is vendored under `public/pdfjs`. Host integration
