@@ -36,6 +36,13 @@ try {
       [ambiguousPath]: { name: 'ambiguous.txt', path: ambiguousPath, revision: '3'.repeat(64), encoding: 'UTF-8', bom: false, content: 'needle from last week\r\nneedle from last week', assetsDir: 'ambiguous.assets' },
     };
     window.qa = { open: [pdfPath], requests: [], cancels: [], writes: [], translations: [] };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.qa.clipboard = text; } } });
+    window.qa.translationTests = [];
+    window.qa.translationLinks = [];
+    const translationConfig = () => JSON.parse(localStorage.getItem('test-translation-config') ?? 'null') ?? {
+      version: 1, activeId: 'demo', profiles: [{ id: 'demo', provider: 'custom', model: 'mock', name: 'Mock', auth: 'none', baseUrl: 'http://127.0.0.1' }],
+      streaming: true, targetLanguage: '中文', prompt: 'test', glossary: '', timeoutSeconds: 20, maxTokens: 512, answerStyle: 'concise',
+    };
     window.qa.chatgpt = { activeId: null, accounts: [], signingIn: false };
     window.qa.chatApiProfiles = [];
     window.qa.updateInstalls = 0;
@@ -125,7 +132,31 @@ try {
             window.qa.writes.push(request);
             return { ...files[request.path], revision: '2', urls: [] };
           }
-          case 'api_load': return { activeId: 'demo', profiles: [{ id: 'demo', model: 'mock', name: 'Mock', auth: 'none', baseUrl: 'http://127.0.0.1' }], streaming: true, targetLanguage: '中文', prompt: 'test' };
+          case 'api_load': return translationConfig();
+          case 'api_save':
+            localStorage.setItem('test-translation-config', JSON.stringify(args.config)); return null;
+          case 'api_test_profile': {
+            const response = { requestId: args.requestId, documentId: '', model: args.profile.model, elapsedMs: 20, usage: null,
+              text: args.kind === 'models' ? '' : '天空是蓝色的。', models: args.kind === 'models' ? ['qwen3:4b'] : [] };
+            if (args.profile.specialized?.protocol === 'libretranslate') {
+              if (args.kind === 'languages') {
+                response.text = '';
+                response.languages = [{ code: 'en', name: 'English', targets: ['zh', 'zt'] },
+                  { code: 'zh', name: '简体中文', targets: ['en'] }, { code: 'zt', name: '繁体中文', targets: ['en'] }];
+              } else {
+                response.text = '## 原樣譯文\n<x>字</x> $x$';
+                response.outputFormat = 'plain';
+                response.detectedLanguage = 'en';
+              }
+            }
+            window.qa.translationTests.push(args);
+            if (window.qa.holdTranslationTest) return new Promise(resolve => {
+              window.qa.finishTranslationTest = () => resolve(response);
+            });
+            return response;
+          }
+          case 'open_translation_link':
+            window.qa.translationLinks.push({ ...args, clipboard: window.qa.clipboard }); return;
           case 'api_secret_status': return { mode: 'missing', available: false };
           case 'api_stream_request': return new Promise(resolve => {
             const { request, onChunk } = args;
@@ -133,7 +164,7 @@ try {
             const identity = { requestId: request.requestId, documentId: request.documentId };
             window.qa.translations.push({ ...request, finish: () => {
               send({ index: 1, end: true });
-              resolve({ ...identity, text: 'Translated source', reasoning: '', model: 'mock', usage: null, elapsedMs: 30, models: [] });
+              resolve({ ...identity, text: '**Translated source**', reasoning: 'Fixture reasoning', model: '', usage: { prompt_tokens: 4 }, elapsedMs: 30, models: [] });
             } });
             send({ index: 0, message: { ...identity, seq: 1, content: 'Translating source', reasoning: '' } });
           });
@@ -237,12 +268,24 @@ try {
   };
   const showColumn = async column => {
     await button('布局').click();
-    await button(column).click();
+    await button('显示' + column).click();
   };
   const expectPdfTools = async () => {
-    await button('PDF 工具').click();
+    const trigger = button('PDF 工具');
+    await trigger.press('ArrowDown');
     await expect(page.getByRole('combobox', { name: '缩放', exact: true })).toBeVisible();
+    const reading = button('阅读工具');
+    await reading.press('Enter');
+    const more = button('更多 PDF 工具');
+    await more.press('Enter');
+    await expect(button('首页')).toBeFocused();
     await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+    await expect(button('首页')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(reading).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
   };
   const sizes = selectors => page.evaluate(selectors => selectors.map(selector => {
     const element = document.querySelector(selector);
@@ -257,7 +300,18 @@ try {
     await button('关闭设置').click();
   };
   const tab = name => page.getByRole('tab', { name, exact: true });
+  const pane = column => page.locator('.workspace-column[data-column="' + column + '"]');
   const txt = page.getByRole('textbox', { name: 'TXT 编辑器' });
+  const layout = button('布局');
+  await expect(layout).toBeEnabled();
+  await layout.press('ArrowDown');
+  await expect(button('显示下栏')).toBeFocused();
+  await expect(button('收起上栏')).toBeDisabled();
+  await page.keyboard.press('End');
+  await expect(button('恢复默认比例')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(layout).toBeFocused();
+  await expect(layout).toHaveAttribute('aria-expanded', 'false');
   await openIn('', pdfPath);
   const frame = page.frameLocator('iframe[title="PDF · paper.pdf"]');
   await expect(frame.locator('.textLayer span').first()).toBeVisible({ timeout: 45000 });
@@ -268,12 +322,194 @@ try {
   await expectAddMenuWithin('right');
   await openIn('右栏', textPath);
   await expect(txt).toBeVisible();
+  for (const [key, column] of [['Control+1', 'upper'], ['Control+2', 'lower'], ['Control+3', 'right'],
+    ['Control+9', 'right'], ['Control+Tab', 'upper'], ['Control+Shift+Tab', 'right'], ['F6', 'upper'], ['Shift+F6', 'right']]) {
+    await page.keyboard.press(key);
+    await expect(pane(column)).toHaveAttribute('data-focused', 'true');
+  }
+  await txt.focus();
+  const composingShortcut = await txt.evaluate(element => element.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'w', ctrlKey: true, isComposing: true, bubbles: true, cancelable: true,
+  })));
+  assert.equal(composingShortcut, true);
+  await expect(tab('notes.txt')).toBeVisible();
+  const windowOpen = button('打开', page.locator('.workspace-title-bar'));
+  const differentTab = tab('different.pdf');
+  await txt.focus();
+  await page.evaluate(() => { window.qa.open = []; });
+  await windowOpen.click();
+  await expect(txt).toBeFocused();
+  await button('新建或打开文档', pane('upper')).click();
+  await button('打开文档', page.locator('.new-document-menu:popover-open')).click();
+  await expect(pane('right')).toHaveAttribute('data-focused', 'true');
+  await expect(tab('notes.txt')).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(path => { window.qa.open = [path]; }, otherPdfPath);
+  await windowOpen.click();
+  await expect(pane('right').getByRole('tab', { name: 'different.pdf' })).toBeVisible();
+  await button('关闭 different.pdf', pane('right')).click();
+  await tab('notes.md').press('Control+o');
+  await expect(pane('lower').getByRole('tab', { name: 'different.pdf' })).toBeVisible();
+  await pane('lower').locator('.document-tab').filter({ has: differentTab }).dragTo(pane('right').locator('.column-tabs'));
+  await expect(pane('right').getByRole('tab', { name: 'different.pdf' })).toBeVisible();
+  await differentTab.click();
+  await differentTab.press('Control+w');
+  await expect(differentTab).toHaveCount(0);
+
+  const nav = button('文档导航');
+  const navView = page.getByRole('tab', { name: '最近', exact: true });
+  await nav.click();
+  await navView.click();
+  await nav.click();
+  await expect(nav).toBeFocused();
+  await nav.click();
+  await expect(navView).toHaveAttribute('aria-selected', 'true');
+  await tab('paper.pdf').click();
+  await button('批注', page.locator('#left-panel')).click();
+  const annotations = page.getByRole('complementary', { name: '批注管理' });
+  await expect(annotations).toBeVisible();
+  await nav.click();
+  await nav.click();
+  await expect(annotations).toBeVisible();
+  await button('返回文档导航', annotations).click();
+  await expect(navView).toBeFocused();
+
+  const verifyRows = async (height, toolbarHeight) => {
+    const geometry = await page.locator('.column-tabs, .document-toolbar, #left-panel .navigation-title').evaluateAll(elements =>
+      elements.map(element => ({ row: element.classList.contains('document-toolbar') ? 'toolbar' : 'tabs',
+        top: element.getBoundingClientRect().top, height: element.getBoundingClientRect().height,
+        column: element.closest('.workspace-column')?.dataset.column ?? 'navigation' })));
+    const upper = geometry.find(item => item.row === 'tabs' && item.column === 'upper');
+    assert.ok(geometry.every(item => item.height === (item.row === 'tabs' ? height : toolbarHeight)));
+    assert.ok(geometry.filter(item => item.row === 'tabs' && item.column !== 'lower').every(item => item.top === upper.top));
+    assert.deepEqual(await page.locator('.workspace-slot:not([hidden])').evaluateAll(slots => slots.map(slot =>
+      slot.getBoundingClientRect().top - document.querySelector('#workspace-column-' + slot.dataset.column + ' .workspace-column-head').getBoundingClientRect().bottom)),
+    [0, 0, 0]);
+  };
+  await expect(page.locator('.workspace-title-bar')).toHaveCSS('height', '40px');
+  await verifyRows(34, 38);
+  const surface = page.locator('.workspace-title-bar');
+  const pdfBody = frame.locator('body');
+  const pdfPixel = () => frame.locator('.pdfViewer .page canvas').first().evaluate(canvas =>
+    Array.from(canvas.getContext('2d').getImageData(0, 0, 1, 1).data));
+  await expect.poll(pdfPixel).toEqual([255, 255, 255, 255]);
+  const paletteCases = [
+    ['中性灰', 'neutral', ['246, 247, 249', '255, 255, 255', '237, 240, 244'], ['25, 27, 32', '34, 38, 45', '19, 22, 27']],
+    ['暖纸', 'paper', ['243, 238, 229', '255, 252, 245', '237, 228, 214'], ['37, 33, 29', '48, 41, 35', '28, 25, 22']],
+    ['冷雾蓝', 'mist', ['237, 242, 247', '248, 250, 253', '229, 237, 245'], ['25, 35, 47', '34, 47, 62', '19, 28, 38']],
+  ];
+  const luminance = color => color.map(channel => channel / 255)
+    .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+  const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+  const rgb = css => css.match(/\d+/g).map(Number);
+  await button('设置').click();
+  const theme = page.getByLabel('界面主题', { exact: true });
+  for (const [label, value, light, dark] of paletteCases) {
+    await page.getByRole('radio', { name: label, exact: true }).check();
+    for (const [mode, [chrome, content, backing]] of [['light', light], ['dark', dark]]) {
+      await theme.selectOption(mode);
+      await expect(surface).toHaveCSS('background-color', 'rgb(' + chrome + ')');
+      await expect(page.locator('.settings-dialog')).toHaveCSS('background-color', 'rgb(' + content + ')');
+      await expect(pdfBody).toHaveCSS('background-color', 'rgb(' + backing + ')');
+      await expect(frame.locator('html')).toHaveAttribute('data-palette', value);
+      await expect.poll(pdfPixel).toEqual([255, 255, 255, 255]);
+      const foreground = rgb(await page.locator('.settings-dialog').evaluate(element => getComputedStyle(element).color));
+      const muted = rgb(await page.locator('.settings-content .muted').first().evaluate(element => getComputedStyle(element).color));
+      const border = rgb(await pane('upper').getByRole('textbox', { name: '页码' }).evaluate(element => getComputedStyle(element).borderTopColor));
+      const accents = await page.locator('.accent-swatch').evaluateAll(elements => elements.map(element =>
+        getComputedStyle(element).backgroundColor));
+      for (const background of [rgb(chrome), rgb(content), rgb(backing)]) {
+        assert.ok(contrast(foreground, background) >= 4.5 && contrast(muted, background) >= 4.5);
+        assert.ok(contrast(border, background) >= 3);
+        for (const css of accents) {
+          const accent = rgb(css);
+          const selected = background.map((channel, index) => channel * 0.86 + accent[index] * 0.14);
+          const hover = background.map((channel, index) => channel * 0.92 + foreground[index] * 0.08);
+          assert.ok(contrast(accent, background) >= 4.5 && contrast(accent, selected) >= 4.5 && contrast(accent, hover) >= 4.5,
+            label + ' ' + mode + ' ' + css + ' on ' + background);
+        }
+      }
+    }
+  }
+  assert.equal(await pdfBody.evaluate(() => window.workspaceIdentity), 22);
+  await page.getByRole('radio', { name: '青绿', exact: true }).check();
+  await page.getByRole('radio', { name: '紧凑', exact: true }).check();
+  await expect(frame.locator('html')).toHaveAttribute('data-density', 'compact');
+  await expect(frame.locator('html')).toHaveAttribute('data-accent', 'teal');
+  await verifyRows(30, 34);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await theme.selectOption('system');
+  await expect(frame.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce', forcedColors: 'active' });
+  await expect(frame.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('.document-tab.selected').first()).toHaveCSS('transition-duration', '0s');
+  await page.emulateMedia({ colorScheme: null, reducedMotion: null, forcedColors: null });
+  await button('关闭设置').click();
+  await nav.click();
+
+  await button('右栏标签操作').click();
+  await button('单栏显示右栏').click();
+  await expect(page.locator('.workspace-column')).toHaveCount(1);
+  await layout.click();
+  await button('恢复默认比例').click();
+  await expect(page.locator('.workspace-column')).toHaveCount(1);
+  await layout.click();
+  await button('退出单栏', page.getByRole('group', { name: '布局' })).click();
+  await expect(page.locator('.workspace-column')).toHaveCount(3);
+  await button('收起右栏', pane('right')).click();
+  await expect(page.locator('.workspace-column')).toHaveCount(2);
+  await expect(tab('paper.pdf')).toBeFocused();
+  await showColumn('右栏');
+  await expect(tab('notes.txt')).toHaveAttribute('aria-selected', 'true');
+
   await expectAddMenuWithin('right');
   await page.setViewportSize({ width: 720, height: 500 });
+  await changeTheme('dark');
+  await nav.click();
+  await page.getByRole('separator', { name: '调整左侧栏宽度' }).press('End');
+  assert.ok((await pane('right').boundingBox()).x + (await pane('right').boundingBox()).width <= 720);
+  assert.ok(await page.locator('.document-toolbar').evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth)));
+  await page.getByRole('separator', { name: '调整左侧栏宽度' }).press('Home');
+  await nav.click();
+  await layout.click();
+  await expect(layout).toHaveAttribute('aria-expanded', 'true');
+  await tab('paper.pdf').click();
+  await expect(layout).toHaveAttribute('aria-expanded', 'false');
   const separator = page.getByRole('separator', { name: '调整右栏宽度' });
+  const horizontal = page.getByRole('separator', { name: '调整下栏高度' });
+  const verticalBounds = await separator.boundingBox();
+  const horizontalBounds = await horizontal.boundingBox();
+  const rightPane = await pane('right').boundingBox();
+  assert.equal(verticalBounds.width, 9);
+  assert.equal(horizontalBounds.height, 9);
+  assert.equal(rightPane.y, verticalBounds.y);
+  assert.equal(rightPane.height, verticalBounds.height);
+  const start = { x: verticalBounds.x + 4, y: verticalBounds.y + 75 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 35, start.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(separator).toBeFocused();
+  await expect.poll(async () => (await pane('right').boundingBox()).width).toBeGreaterThan(rightPane.width + 30);
+  await expect(page.locator('html')).not.toHaveClass(/resizing-panels/);
+  await horizontal.press('ArrowUp');
+  await expect(horizontal).toBeFocused();
+  await horizontal.dblclick();
   await separator.press('Shift+ArrowRight');
   await separator.press('Shift+ArrowRight');
   await expectAddMenuWithin('right');
+  const textTools = button('更多文本操作', page.locator('.workspace-column[data-column="right"]'));
+  await textTools.click();
+  const textPopup = page.getByRole('group', { name: '更多文本操作' });
+  await expect(textPopup).toBeVisible();
+  const textBounds = await textPopup.boundingBox();
+  assert.ok(textBounds.x >= 0 && textBounds.x + textBounds.width <= 720 && textBounds.y + textBounds.height <= 500);
+  await button('文本工具', textPopup).click();
+  await expect(button('自动换行')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button('自动换行')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(textPopup).toBeHidden();
   await separator.dblclick();
   await page.setViewportSize({ width: 1200, height: 875 });
   await expect(tab('paper.pdf')).toHaveAttribute('aria-selected', 'true');
@@ -281,7 +517,7 @@ try {
   const geometry = ['.workspace-title-bar', '.window-command', '.workspace-column[data-column=upper] .document-toolbar',
     '.zoom-group select', '.page-control input', '.workspace-column[data-column=upper] .document-tab',
     '.workspace-column[data-column=lower] .column-tabs', '.workspace-column[data-column=right] .column-tabs',
-    '.workspace-column[data-column=right] .document-tab', '.compact-document-actions button'];
+    '.workspace-column[data-column=right] .document-tab', '.text-toolbar button'];
   for (const viewport of [{ width: 1200, height: 875 }, { width: 980, height: 720 }]) {
     await page.setViewportSize(viewport);
     await changeTheme('light');
@@ -319,8 +555,8 @@ try {
   await expect(button('译文来源 · 固定来源')).toBeVisible();
   await expect(page.locator('.workspace-column[data-column=upper] .document-toolbar')).toHaveCount(0);
   await expect(page.getByRole('complementary', { name: '翻译面板' })).not.toContainText('paper.pdf');
-  const selection = async index => {
-    return frame.locator('.textLayer span[dir]').nth(index).evaluate(element => {
+  const selection = async (index, target = frame) => {
+    return target.locator('.textLayer span[dir]').nth(index).evaluate(element => {
       const range = document.createRange();
       range.selectNodeContents(element);
       const selection = getSelection();
@@ -331,8 +567,28 @@ try {
     });
   };
   const selectedText = await selection(0);
-  await button('翻译选区').click();
+  await button('网页翻译').click();
+  await button('复制选区并打开Google 翻译').click();
+  await expect.poll(() => page.evaluate(() => window.qa.translationLinks[0])).toEqual({ id: 'google-web', clipboard: selectedText.trim() });
+  await button('网页翻译').click();
+  await button('复制选区并打开必应翻译').click();
+  await expect.poll(() => page.evaluate(() => window.qa.translationLinks[1])).toEqual({ id: 'bing-web', clipboard: selectedText.trim() });
+  await button('PDF 工具').click();
+  await button('阅读工具').click();
+  await button('离线识别当前页').click();
+  const ocrEditor = page.getByRole('dialog', { name: '离线识别当前页' });
+  await ocrEditor.getByLabel('校对识别结果').fill('  Corrected OCR sample.  ');
+  await button('网页翻译', ocrEditor).click();
+  await button('复制选区并打开必应翻译', ocrEditor).click();
+  await expect.poll(() => page.evaluate(() => window.qa.translationLinks[2])).toEqual({ id: 'bing-web', clipboard: 'Corrected OCR sample.' });
+  assert.equal(await page.evaluate(() => window.qa.translations.length), 0);
+  await button('关闭', ocrEditor).click();
+  await tab('paper.pdf').click();
+  await selection(0);
+  await page.keyboard.press('Control+Shift+Enter');
   await expect(page.getByRole('complementary', { name: '翻译面板' })).toContainText('Translating source');
+  await expect(button('复制当前文本（未完成）')).toBeVisible();
+  await expect(button('保存为笔记')).toHaveCount(0);
   await selection(1);
   await tab('notes.txt').click();
   await button('下栏新建或打开文档').click();
@@ -352,6 +608,56 @@ try {
   await page.evaluate(() => window.qa.translations[0].finish());
   await expect(page.getByRole('complementary', { name: '翻译面板' })).toContainText('Translated source');
   assert.equal((await page.evaluate(() => window.qa.translations[0].text)).trim(), selectedText.trim());
+  const output = page.getByRole('region', { name: '翻译结果' });
+  const original = button('原文', output);
+  const sourceCode = output.getByRole('textbox', { name: '译文 Markdown 与 LaTeX 源码' });
+  const moreTranslation = button('更多译文操作', output);
+  await original.click();
+  await expect(original).toHaveAttribute('aria-expanded', 'true');
+  assert.equal(await output.locator('.result-original-body').textContent(), await page.evaluate(() => window.qa.translations[0].text));
+  await expect(output.getByText('原始提取文本', { exact: true })).toHaveCount(0);
+  await expect(output.getByText('第 1 页', { exact: true })).toBeVisible();
+  await output.getByText('思考', { exact: true }).click();
+  await expect(output.getByText('Fixture reasoning', { exact: true })).toBeVisible();
+  await output.getByText('详情', { exact: true }).click();
+  await expect(output.getByText('Mock · 0.0 秒 · 输入 4 tokens', { exact: true })).toBeVisible();
+  await button('复制纯文本', output).click();
+  assert.equal(await page.evaluate(() => window.qa.clipboard), 'Translated source');
+  await moreTranslation.click();
+  await button('复制 Markdown / LaTeX', output).click();
+  assert.equal(await page.evaluate(() => window.qa.clipboard), '**Translated source**');
+  await moreTranslation.press('ArrowDown');
+  await expect(button('复制 Markdown / LaTeX', output)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(button('查看源码', output)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(sourceCode).toBeVisible();
+  await expect(sourceCode).toHaveValue('**Translated source**');
+  await button('保存为笔记', output).click();
+  await expect(page.getByText('笔记已保存', { exact: true })).toBeVisible();
+  await tab('notes.txt').click();
+  await tab('译文').click();
+  await expect(original).toHaveAttribute('aria-expanded', 'true');
+  await expect(sourceCode).toBeVisible();
+  await button('译文来源 · 固定来源').click();
+  await button('跟随右栏').click();
+  await openIn('右栏', otherPdfPath);
+  const otherFrame = page.frameLocator('iframe[title="PDF · different.pdf"]');
+  await expect(otherFrame.locator('.textLayer span').first()).toBeVisible();
+  await expect(output).toHaveCount(0);
+  await selection(0, otherFrame);
+  await button('翻译选区').click();
+  await expect(original).toHaveAttribute('aria-expanded', 'false');
+  await expect(sourceCode).toBeHidden();
+  await button('取消').click();
+  await expect(output.getByText('已取消 · 内容未完成', { exact: true })).toBeVisible();
+  await page.evaluate(() => window.qa.translations[1].finish());
+  await expect(output.getByText('已取消 · 内容未完成', { exact: true })).toBeVisible();
+  await button('关闭 different.pdf').click();
+  await expect(original).toHaveAttribute('aria-expanded', 'true');
+  await expect(sourceCode).toHaveValue('**Translated source**');
+  await button('译文来源 · 跟随右栏').click();
+  await button('固定当前 PDF').click();
   const translationBody = page.getByRole('complementary', { name: '翻译面板' }).locator('.markdown-body');
   await expect(translationBody).toHaveCSS('font-size', '14px');
   await button('设置').click();
@@ -363,7 +669,7 @@ try {
   await expect(translationBody).toHaveCSS('font-size', '20px');
   await expect(button('关闭设置')).toHaveCSS('font-size', '16px');
   await button('关闭设置').click();
-  await expect(tab('译文')).toHaveCSS('font-size', '15px');
+  await expect(tab('译文')).toHaveCSS('font-size', '16px');
   await button('关闭 译文').click();
 
   await button('新建或打开文档').click();
@@ -390,9 +696,17 @@ try {
   await expect(button('选择模型')).toContainText('qwen3:4b');
   const sources = page.getByRole('group', { name: '资料选择' });
   await button('添加资料').click();
+  await button('添加资料').press('ArrowDown');
+  await expect(sources.locator('button').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sources).toBeHidden();
+  await expect(button('添加资料')).toBeFocused();
+  await button('添加资料').click();
   await button('notes.md', sources).click();
   await button('加入全文').click();
   await expect(page.locator('.chat-materials')).toContainText('notes.md');
+  await page.locator('.chat-materials summary').press('Enter');
+  await expect(page.locator('.chat-materials .selection')).toBeVisible();
   await button('移除资料 notes.md').click();
   await chat.fill('@pap');
   await button('paper.pdf', sources).click();
@@ -439,6 +753,10 @@ try {
   })).toBe(true);
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-chat-v2'))?.conversations[0]?.turns[0]?.state)).toBe('complete');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-chat-v2'))?.conversations[0]?.turns[0]?.materials[0]?.source?.path)).toBe(pdfPath);
+  await expect.poll(() => page.evaluate(() => {
+    const appearance = JSON.parse(localStorage.getItem('test-state')).data.layout;
+    return [appearance.theme, appearance.palette, appearance.accent, appearance.density];
+  })).toEqual(['light', 'mist', 'teal', 'compact']);
   await page.reload();
   await expect(page.getByRole('tablist', { name: '右栏标签' }).getByRole('tab', { name: 'paper.pdf' })).toBeVisible();
   await expect(page.getByRole('tablist', { name: '下栏标签' }).getByRole('tab', { name: 'AI 对话' })).toBeVisible();
@@ -447,6 +765,7 @@ try {
   await button('设置').click();
   await expect(page.getByLabel('界面字号', { exact: true })).toHaveValue('16');
   await expect(page.getByLabel('译文字号', { exact: true })).toHaveValue('20');
+  for (const name of ['冷雾蓝', '青绿', '紧凑']) await expect(page.getByRole('radio', { name, exact: true })).toBeChecked();
   await button('关闭设置').click();
   await button('选择模型').click();
   await page.getByLabel('模型服务', { exact: true }).selectOption('chatgpt');
@@ -490,6 +809,93 @@ try {
   await button('设置').click();
   await button('翻译配置', chatSettings).click();
   await expect(chatSettings.getByRole('heading', { name: '翻译配置' })).toBeVisible();
+  const translationSettings = chatSettings.locator('.translation-settings');
+  const configured = translationSettings.getByRole('list', { name: '已配置服务' });
+  const serviceRow = name => configured.getByRole('button', { name: new RegExp('^' + name) });
+  await expect(serviceRow('Mock')).toContainText('当前');
+  await button('添加服务', translationSettings).click();
+  const search = translationSettings.getByRole('searchbox', { name: '搜索服务' });
+  const kind = translationSettings.getByLabel('服务类型', { exact: true });
+  await search.fill('Google 翻译');
+  await button('收藏 Google 翻译', translationSettings).click();
+  await kind.selectOption('favorites');
+  await expect(button('收藏 Google 翻译', translationSettings)).toHaveAttribute('aria-pressed', 'true');
+  await button('打开官网', translationSettings).click();
+  await expect.poll(() => page.evaluate(() => window.qa.translationLinks.at(-1).id)).toBe('google-web');
+  assert.equal(await page.evaluate(() => window.qa.translationTests.length), 0);
+  await kind.selectOption('local');
+  await search.fill('ollama');
+  await button('选用预设', translationSettings).click();
+  await expect(serviceRow('Mock')).toContainText('当前');
+  await button('读取模型列表', translationSettings).click();
+  await translationSettings.getByLabel('模型', { exact: true }).selectOption('qwen3:4b');
+  await page.evaluate(() => { window.qa.holdTranslationTest = true; });
+  const testConnection = button('测试连接（发送固定短句）', translationSettings);
+  await testConnection.click();
+  await button('取消测试', translationSettings).click();
+  await expect(translationSettings.getByRole('status')).toContainText('已取消请求。');
+  await page.evaluate(() => {
+    window.qa.holdTranslationTest = false;
+    window.qa.finishTranslationTest();
+  });
+  await expect(translationSettings.getByRole('region', { name: '翻译结果' })).toHaveCount(0);
+  await button('关闭设置', chatSettings).click();
+  await expect(button('继续编辑', chatSettings)).toBeVisible();
+  await button('继续编辑', chatSettings).click();
+  await testConnection.click();
+  await expect(translationSettings.getByRole('region', { name: '翻译结果' })).toContainText('天空是蓝色的。');
+  const calls = await page.evaluate(() => window.qa.translationTests);
+  assert.deepEqual(calls.map(call => call.kind), ['models', 'test', 'test']);
+  assert.ok(calls.every(call => call.profile.presetId === 'ollama-local' && !('text' in call) && !('documentId' in call)));
+  assert.ok((await page.evaluate(() => window.qa.cancels)).includes(calls[1].requestId));
+  await button('保存设置', translationSettings).click();
+  await expect(serviceRow('Ollama 本地')).toContainText('测试通过');
+  await expect(serviceRow('Mock')).toContainText('当前');
+  await button('设为当前服务', translationSettings).click();
+  await expect(serviceRow('Ollama 本地')).toContainText('当前');
+  await serviceRow('Mock').click();
+  await button('设为当前服务', translationSettings).click();
+  await expect(serviceRow('Mock')).toContainText('当前');
+  await serviceRow('Ollama 本地').click();
+  await button('删除服务配置', translationSettings).click();
+  await button('确认删除服务', translationSettings).click();
+  await expect(serviceRow('Ollama 本地')).toHaveCount(0);
+  await expect(serviceRow('Mock')).toContainText('当前');
+  await button('添加服务', translationSettings).click();
+  await search.fill('MyMemory');
+  await expect(translationSettings.getByText(/暂未启用/)).toBeVisible();
+  await expect(button('选用预设', translationSettings)).toHaveCount(0);
+  await search.fill('LibreTranslate');
+  await button('选用预设', translationSettings).click();
+  await expect(translationSettings.getByLabel('模型', { exact: true })).toHaveCount(0);
+  await expect(button('读取模型列表', translationSettings)).toHaveCount(0);
+  await expect(button('测试公式（固定样例）', translationSettings)).toHaveCount(0);
+  await button('读取语言列表', translationSettings).click();
+  await expect(translationSettings.getByRole('status')).toContainText('已读取 3 种实例语言。');
+  await expect(translationSettings.locator('datalist option[value=zt]')).toHaveAttribute('label', '繁体中文');
+  await translationSettings.getByLabel('目标语言', { exact: true }).fill('zt');
+  await testConnection.click();
+  const machineSample = translationSettings.getByRole('region', { name: '翻译结果' });
+  await expect(machineSample.locator('.translation-plain-text')).toHaveText('## 原樣譯文 <x>字</x> $x$');
+  await expect(machineSample.locator('h1,h2,h3,.katex')).toHaveCount(0);
+  await button('复制纯文本', machineSample).click();
+  await expect.poll(() => page.evaluate(() => window.qa.clipboard)).toBe('## 原樣譯文\n<x>字</x> $x$');
+  const dedicatedCalls = await page.evaluate(() => window.qa.translationTests.slice(-2));
+  assert.deepEqual(dedicatedCalls.map(call => call.kind), ['languages', 'test']);
+  assert.ok(dedicatedCalls.every(call => !('text' in call) && !('documentId' in call)));
+  await button('保存设置', translationSettings).click();
+  await button('设为当前服务', translationSettings).click();
+  await expect(serviceRow('LibreTranslate')).toContainText('当前');
+  await button('翻译偏好', chatSettings).click();
+  await expect(translationSettings.getByRole('checkbox', { name: '流式输出' })).toHaveCount(0);
+  await expect(translationSettings.getByText('提示词与术语')).toHaveCount(0);
+  await button('翻译配置', chatSettings).click();
+  await serviceRow('Mock').click();
+  await button('设为当前服务', translationSettings).click();
+  await button('翻译偏好', chatSettings).click();
+  const prompts = chatSettings.locator('summary').filter({ hasText: '提示词与术语' });
+  await prompts.press('Enter');
+  await expect(prompts.locator('..')).toHaveAttribute('open', '');
   await button('AI设置', chatSettings).click();
   await button('模型服务', chatSettings).click();
   await chatSettings.getByLabel('配置服务', { exact: true }).selectOption('compatible');
@@ -642,9 +1048,10 @@ try {
   await button('定位原文 · notes.md · 第 1 行').click();
   await expect(page.getByRole('textbox', { name: 'Markdown 编辑器' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(markdownMaterial.text);
-  await button('关闭 notes.md').click();
-  await button('关闭 relocated.pdf').click();
-  await button('关闭 shifted.txt').click();
+  for (const name of ['notes.md', 'relocated.pdf', 'shifted.txt']) {
+    await tab(name).hover();
+    await button('关闭 ' + name).click();
+  }
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-state'))?.data.workspace?.resources.some(item => item.path))).toBe(false);
   await page.reload();
   await pdfCitation.click();

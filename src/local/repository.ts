@@ -1,16 +1,17 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { defaultChat, validateChat, type ChatData } from '../chat/model';
 import type { SavedWorkspace } from '../workspace/layout';
-import type { ApiConfig, ApiResult, Profile } from '../translation/client';
-import { DEFAULT_ACCENT, isAccent, type Accent, type ThemeMode } from '../ui/appearance';
-export type Layout = { left: boolean; reading: boolean; leftWidth: number; rightWidth: number; theme: ThemeMode; accent?: Accent; right?: boolean; floating?: boolean };
+import { isMachineTranslation, type ApiConfig, type ApiResult, type Profile } from '../translation/client';
+import { DEFAULT_ACCENT, DEFAULT_DENSITY, DEFAULT_PALETTE, isAccent, isDensity, isPalette, type Accent, type Density, type Palette, type ThemeMode } from '../ui/appearance';
+export type Layout = { left: boolean; reading: boolean; leftWidth: number; rightWidth: number; theme: ThemeMode; accent?: Accent; palette?: Palette; density?: Density; right?: boolean; floating?: boolean };
 export type Recent = { fingerprint: string; name: string; path: string; page: number; zoom: string; time: string };
 export const UI_FONT_SIZES = [12, 13, 14, 16];
 export const TRANSLATION_FONT_SIZES = [14, 16, 18, 20];
 export type ReaderPreferences = { restoreProgress: boolean; defaultZoom: string; selectionPopup: boolean; showMetadata: boolean; showOriginal: boolean; uiFontSize: number; translationFontSize: number };
 export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { restoreProgress: true, defaultZoom: 'auto', selectionPopup: true, showMetadata: false, showOriginal: false, uiFontSize: UI_FONT_SIZES[0], translationFontSize: TRANSLATION_FONT_SIZES[0] };
 export type Book = { version: 1; layout: Layout; recents: Recent[]; preferences?: ReaderPreferences; workspace?: unknown };
-export type Note = { id: string; fingerprint: string; name: string; page: number; original: string; originalRaw: string; markdown: string; model: string; service: string; domain: string; language: string; time: string };
+export type Note = { id: string; fingerprint: string; name: string; page: number; original: string; originalRaw: string; markdown: string;
+  outputFormat?: 'plain'; model: string; service: string; domain: string; language: string; time: string };
 type Notebook = { version: 1; notes: Note[] };
 type Cache = { version: 1; entries: { key: string; response: ApiResult; time: string }[] };
 type RecordData = Book | Notebook | Cache | ChatData;
@@ -19,7 +20,7 @@ export type Envelope = { version: number; revision: number; data: unknown };
 export type Backend = { read(kind: Kind, document: string): Promise<Envelope>; write(kind: Kind, document: string, revision: number, data: unknown): Promise<Envelope>; recover(kind: Kind, document: string): Promise<string> };
 export const defaultLayout = (): Layout => {
   let widths; try { widths = JSON.parse(localStorage.getItem('pdfreader.panel-widths.v1') || 'null'); } catch { /* optional old preference */ }
-  return { left: false, reading: false, leftWidth: Math.max(160, Math.min(400, widths?.left || 220)), rightWidth: Math.max(280, Math.min(720, widths?.right || 340)), theme: 'system', accent: DEFAULT_ACCENT };
+  return { left: false, reading: false, leftWidth: Math.max(160, Math.min(400, widths?.left || 220)), rightWidth: Math.max(280, Math.min(720, widths?.right || 340)), theme: 'system', accent: DEFAULT_ACCENT, palette: DEFAULT_PALETTE, density: DEFAULT_DENSITY };
 };
 function empty(kind: Kind): RecordData { return kind === 'chat' ? defaultChat() : kind === 'state' ? { version: 1, layout: defaultLayout(), recents: [] } : kind === 'notes' ? { version: 1, notes: [] } : { version: 1, entries: [] }; }
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -38,7 +39,14 @@ export function validate(kind: Kind, value: unknown): RecordData {
         }
       }
     }
-    if (!layout || !['system','light','dark'].includes(layout.theme) || layout.accent !== undefined && !isAccent(layout.accent) || !['left','reading'].every(k => typeof layout[k] === 'boolean') || (layout.right !== undefined && typeof layout.right !== 'boolean') || (layout.floating !== undefined && typeof layout.floating !== 'boolean') || !Number.isFinite(layout.leftWidth) || layout.leftWidth < 160 || layout.leftWidth > 400 || !Number.isFinite(layout.rightWidth) || layout.rightWidth < 280 || layout.rightWidth > 720 || !Array.isArray(data.recents) || data.recents.length > 20 || !data.recents.every((r: Recent) => r && hashPattern.test(r.fingerprint) && text(r.name, 1000) && text(r.path, 32768) && Number.isSafeInteger(r.page) && r.page > 0 && text(r.zoom, 40) && text(r.time, 50))) throw Error('阅读进度数据损坏，未覆盖原文件');
+    if (!layout || !['left','reading'].every(k => typeof layout[k] === 'boolean') || (layout.right !== undefined && typeof layout.right !== 'boolean') || (layout.floating !== undefined && typeof layout.floating !== 'boolean') || !Number.isFinite(layout.leftWidth) || layout.leftWidth < 160 || layout.leftWidth > 400 || !Number.isFinite(layout.rightWidth) || layout.rightWidth < 280 || layout.rightWidth > 720 || !Array.isArray(data.recents) || data.recents.length > 20 || !data.recents.every((r: Recent) => r && hashPattern.test(r.fingerprint) && text(r.name, 1000) && text(r.path, 32768) && Number.isSafeInteger(r.page) && r.page > 0 && text(r.zoom, 40) && text(r.time, 50))) throw Error('阅读进度数据损坏，未覆盖原文件');
+    data.layout = {
+      ...layout,
+      theme: ['system', 'light', 'dark'].includes(layout.theme) ? layout.theme : 'system',
+      accent: isAccent(layout.accent) ? layout.accent : DEFAULT_ACCENT,
+      palette: isPalette(layout.palette) ? layout.palette : DEFAULT_PALETTE,
+      density: isDensity(layout.density) ? layout.density : DEFAULT_DENSITY,
+    };
   } else if (kind === 'notes') {
     if (!Array.isArray(data.notes) || data.notes.length > 500 || !data.notes.every((n: Note) => n && hashPattern.test(n.fingerprint) && ['id','name','original','originalRaw','markdown','model','service','domain','language','time'].every(k => text((n as any)[k])) && Number.isSafeInteger(n.page) && n.page > 0)) throw Error('笔记数据损坏，未覆盖原文件');
   } else if (!Array.isArray(data.entries) || data.entries.length > 40 || !data.entries.every((e: Cache['entries'][0]) => e && hashPattern.test(e.key) && text(e.time,50) && e.response && text(e.response.text) && e.response.text.trim() && text(e.response.model,256) && text(e.response.requestId,512) && text(e.response.documentId,512) && Number.isFinite(e.response.elapsedMs) && e.response.elapsedMs >= 0 && Array.isArray(e.response.models) && (e.response.reasoning == null || text(e.response.reasoning)))) throw Error('译文缓存损坏，未覆盖原文件');
@@ -127,7 +135,7 @@ export class LocalRepository {
   }
   clearCache(document: string) { return this.update('cache', document, () => ({ version: 1, entries: [] })); }
   saveNote(note: Note) { return this.update('notes', '', (book: Notebook) => {
-    if (book.notes.some(n => n.fingerprint === note.fingerprint && n.original === note.original && n.markdown === note.markdown && n.model === note.model && n.service === note.service && n.domain === note.domain && n.language === note.language)) return book;
+    if (book.notes.some(n => n.fingerprint === note.fingerprint && n.original === note.original && n.markdown === note.markdown && n.outputFormat === note.outputFormat && n.model === note.model && n.service === note.service && n.domain === note.domain && n.language === note.language)) return book;
     if (book.notes.length >= 500) throw Error('已达 500 条笔记上限，请先导出并整理');
     return { version: 1, notes: [note, ...book.notes] };
   }); }
@@ -146,12 +154,27 @@ export async function digest(text: string | Uint8Array) {
 }
 export async function cacheKey(document: string, source: string, rectangles: unknown[], config: ApiConfig, profile: Profile, anchor = '') {
   const location = anchor || rectangles.map(rect => rect && typeof rect === 'object' ? Object.fromEntries(Object.entries(rect).map(([key,value]) => [key, typeof value === 'number' ? Math.round(value * 100000) / 100000 : value])) : rect);
-  return digest(JSON.stringify(['translation-format-v1', document, source, location, profile.id, profile.provider, profile.baseUrl.trim().replace(/\/+$/, ''), profile.auth, profile.model, config.targetLanguage, config.prompt, config.glossary, config.answerStyle || 'concise', config.maxTokens, config.streaming !== false]));
+  if (profile.specialized) {
+    const options = profile.specialized;
+    const settings = isMachineTranslation(profile)
+      ? [options.sourceLanguage?.trim() || 'auto', options.targetLanguage?.trim() || '', options.region?.trim().toLowerCase() || '']
+      : [profile.model, config.targetLanguage, config.prompt, config.glossary, config.answerStyle || 'concise', config.maxTokens, config.streaming !== false];
+    return digest(JSON.stringify(['translation-protocol-v1', options.protocol, document, source, location, profile.id,
+      profile.baseUrl.trim().replace(/\/+$/, ''), profile.auth, settings]));
+  }
+  const protocol = profile.presetId === 'ollama-local' ? 'translation-ollama-local-v1' : 'translation-format-v1';
+  return digest(JSON.stringify([protocol, document, source, location, profile.id, profile.provider, profile.baseUrl.trim().replace(/\/+$/, ''), profile.auth, profile.model, config.targetLanguage, config.prompt, config.glossary, config.answerStyle || 'concise', config.maxTokens, config.streaming !== false]));
+}
+function fencedText(text: string) {
+  let length = 3;
+  for (const match of text.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
+  const fence = '`'.repeat(length);
+  return `${fence}text\n${text}\n${fence}`;
 }
 export function notesMarkdown(notes: Note[]) {
   return '# PDFreader 翻译笔记\n\n' + notes.map(note => {
-    const fence = '`'.repeat(Math.max(3, ...Array.from(note.originalRaw.matchAll(/`+/g), m => m[0].length + 1)));
-    return `## ${note.name.replace(/[\r\n]/g,' ')} · 第 ${note.page} 页\n\n- 时间：${note.time}\n- 服务 / 模型：${note.service} / ${note.model}\n- 语言：${note.language}\n- 领域：${note.domain.replace(/[\r\n]/g,' ')}\n- 文档：${note.fingerprint}\n\n### 原文\n\n${fence}text\n${note.originalRaw}\n${fence}\n\n### 译文\n\n${note.markdown}\n`;
+    const translation = note.outputFormat === 'plain' ? fencedText(note.markdown) : note.markdown;
+    return `## ${note.name.replace(/[\r\n]/g,' ')} · 第 ${note.page} 页\n\n- 时间：${note.time}\n- 服务 / 模型：${note.service}${note.model ? ` / ${note.model}` : ''}\n- 语言：${note.language}\n- 领域：${note.domain.replace(/[\r\n]/g,' ')}\n- 文档：${note.fingerprint}\n\n### 原文\n\n${fencedText(note.originalRaw)}\n\n### 译文\n\n${translation}\n`;
   }).join('\n---\n\n');
 }
 export const repository = new LocalRepository();

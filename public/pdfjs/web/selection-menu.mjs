@@ -19,23 +19,20 @@ export function createSelectionMenu(viewer, { run, autoShow, onDismissHostMenus,
   menu.setAttribute('role', 'toolbar');
   menu.setAttribute('aria-label', '选区操作');
   const buttons = [];
-  actionGroups.forEach((group, groupIndex) => {
-    if (groupIndex > 0) {
-      const divider = document.createElement('span');
-      divider.className = 'pdfreader-selection-divider';
-      divider.setAttribute('aria-hidden', 'true');
-      menu.append(divider);
-    }
+  for (const group of actionGroups) {
+    const itemGroup = document.createElement('span');
+    itemGroup.className = 'pdfreader-selection-group';
     for (const [action, label] of group) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
       button.dataset.action = action;
       button.tabIndex = action === 'copy' ? 0 : -1;
-      menu.append(button);
+      itemGroup.append(button);
       buttons.push(button);
     }
-  });
+    menu.append(itemGroup);
+  }
   document.body.append(menu);
   let ranges = [];
   let captured = null;
@@ -122,6 +119,7 @@ export function createSelectionMenu(viewer, { run, autoShow, onDismissHostMenus,
   }, true);
   document.addEventListener('pointercancel', () => { pointer = null; }, true);
   document.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       onDismissHostMenus();
       if (menu.hidden) return;

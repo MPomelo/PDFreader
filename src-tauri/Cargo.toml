@@ -1,6 +1,6 @@
 [package]
 name = "pdfreader"
-version = "2.2.6"
+version = "2.2.7-rc01"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/MPomelo/PDFreader"
@@ -13,6 +13,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 rfd = "0.15"
 serde_json = "=1.0.154"
+semver = "=1.0.28"
 libloading = "0.8.9"
 sha2 = "0.10"
 base64 = "=0.22.1"

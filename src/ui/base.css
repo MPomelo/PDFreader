@@ -178,9 +178,9 @@ aside h3 {
 }
 
 .navigation {
+  container-type: inline-size;
   width: 220px;
   background: var(--surface);
-  border-right: 1px solid var(--border);
 }
 
 .translation {
@@ -589,19 +589,57 @@ footer {
   box-shadow: none;
 }
 
+.navigation-shell {
+  margin-inline-end: 9px;
+}
+
+.navigation-shell > aside {
+  padding: 0 8px 12px;
+}
+
+.navigation-shell .navigation-title {
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--tab-height);
+  margin: 0;
+  padding-inline: 4px;
+  background: var(--surface);
+}
+
+.navigation-title h2 {
+  flex: 1;
+}
+
+.navigation-title button {
+  min-height: 26px;
+  min-width: 26px;
+  padding: 3px;
+}
+
 .resize-handle {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 8px;
+  width: 9px;
   z-index: 9;
   cursor: col-resize;
   touch-action: none;
-  background: transparent;
+  color: var(--border-strong);
+}
+
+.resize-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: currentColor;
+  pointer-events: none;
 }
 
 .resize-left {
-  right: -4px;
+  right: -9px;
 }
 
 .resize-right {
@@ -610,8 +648,9 @@ footer {
 
 .resize-handle:hover,
 .resize-handle:focus-visible {
-  background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
-  outline: none;
+  color: var(--focus);
+  background: var(--hover);
+  outline-offset: -2px;
 }
 
 .resizing-panels,
@@ -624,6 +663,14 @@ footer {
   pointer-events: none;
 }
 
+.resizing-rows, .resizing-rows * {
+  cursor: row-resize !important;
+}
+
+.resizing-panels :is(.workspace-title-bar, .workspace-column-head) {
+  pointer-events: none;
+}
+
 /* 左侧文档导航（目录 / 最近 / 笔记） */
 .library-tabs {
   display: flex;
@@ -633,6 +680,13 @@ footer {
   margin-bottom: 12px;
   border-radius: 7px;
   background: var(--hover);
+}
+
+.library-views {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 
 .library-tabs button {
@@ -654,6 +708,10 @@ footer {
 .library-tabs svg {
   width: 15px;
   height: 15px;
+}
+
+@container (max-width: 228px) {
+  .library-tabs svg { display: none; }
 }
 
 .library-item {
@@ -789,20 +847,13 @@ footer {
   color: var(--accent);
 }
 
+.translation-plain-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .translation-result > h3 {
   margin-top: 16px;
-}
-
-@media (max-width: 1000px) {
-  .navigation {
-    width: 190px;
-  }
-}
-
-@media (max-width: 760px) {
-  .navigation-shell {
-    max-width: 40vw;
-  }
 }
 
 @media (forced-colors: active) {

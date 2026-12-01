@@ -1,5 +1,16 @@
 # Release notes
 
+## PDFreader 2.2.7 RC01
+
+适用于 Windows 10/11 x64 的预发行版。
+
+- 统一工作区的标签行、工具栏和菜单。可在中性灰、暖纸和冷雾蓝之间切换，并调整主题、界面密度和字号。
+- 「翻译配置」新增可搜索、筛选和收藏的服务预设库。可以先用固定短句测试，再保存并设为当前服务。同一服务支持多账户配置。PDF 选区和 OCR 校对框新增 Google 翻译与必应翻译官网入口。
+- 添加常见兼容 API、本地 Ollama，以及 Google Cloud Translation Basic、Azure Translator、DeepL、LibreTranslate 和 Anthropic Messages。机器翻译译文按纯文本处理，AI 翻译支持 Markdown 与数学排版。MyMemory 入口暂未启用。
+- 完成隔离的 2.2.4 和 2.2.6 数据覆盖安装及 Windows OCR、翻译、笔记、问答和草稿恢复回归。真实供应商账户的接入和计费仍待实测。[验收记录](UI_AND_TRANSLATION_REGRESSION.md)
+
+2.2.6 和更早版本需手动下载 RC01 的 Windows x64 安装包。安装包未签名，可用发布页的 `SHA256SUMS.txt` 核对。[RC01 下载](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc01)
+
 ## PDFreader 2.2.6
 
 适用于 Windows 10/11 x64。

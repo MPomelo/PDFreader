@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import {
   Add16Regular, ArrowClockwise16Regular, ArrowDownload16Regular, ChevronDown16Regular,
@@ -6,6 +6,7 @@ import {
 } from '@fluentui/react-icons';
 import { APP_EVENTS, onAppEvent } from '../local/events';
 import { MarkdownRenderer } from '../translation/MarkdownRenderer';
+import { Disclosure } from '../ui/Disclosure';
 import { chatApi, type SavedApiProfile } from './chat-api';
 import {
   activeAccount, openChatGptUsage, readChatGptModels, readChatGptStatus, selectChatGptModel, type ChatGptCatalog,
@@ -53,6 +54,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
   const [adding, setAdding] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const choices = useRef<HTMLDivElement>(null);
+  const choicesId = useId();
   const chosenModel = useRef(false);
   const log = useRef<HTMLDivElement>(null);
   const followReply = useRef(true);
@@ -309,6 +311,16 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
   function togglePicker(next: typeof picker) {
     setSource(null); setQuery(''); setPicker(picker === next ? null : next);
   }
+
+  useEffect(() => {
+    if (!picker) return;
+    if (!visible) { setPicker(null); return; }
+    function dismissOutside(event: PointerEvent) {
+      if (!textarea.current?.form?.contains(event.target as Node)) setPicker(null);
+    }
+    document.addEventListener('pointerdown', dismissOutside);
+    return () => document.removeEventListener('pointerdown', dismissOutside);
+  }, [picker, visible]);
   function chooseCommand(next: ChatCommand) {
     setCommand(next); setPicker(null); setDraft(value => value.replace(/^\/[^\s/]*$/u, ''));
     textarea.current?.focus();
@@ -404,7 +416,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
         const canRetry = index === turns.length - 1 && ['failed', 'stopped'].includes(turn.state);
         return <article className="chat-turn" key={turn.id}>
           <p className="chat-question">{turn.prompt}</p>
-          {turn.materials.map(item => <details key={item.id}><summary>{item.name}</summary><p className="selection">{item.text}</p></details>)}
+          {turn.materials.map(item => <Disclosure key={item.id} label={item.name}><p className="selection">{item.text}</p></Disclosure>)}
           <div className="chat-model">{turnProviderName(turn)} · {turn.model} {turn.state === 'stopped' && '· 已停止'}</div>
           {turn.context && (turn.context.omittedForSize > 0 || turn.context.omittedForRoute > 0 || turn.context.sharedAcrossRoutes > 0) &&
             <p className="chat-model">{[
@@ -427,12 +439,27 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
         </article>;
       })}
     </div>
-    <form className="chat-form" onSubmit={submit} onKeyDown={event => {
-      if (event.key === 'Escape' && picker && !event.nativeEvent.isComposing) {
-        event.preventDefault(); event.stopPropagation(); setPicker(null); textarea.current?.focus();
+    <form className="chat-form" onSubmit={submit} onBlur={event => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPicker(null);
+    }} onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229 || !picker) return;
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation();
+        setPicker(null);
+        const toggle = event.currentTarget.querySelector<HTMLButtonElement>('.chat-composer-actions [aria-expanded="true"]');
+        if (event.target !== textarea.current && toggle) toggle.focus();
+        else textarea.current?.focus();
+      } else if (event.target instanceof HTMLButtonElement && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && picker !== 'model') {
+        const buttons = Array.from(choices.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []);
+        if (!buttons.length) return;
+        const index = buttons.indexOf(event.target);
+        if (index < 0 && event.target.getAttribute('aria-expanded') !== 'true') return;
+        event.preventDefault();
+        const next = event.key === 'ArrowDown' ? (index + 1) % buttons.length : index <= 0 ? buttons.length - 1 : index - 1;
+        buttons[next].focus();
       }
     }}>
-      {picker && <div className="chat-picker" ref={choices} role="group" aria-label={{ materials: '资料选择', commands: '可用快捷命令', model: '模型选择' }[picker]}>
+      {picker && <div className="chat-picker" id={choicesId} ref={choices} role="group" aria-label={{ materials: '资料选择', commands: '可用快捷命令', model: '模型选择' }[picker]}>
         {picker === 'materials' && (source ? <>
           <button type="button" className="chat-picker-back" onClick={() => setSource(null)} title={source.name}><ChevronLeft16Regular />{source.name}</button>
           <button type="button" disabled={adding} onClick={() => { void add(source, 'selection'); }}>加入选区</button>
@@ -488,9 +515,9 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
       </div>}
       {provider === 'chatgpt' && catalogError && !message && <p className="chat-notice" role="status">{catalogError}</p>}
       {provider === 'compatible' && apiError && !message && <p className="chat-notice" role="status">{apiError}</p>}
-      {!!materials.length && <ul className="chat-materials">{materials.map(item => <li key={item.id}><details><summary>
-        {item.name}{item.page ? ' · 第 ' + item.page + ' 页' : item.line ? ' · 第 ' + item.line + ' 行' : ''}
-      </summary><p className="selection">{item.text}</p></details><button type="button" aria-label={`移除资料 ${item.name}`} title="移除资料"
+      {!!materials.length && <ul className="chat-materials">{materials.map(item => <li key={item.id}><Disclosure
+        label={item.name + (item.page ? ' · 第 ' + item.page + ' 页' : item.line ? ' · 第 ' + item.line + ' 行' : '')}>
+        <p className="selection">{item.text}</p></Disclosure><button type="button" aria-label={`移除资料 ${item.name}`} title="移除资料"
         onClick={() => setMaterials(previous => previous.filter(material => material.id !== item.id))}><Dismiss16Regular /></button></li>)}</ul>}
       {command && <button type="button" className="chat-command-chip" title="移除快捷命令" onClick={() => setCommand(null)}>/{command.name}<Dismiss16Regular /></button>}
       <textarea ref={textarea} aria-label="对话输入" placeholder="输入消息…" value={draft} rows={3} maxLength={12000} onChange={event => editDraft(event.target.value)}
@@ -509,9 +536,9 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
           }
         }} />
       <div className="chat-composer-actions">
-        <button type="button" aria-label="添加资料" title="添加资料（@）" aria-expanded={picker === 'materials'} onClick={() => togglePicker('materials')}><Add16Regular /></button>
-        <button type="button" aria-label="快捷命令" title="快捷命令（/）" aria-expanded={picker === 'commands'} onClick={() => togglePicker('commands')}>/</button>
-        <button type="button" className="chat-model-select" aria-label="选择模型" aria-expanded={picker === 'model'} title={`${provider === 'compatible' ? apiProfile?.name ?? providerName[provider] : providerName[provider]} · ${displayedModel ?? ''}`}
+        <button type="button" aria-label="添加资料" title="添加资料（@）" aria-expanded={picker === 'materials'} aria-controls={picker === 'materials' ? choicesId : undefined} onClick={() => togglePicker('materials')}><Add16Regular /></button>
+        <button type="button" aria-label="快捷命令" title="快捷命令（/）" aria-expanded={picker === 'commands'} aria-controls={picker === 'commands' ? choicesId : undefined} onClick={() => togglePicker('commands')}>/</button>
+        <button type="button" className="chat-model-select" aria-label="选择模型" aria-expanded={picker === 'model'} aria-controls={picker === 'model' ? choicesId : undefined} title={`${provider === 'compatible' ? apiProfile?.name ?? providerName[provider] : providerName[provider]} · ${displayedModel ?? ''}`}
           onClick={() => togglePicker('model')}><span>{displayedModel || '选择模型'}</span><ChevronDown16Regular /></button>
         {busy ? <button className="chat-send btn-secondary" type="button" onClick={() => { void cancel(); }}>停止生成</button>
           : <button type="submit" className="chat-send primary" title={preferences.sendShortcut === 'enter' ? 'Enter 发送' : 'Ctrl + Enter 发送'}

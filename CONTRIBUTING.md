@@ -100,6 +100,17 @@ and pass the two installer paths to `npm run test:windows-upgrade --`. The
 regression requires a fresh QA app data directory and removes its installation
 and profile after the run.
 
+For the 2.2.6 data compatibility check, build the published `v2.2.6` tag and the
+candidate with the same QA override. Keep the installers in separate directories
+if both report version 2.2.6. Run
+`npm run test:windows-upgrade -- <previous-qa-installer> <candidate-qa-installer> --from-2.2.6`.
+The installed baseline writes the reading position, appearance, draft, chat and
+translation settings before the overlay. It also stores a unique synthetic key
+in Windows Credential Manager. The candidate checks data recovery, reuses the
+key on loopback and verifies that a changed address requires a new key. The test
+removes the synthetic credential. The existing CI invocation still tests
+migration from 2.2.4.
+
 `npm run test:integrated-workspace` runs after bundling on the Windows worker.
 It exercises crash recovery for Markdown and PDF annotations together, saves
 the recovered PDF through the Windows file picker, and checks the saved

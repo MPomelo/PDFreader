@@ -13,6 +13,10 @@ export type Workspace = {
 export type Resource = { id: string; kind: 'pdf' | 'markdown' | 'txt' | 'chat' | 'translation'; name: string; path?: string; source?: string; fingerprint?: string };
 export type SavedWorkspace = Workspace & { version: 1; resources: Resource[] };
 
+export const SPLITTER_SIZE = 9;
+export const MIN_PANE_WIDTH = 178;
+export const MIN_PANE_HEIGHT = 96;
+
 export function defaultWorkspace(): Workspace {
   return {
     order: { upper: [], lower: [], right: [] },

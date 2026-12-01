@@ -1,21 +1,10 @@
 @import url("/appearance.css");
 
 :root {
-  color-scheme: light;
   font: var(--ui-font-size)/1.45 var(--ui-font-family);
   font-synthesis: none;
 
-  --text: #1f2328;
-  --surface: #f6f7f9;
-  --panel: #ffffff;
-  --reader: #eef0f3;
-  --border: rgba(15, 23, 42, 0.085);
-  --border-subtle: rgba(15, 23, 42, 0.05);
-  --border-strong: rgba(15, 23, 42, 0.17);
-  --muted: #656d76;
-  --hover: rgba(15, 23, 42, 0.055);
   --disabled: #8c959f;
-  --code: #f4f6f8;
 
   --notice: #eaf5ee;
   --notice-text: #14532d;
@@ -38,19 +27,7 @@
 }
 
 :root[data-theme="dark"] {
-  color-scheme: dark;
-
-  --text: #eceef2;
-  --surface: #18191c;
-  --panel: #202226;
-  --reader: #121316;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-subtle: rgba(255, 255, 255, 0.05);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --muted: #9aa0aa;
-  --hover: rgba(255, 255, 255, 0.065);
   --disabled: #6e747e;
-  --code: #272a30;
 
   --notice: #1f3a2a;
   --notice-text: #c3f0ce;

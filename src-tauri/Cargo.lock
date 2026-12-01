@@ -2510,12 +2510,13 @@ dependencies = [
 
 [[package]]
 name = "pdfreader"
-version = "2.2.6"
+version = "2.2.7-rc01"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
  "libloading 0.8.9",
  "rfd",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

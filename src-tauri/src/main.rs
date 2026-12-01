@@ -14,6 +14,7 @@ mod http;
 mod openai_compat;
 mod sse;
 mod translation;
+mod translation_protocol;
 mod chat;
 mod chat_history;
 mod chat_api;
@@ -251,6 +252,7 @@ fn main() {
             local::local_read, local::local_write, local::local_recover, local::reopen_pdf, local::reopen_workspace_document, local::reopen_chat_source, local::export_notes, local::export_chat,
             translation::api_load, translation::api_save, translation::api_secret_status,
             translation::api_secret_save, translation::api_secret_delete, translation::api_request, translation::api_stream_request, translation::api_cancel,
+            translation::api_test_profile, translation::open_translation_link,
             chat::chat_secret_status, chat::chat_secret_save, chat::chat_secret_delete, chat::chat_ollama_models, chat::chat_request,
             chat_history::chat_history_preferences, chat_history::chat_history_save_preferences, chat_history::chat_history_read,
             chat_history::chat_history_list, chat_history::chat_history_save, chat_history::chat_history_delete, chat_history::chat_history_release_sources,

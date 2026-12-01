@@ -312,6 +312,8 @@ window.addEventListener('message', event => {
   if (message.type === 'theme' && ['light','dark'].includes(message.theme)) {
     document.documentElement.dataset.theme = message.theme;
     document.documentElement.dataset.accent = message.accent;
+    document.documentElement.dataset.palette = ['neutral', 'paper', 'mist'].includes(message.palette) ? message.palette : 'neutral';
+    document.documentElement.dataset.density = message.density === 'compact' ? 'compact' : 'standard';
     const { uiFontSize } = message;
     if (Number.isInteger(uiFontSize) && uiFontSize >= 12 && uiFontSize <= 16) {
       document.documentElement.style.setProperty('--ui-font-size', uiFontSize + 'px');
@@ -495,7 +497,7 @@ window.addEventListener('message', event => {
           commentSelection('pdfreader_toolbar');
           reply(true);
         } else if (message.type === 'show-comments') {
-          annotations.show();
+          annotations.show(message.reveal !== false);
           reply(true);
         } else if (message.type === 'text-box-style') {
           const { target, property, value } = message;

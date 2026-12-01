@@ -5,7 +5,7 @@ import { Dismiss16Regular, Dismiss20Regular, DocumentAdd20Regular, FolderOpen20R
 import { ReaderAdapter, type ReaderEvent, type ReaderState, type ReaderAction, type AnnotationWorkspace, type AnnotationDraft, type AnnotationAction } from './reader/ReaderAdapter';
 import { DocumentPane, type PdfTab } from './reader/DocumentPane';
 import { useDocumentLifecycle } from './reader/useDocumentLifecycle';
-import { LibraryPanel } from './local/LibraryPanel';
+import { LibraryPanel, type LibraryView } from './local/LibraryPanel';
 import { repository, DEFAULT_READER_PREFERENCES, type Layout, type ReaderPreferences } from './local/repository';
 import { ResizeHandle } from './ui/ResizeHandle';
 import { DEFAULT_WIDTHS, WIDTHS_KEY, panelLayout, parseWidths } from './ui/panel-widths';
@@ -16,8 +16,9 @@ import { AnnotationPanel } from './ui/AnnotationPanel';
 import { TitleBar } from './ui/TitleBar';
 import { StatusBar } from './ui/StatusBar';
 import { ConfirmDialogs, type TranslationConflict } from './ui/ConfirmDialogs';
-import { dismissToolbarMenus, useGlobalShortcuts } from './ui/useGlobalShortcuts';
-import { DEFAULT_ACCENT, type Accent, type ColorScheme, type ThemeMode } from './ui/appearance';
+import { useGlobalShortcuts } from './ui/useGlobalShortcuts';
+import { dismissToolbarMenus } from './ui/CommandMenu';
+import { DEFAULT_ACCENT, DEFAULT_DENSITY, DEFAULT_PALETTE, type Accent, type ColorScheme, type Density, type Palette, type ThemeMode } from './ui/appearance';
 import { CitationDialog } from './citation/CitationDialog';
 import { TextPane, type TextEditor } from './text/TextPane';
 import { TextToolbar } from './text/TextToolbar';
@@ -29,7 +30,7 @@ import { cursorStore } from './text/cursor-store';
 import { acceptDocuments, newTextTab, type TextKind, type TextTab } from './text/document';
 import { imageName, isImage, markdownUrl, readDroppedImage, storeImage } from './text/attachments';
 import { WorkspaceSeparator, WorkspaceTabs, type HeaderTab } from './workspace/WorkspaceTabs';
-import { columns, columnOf, type Column } from './workspace/layout';
+import { columns, columnOf, MIN_PANE_WIDTH, SPLITTER_SIZE, type Column } from './workspace/layout';
 import { WorkspaceHeader } from './workspace/WorkspaceHeader';
 import { TranslationSource } from './workspace/TranslationSource';
 import { WorkspaceTranslation } from './workspace/WorkspaceTranslation';
@@ -46,6 +47,7 @@ import './ui/workspace.css';
 import './ui/annotations.css';
 
 const systemColorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+const splitterMoving = () => document.documentElement.classList.contains('resizing-panels');
 
 function App() {
   const [translationSignals, setTranslationSignals] = useState<Record<string, { pdf: string; count: number; excerpt?: TranslationExcerpt }>>({});
@@ -65,6 +67,7 @@ function App() {
   const [left, setLeft] = useState(false);
   const [reading, setReading] = useState(false);
   const [navigationId, setNavigationId] = useState('');
+  const [libraryView, setLibraryView] = useState<LibraryView>('outline');
   const [annotationTab, setAnnotationTab] = useState('');
   const [annotations, setAnnotations] = useState<Record<string, AnnotationWorkspace>>({});
   const draftValues = useRef(new Map<string, { draft: AnnotationDraft; value: string }>());
@@ -72,6 +75,8 @@ function App() {
   const [theme, setTheme] = useState<ThemeMode>('system');
   const [systemTheme, setSystemTheme] = useState<ColorScheme>(() => systemColorScheme.matches ? 'dark' : 'light');
   const [accent, setAccent] = useState<Accent>(DEFAULT_ACCENT);
+  const [palette, setPalette] = useState<Palette>(DEFAULT_PALETTE);
+  const [density, setDensity] = useState<Density>(DEFAULT_DENSITY);
   const colorScheme = theme === 'system' ? systemTheme : theme;
   const [library, setLibrary] = useState(repository.snapshot);
   const [localReady, setLocalReady] = useState(false);
@@ -94,20 +99,20 @@ function App() {
   });
   const pickerColumn = useRef<Column>('upper');
 
-  const widths = panelLayout(preferredWidths, viewport, left && !reading, false);
-  const layout: Layout = { left, reading, leftWidth: preferredWidths.left, rightWidth: preferredWidths.right, theme, accent };
+  const widths = panelLayout(preferredWidths, viewport, left && !reading, false, 2 * MIN_PANE_WIDTH + SPLITTER_SIZE);
+  const layout: Layout = { left, reading, leftWidth: preferredWidths.left, rightWidth: preferredWidths.right, theme, accent, palette, density };
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
 
   const {
     tabs, tabsRef, activeId, activeRef, workspace, workspaceRef, extras, extrasRef,
-    maximized, setMaximized, layoutReady, setLayoutReady, preserveLayout, temporaryChats,
+    maximized, maximizedRef, setMaximized, layoutReady, setLayoutReady, preserveLayout, temporaryChats,
     active, translation, pdfs, reader, text, openColumns, verticalSplit, horizontalSplit, gridLayout,
     updateTabs, updateWorkspace, updateExtras, focusColumn, moveTab, collapseColumn, resetWorkspace, resizeWorkspace,
     resolveTranslationSource, setTranslationSource, addFeature, addDocument, patchText: updateText, activate,
     revealTranslation, openConversation, setTemporaryChat, removeFromWorkspace, workspaceSnapshot, cycleColumns,
   } = useWorkspaceStore({
-    isExclusive: () => exclusive.current,
+    isExclusive: () => exclusive.current || splitterMoving(),
     onActiveChanged: previousId => {
       dismissToolbarMenus();
       panes.current.get(previousId)?.dismissSelectionMenu();
@@ -141,6 +146,8 @@ function App() {
   function applyLayout(value: Layout) {
     setLeft(value.left); setReading(value.reading); setTheme(value.theme);
     setAccent(value.accent ?? DEFAULT_ACCENT);
+    setPalette(value.palette ?? DEFAULT_PALETTE);
+    setDensity(value.density ?? DEFAULT_DENSITY);
     setPreferredWidths({ left: value.leftWidth, right: value.rightWidth });
   }
 
@@ -208,12 +215,30 @@ function App() {
     tabs, tabsRef, workspaceRef, exclusiveRef: exclusive, panes, editors, activate, moveTab, patchText, runOperation, openCitationPath,
   });
 
-  const navigationPdf = active?.kind === 'pdf' ? active : pdfs.find(tab => tab.id === navigationId) ?? pdfs.find(tab => tab.id === workspace.selected.upper);
+  const annotationPdf = pdfs.find(tab => tab.id === annotationTab);
+  const navigationPdf = annotationPdf ?? (active?.kind === 'pdf' ? active : pdfs.find(tab => tab.id === navigationId) ?? pdfs.find(tab => tab.id === workspace.selected.upper));
   const navigationReader = navigationPdf?.state ?? null;
   const navigationTabId = navigationPdf?.id ?? '';
   const citationTab = tabs.find(tab => tab.id === citationId);
   const citationAdapter = panes.current.get(citationId);
-  modalRef.current = settingsOpen || recoveryOpen || pdfRecoveryOpen || !!ocr || !!prompt || !!citationTab || !!encodingFile || !!translationConflict || !!missingSource;
+  const modalOpen = settingsOpen || recoveryOpen || pdfRecoveryOpen || !!ocr || !!prompt || !!citationTab || !!encodingFile || !!translationConflict || !!missingSource;
+  modalRef.current = modalOpen;
+  const workspaceBusy = !layoutReady || !!operation || modalOpen;
+
+  function chooseDocument(column?: Column) {
+    if (workspaceBusy || exclusive.current || splitterMoving()) return;
+    const current = workspaceRef.current;
+    const visible = columns.filter(item => !current.collapsed[item] && (!maximizedRef.current || maximizedRef.current === item));
+    const selected = current.selected[current.focus];
+    const focusedDocument = visible.includes(current.focus) && (!selected || tabsRef.current.some(tab => tab.id === selected));
+    const fallback = visible.includes('upper') ? 'upper' : visible[0] ?? 'upper';
+    void choose(column ?? (focusedDocument ? current.focus : fallback));
+  }
+
+  function hideNavigation() {
+    setLeft(false);
+    document.getElementById('workspace-navigation-button')?.focus();
+  }
 
   function newTranslation(column: Column) {
     const existing = extrasRef.current.find(tab => tab.kind === 'translation');
@@ -380,7 +405,7 @@ function App() {
 
   useGlobalShortcuts({
     isModalOpen: () => modalRef.current,
-    isExclusive: () => exclusive.current,
+    isExclusive: () => exclusive.current || !layoutReadyRef.current || splitterMoving(),
     getActiveId: () => activeRef.current,
     hasPdfPane: id => panes.current.has(id),
     hasDocumentTab: id => tabsRef.current.some(tab => tab.id === id),
@@ -389,7 +414,7 @@ function App() {
     onDismissLinkPreview: id => panes.current.get(id)?.dismissLinkPreview(),
     onCycleColumns: cycleColumns,
     onRequestTranslation: requestTranslation,
-    onChoose: () => { void choose(); },
+    onChoose: chooseDocument,
     onSaveTab: (id, saveAs) => { void runOperation('saving', () => saveTab(id, saveAs)); },
     onCloseTab: id => { void closeTab(id); },
     onReaderUndoRedo: command => { void action(command); },
@@ -410,7 +435,10 @@ function App() {
     change();
     return () => systemColorScheme.removeEventListener('change', change);
   }, []);
-  useEffect(() => { document.documentElement.dataset.theme = colorScheme; document.documentElement.dataset.accent = accent; }, [colorScheme, accent]);
+  useEffect(() => {
+    Object.assign(document.documentElement.dataset, { theme: colorScheme, accent, palette, density });
+  }, [colorScheme, accent, palette, density]);
+  useEffect(() => { if (modalOpen || operation) dismissToolbarMenus(); }, [modalOpen, operation]);
   useEffect(() => {
     const { style } = document.documentElement;
     style.setProperty('--ui-font-size', preferences.uiFontSize + 'px');
@@ -422,7 +450,7 @@ function App() {
     if (!localReady) return;
     const timer = setTimeout(() => { void repository.saveLayout(layoutRef.current).catch(() => {}); }, 400);
     return () => clearTimeout(timer);
-  }, [localReady, left, reading, preferredWidths.left, preferredWidths.right, theme, accent]);
+  }, [localReady, left, reading, preferredWidths.left, preferredWidths.right, theme, accent, palette, density]);
   useEffect(() => {
     if (!automatic) { automaticSignature.current = ''; return; }
     if (!layoutReady || !reader?.selection || settingsOpen || operation) return;
@@ -435,17 +463,16 @@ function App() {
   function documentTools(column: Column) {
     const tab = tabs.find(item => item.id === workspace.selected[column]);
     if (!tab) return null;
-    const compact = column !== 'upper';
     const id = tab.id;
-    if (tab.kind !== 'pdf') return <TextToolbar tab={tab} compact={compact} busy={!!operation} attachments={isTauri()}
+    if (tab.kind !== 'pdf') return <TextToolbar tab={tab} fontSize={preferences.uiFontSize} busy={workspaceBusy} attachments={isTauri()}
       onSave={saveAs => { void runOperation('saving', () => saveTab(id, saveAs)); }}
       onFind={() => editors.current.get(id)?.find()} onUndo={() => editors.current.get(id)?.undo()}
       onRedo={() => editors.current.get(id)?.redo()} onWrap={() => patchText(id, { wrap: !tab.wrap })}
       onMode={mode => patchText(id, { mode })} onImage={() => { imageTarget.current = id; imageInput.current?.click(); }}
       onUtf8={() => patchText(id, { encoding: 'UTF-8', bom: false })} />;
     const translationColumn = translation && columnOf(workspace, translation.id);
-    return <DocumentToolbar reader={tab.state} compact={compact} findAdapter={panes.current.get(id)}
-      findModal={modalRef.current} keyboardActive={column === workspace.focus} busy={!!operation}
+    return <DocumentToolbar reader={tab.state} fontSize={preferences.uiFontSize} findAdapter={panes.current.get(id)}
+      keyboardActive={column === workspace.focus} busy={workspaceBusy}
       right={!!translationColumn && openColumns.includes(translationColumn) && workspace.selected[translationColumn] === translation?.id} reading={reading}
       onExport={() => { void runOperation('exporting', () => exportTab(id)); }}
       onRight={() => { revealTranslation(id); }}
@@ -471,12 +498,12 @@ function App() {
     const sourceId = resolveTranslationSource(source);
     const actions = translation && selected === translation.id ? <TranslationSource source={source} available={pdfs.some(pdf => pdf.id === sourceId && pdf.state)}
       canPin={!!sourceId} onFollow={target => setTranslationSource(translation.id, target)}
-      onPin={() => { if (sourceId) setTranslationSource(translation.id, sourceId); }} />
-      : column !== 'upper' ? documentTools(column) : null;
-    return <WorkspaceTabs actions={actions} column={column} tabs={items} selected={workspace.selected[column]} busy={!!operation} maximized={maximized === column}
-      onSelect={id => activate(id)} onClose={id => { void closeTab(id); }} onMove={moveTab} onOpen={() => { void choose(column); }}
+      onPin={() => { if (sourceId) setTranslationSource(translation.id, sourceId); }} disabled={workspaceBusy} />
+      : null;
+    return <WorkspaceTabs actions={actions} column={column} tabs={items} selected={workspace.selected[column]} busy={workspaceBusy} maximized={maximized === column}
+      onSelect={id => activate(id)} onClose={id => { void closeTab(id); }} onMove={moveTab} onOpen={() => chooseDocument(column)}
       onNew={kind => { if (kind === 'translation') newTranslation(column); else if (kind === 'chat') addFeature(kind, column); else createText(kind, column); }}
-      onCollapse={openColumns.length > 1 && !maximized ? () => collapseColumn(column) : undefined}
+      onCollapse={openColumns.length > 1 && !maximized ? () => collapseColumn(column, true) : undefined}
       onMaximize={() => { focusColumn(column); setMaximized(maximized === column ? null : column); }} onReset={resetWorkspace} />;
   }
   async function clearChatHistory(ids?: string[]) {
@@ -532,13 +559,14 @@ function App() {
       const files = [...event.clipboardData.files].filter(isImage);
       if (files.length) { event.preventDefault(); void insertImages(text.id, files); }
     }}>
-    <TitleBar busy={!!operation} layoutReady={layoutReady} navigationPressed={left && !reading}
+    <TitleBar busy={workspaceBusy} navigationPressed={left && !reading}
       workspace={workspace} maximized={maximized}
-      onOpen={() => { void choose(); }}
+      onOpen={chooseDocument}
       onToggleNavigation={() => {
         const id = navigationTabId;
         void action('hide-navigation', id);
-        setNavigationId(id); setReading(false); setAnnotationTab(''); setLeft(value => !!annotationTab || !value);
+        if (left && !reading) hideNavigation();
+        else { setNavigationId(id); setReading(false); setLeft(true); }
       }}
       onToggleColumn={column => { if (workspaceRef.current.collapsed[column]) focusColumn(column); else collapseColumn(column); }}
       onRestoreMaximized={() => setMaximized(null)}
@@ -570,25 +598,32 @@ function App() {
       <button onClick={() => { void repository.recover(problem).then(setNotice).catch(error => setError(String(error))); }}>备份并恢复</button>
     </div>)}
     <main>
-      {left && !reading && <div className="panel-shell navigation-shell" style={{ width: widths.left }}>
-        <ResizeHandle side="left" width={widths.left} max={widths.leftMax} onResize={resizeNavigation} />
+      {left && !reading && <div id="left-panel" className="panel-shell navigation-shell" style={{ width: widths.left }}>
+        <ResizeHandle side="left" width={widths.left} max={widths.leftMax} onResize={resizeNavigation} disabled={workspaceBusy} />
         {navigationReader && annotationTab === navigationTabId
           ? <AnnotationPanel key={navigationTabId} workspace={annotations[navigationTabId]} draftValue={draftValues.current.get(navigationTabId)?.value || ''}
-            busy={!!operation} onClose={() => { setAnnotationTab(''); setLeft(false); }} onHistory={value => { void action(value, navigationTabId); }}
+            busy={workspaceBusy} onClose={hideNavigation} onBack={() => {
+              setAnnotationTab('');
+              requestAnimationFrame(() => document.querySelector<HTMLElement>('.library-views [aria-selected="true"]')?.focus());
+            }} onHistory={value => { void action(value, navigationTabId); }}
             onDraftValue={value => updateDraft(navigationTabId, value)}
             onNote={async (draftId, value) => { try { await finishNote(navigationTabId, draftId, value); } catch (error) { setError(String(error)); } }}
             onAction={(value, item, width) => annotationAction(navigationTabId, value, item, width)} />
-          : <LibraryPanel snapshot={library} reader={navigationReader} onNavigate={index => panes.current.get(navigationTabId)?.navigate(index)}
+          : <LibraryPanel view={libraryView} onView={setLibraryView} snapshot={library} reader={navigationReader}
+            onAnnotations={navigationReader && !workspaceBusy ? () => {
+              showAnnotations(navigationTabId);
+              void panes.current.get(navigationTabId)?.showComments(false).catch(error => setError(String(error)));
+            } : undefined} onNavigate={index => panes.current.get(navigationTabId)?.navigate(index)}
             onRecent={recent => { void openRecent(recent); }} onRelocate={recent => { void relocate(recent); }}
             onNote={note => { void locateNote(note); }} onError={setError} />}
       </div>}
       <section className="reader workspace-grid" data-split-lower={verticalSplit} data-multi={openColumns.length > 1} aria-label="文档内容" style={gridLayout}>
-        {openColumns.map(column => <div key={column} className="workspace-column" data-column={column} data-focused={column === workspace.focus} style={{ gridArea: column }}
-          onPointerDownCapture={() => { if (workspaceRef.current.focus !== column) focusColumn(column); }}
-          onFocusCapture={() => { if (workspaceRef.current.focus !== column) focusColumn(column); }}>
+        {openColumns.map(column => <div key={column} id={`workspace-column-${column}`} className="workspace-column" data-column={column} data-focused={column === workspace.focus} style={{ gridArea: column }}
+          onPointerDownCapture={event => { if (workspaceRef.current.focus !== column && !(event.target as Element).closest('.new-document')) focusColumn(column); }}
+          onFocusCapture={event => { if (workspaceRef.current.focus !== column && !(event.target as Element).closest('.new-document')) focusColumn(column); }}>
           <WorkspaceHeader column={column}>
             {renderTabs(column)}
-            {column === 'upper' && documentTools(column)}
+            {documentTools(column)}
             {(() => {
               const pdf = pdfs.find(item => item.id === workspace.selected[column]);
               const style = pdf?.state?.textBox;
@@ -603,7 +638,7 @@ function App() {
                 <h1>打开文档</h1>
                 <p>选择或拖入 PDF、Markdown 和 TXT 文件。</p>
                 <div className="welcome-actions">
-                  <button className="primary" disabled={!!operation} onClick={() => { void choose(); }}><FolderOpen20Regular />打开文档</button>
+                  <button className="primary" disabled={workspaceBusy} onClick={() => chooseDocument('upper')}><FolderOpen20Regular />打开文档</button>
                   <button className="btn-secondary" disabled={!!operation} onClick={() => createText('markdown', 'upper')}><DocumentAdd20Regular />新建 Markdown</button>
                 </div>
                 <button className="welcome-sample" disabled={!!operation} onClick={() => { void queueOpen(async () => { const response = await fetch('/pdfjs/web/compressed.tracemonkey-pldi-09.pdf'); if (!response.ok) throw Error('示例文件不可用'); await openData(new Uint8Array(await response.arrayBuffer()), '示例论文.pdf'); }); }}>阅读示例论文</button>
@@ -616,8 +651,8 @@ function App() {
             </div>
             : <p className="empty-column">用加号打开或新建标签。</p>)}
         </div>)}
-        {horizontalSplit && !maximized && <WorkspaceSeparator vertical value={workspace.rightShare} onChange={value => resizeWorkspace('rightShare', value)} />}
-        {verticalSplit && !maximized && <WorkspaceSeparator value={workspace.lowerShare} onChange={value => resizeWorkspace('lowerShare', value)} />}
+        {horizontalSplit && !maximized && <WorkspaceSeparator vertical value={workspace.rightShare} onChange={value => resizeWorkspace('rightShare', value)} disabled={workspaceBusy} />}
+        {verticalSplit && !maximized && <WorkspaceSeparator value={workspace.lowerShare} onChange={value => resizeWorkspace('lowerShare', value)} disabled={workspaceBusy} />}
         {tabs.map(tab => {
           const column = columnOf(workspace, tab.id);
           const visible = !!column && openColumns.includes(column) && workspace.selected[column] === tab.id;
@@ -625,7 +660,7 @@ function App() {
             onPointerDownCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}
             onFocusCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}>
             {tab.kind === 'pdf'
-              ? <DocumentPane tab={tab} active={visible} linkPreviewActive={visible && !modalRef.current && !operation} theme={colorScheme} accent={accent} uiFontSize={preferences.uiFontSize} selectionToolbar={preferences.selectionPopup} register={register} onEvent={readerEvent} onOpened={opened} />
+              ? <DocumentPane tab={tab} active={visible} linkPreviewActive={visible && !modalRef.current && !operation} theme={colorScheme} accent={accent} palette={palette} density={density} uiFontSize={preferences.uiFontSize} selectionToolbar={preferences.selectionPopup} register={register} onEvent={readerEvent} onOpened={opened} />
               : <TextPane tab={tab} active={visible} busy={!!operation} register={registerText} onEdit={editText}
                 onMode={(id, mode) => patchText(id, { mode })} onImages={(id, files, position) => { void insertImages(id, files, position); }}
                 onCopy={setNotice} onError={setError} />}
@@ -663,7 +698,9 @@ function App() {
     <StatusBar documentCount={tabs.length} reader={reader} hasPendingNote={!!pendingNote(activeId)} text={text} activeName={active?.name} />
     <SettingsDialog onClearChat={() => { void clearChatHistory().catch(error => setError(String(error))); }}
       onInstallUpdate={() => closeWindow(true)} installUpdateDisabled={!!operation || !layoutReady}
-      open={settingsOpen} initialSection={settingsSection} onClose={() => setSettingsOpen(false)} theme={theme} onTheme={setTheme} accent={accent} onAccent={setAccent} preferences={preferences} onPreferences={value => { void changePreferences(value); }} automatic={automatic} onAutomatic={setAutomatic} documentKey={active?.kind === 'pdf' ? active.fingerprint : ''} />
+      open={settingsOpen} initialSection={settingsSection} onClose={() => setSettingsOpen(false)} theme={theme} onTheme={setTheme}
+      accent={accent} onAccent={setAccent} palette={palette} onPalette={setPalette} density={density} onDensity={setDensity}
+      preferences={preferences} onPreferences={value => { void changePreferences(value); }} automatic={automatic} onAutomatic={setAutomatic} documentKey={active?.kind === 'pdf' ? active.fingerprint : ''} />
     {citationTab && citationAdapter && <CitationDialog key={citationTab.id} documentName={citationTab.name} adapter={citationAdapter} onClose={() => setCitationId('')} />}
     {missingSource && <MaterialSourceDialog material={missingSource.material} reason={missingSource.reason}
       onChoose={chooseCitationSource} onClose={closeMissingSource} />}

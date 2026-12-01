@@ -1,10 +1,10 @@
 # 多文档标签与统一设置
 
-## PDFreader 2.2.6 的工作区
+## 工作区操作
 
-1. 在窗口顶部展开「下栏」或「右栏」，各栏的加号都可打开文件或新建标签。顶部工具栏跟随最后操作的栏。按 `F6` 或 `Shift+F6` 顺序切换操作栏。
+1. 在窗口顶部的「布局」显示下栏或右栏，各栏的加号都可打开文件或新建标签。按 `F6` 或 `Shift+F6` 在栏之间切换焦点。`Ctrl+Tab` 和 `Ctrl+Shift+Tab` 切换文档标签，`Ctrl+1` 到 `Ctrl+8` 定位相应标签，`Ctrl+9` 定位最后一枚标签。
 2. 用栏位标签菜单移栏，也可拖动标签到另一栏的标签行。分隔线支持鼠标拖动与方向键调整。临时最大化、收起和恢复比例均保留当前文档会话。
-3. 工作区可打开一个译文标签，选择跟随栏位或固定到 PDF。再从其他栏新建译文时，可按提示移动已有标签。
+3. 工作区可打开一个译文标签，用「译文来源」选择跟随其他栏的活动 PDF 或固定当前 PDF。再从其他栏新建译文时，可按提示移动已有标签。
 4. 重启时恢复布局和已保存的本机文件。无法打开的文件会显示重新定位入口。可从对话历史再次打开本地对话，也可开启临时会话。
 
 历史对话中的「定位原文」可重新打开本地 PDF、Markdown 或 TXT。PDF 会核对内容指纹，文本会查找发送时的片段。文件移动、路径缺失或无法唯一定位时，可查看原片段，并在桌面版重新选择原文。成功关联后，历史引用会记住新的位置。
@@ -13,9 +13,34 @@
 
 在「设置 → AI设置 → 模型服务」选用「ChatGPT 订阅」时，通过系统浏览器登录并授权，再从账号可用的模型中选择。也可以配置 Ollama 本地模型或单独的 API 服务。对话输入 `@` 添加资料，输入 `/` 使用快捷命令。界面字号和译文字号可在「设置 → 阅读与外观」分别调整。
 
+在「设置 → 阅读与外观」选择主题、底色和密度。窄栏的 PDF 命令收进「PDF 工具」菜单。要识别扫描页，从「阅读工具 → 离线识别当前页」选本机语言包，识别后可校对，再复制、翻译或加入问答。
+
+应用异常退出后，从恢复提示中预览 Markdown 或 TXT 草稿。恢复草稿会打开未保存的编辑内容，确认后用 `Ctrl+S` 写入文件。PDF 批注恢复可导出并打开副本，保留原 PDF。
+
 ## 第三方 API 问答
 
 在「设置 → AI设置 → 模型服务」选择「第三方 API（OpenAI 兼容）」，用服务模板或自定义地址新增配置。保存 Base URL 后，可配置该服务的 API 密钥。服务支持时可读取模型列表，也可手填模型名。回到对话输入框下方，通过模型选择器切换已保存的 API 配置。这里的配置用于问答。选区翻译使用「翻译配置」中的服务。
+
+## 选区翻译服务
+
+在「设置 → 翻译配置 → 添加服务」搜索、筛选或收藏预设。填写该协议需要的语言或模型与密钥，可先用固定短句测试，再点击「保存设置」及「设为当前服务」。配置最多保存 12 项，同一家服务可以按账户、地区或模型保存多项。切换当前服务后，自动翻译需重新启用。
+
+Google 翻译和必应翻译可从译文栏或 OCR 校对框的「网页翻译」菜单使用。应用把当前文字放入剪贴板，再打开官网，由你粘贴。网页操作不创建应用内译文或缓存。在线 API 可能产生费用，实际额度、支持地区和模型由对应账户决定。Ollama 本地配置使用回环地址，读取已下载模型并排除云模型或远端别名。
+
+Google Cloud Translation Basic、Azure Translator 3.0、DeepL API Free / Pro 与 LibreTranslate 使用各服务配置里的源语言和目标语言。留空源语言可自动检测。它们按纯文本发送选区并显示、复制及保存译文。Anthropic Messages 使用 Claude 文本模型和「翻译偏好」里的目标语言、提示词及流式选项。
+
+- Google Cloud Basic 需要启用 API 与结算的项目密钥。NMT 月度抵扣按项目实际计费确认。[Google Cloud 定价](https://cloud.google.com/products/translate/pricing)
+- Azure 支持 3.0 全局端点和资源专用的 `*.cognitiveservices.azure.com` 端点。区域或多服务资源需填写资源所在区域。F0 套餐的月度额度以 Azure 控制台为准。[Azure 认证](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/authentication) · [Azure 定价](https://azure.microsoft.com/en-us/pricing/details/translator/)
+- DeepL Free 与 Pro 分别使用各自的密钥和地址。选择与账户匹配的预设。[DeepL 认证](https://developers.deepl.com/docs/getting-started/auth)
+- LibreTranslate 需先启动实例并安装语言模型。用「读取语言列表」查看实例支持的语言。有密钥保护的实例可切换为「实例 API 密钥」。[LibreTranslate 用法](https://docs.libretranslate.com/guides/api_usage/)
+
+MyMemory 目前只有文档入口，查询接口待确认。
+
+升级时旧配置、模型及当前服务会照常读入。新版第一次写入仅新版能识别的翻译配置时，会在 `%APPDATA%\local.pomelo.pdfreader` 中保存 `api-settings-v1.before-3A.json`。如果要回到 2.2.6，先退出应用，将新版 `api-settings-v1.json` 保留为副本，再把上述备份复制为 `api-settings-v1.json`。配置备份只包含设置，后来更换地址、鉴权或删除配置时清理掉的密钥需重新输入。
+
+首次保存专用协议时还会留存 `api-settings-v1.before-3B.json`。回到批次 A 的版本时，使用这份备份替换配置文件。
+
+本轮覆盖升级、浏览器和 Windows 桌面测试结果见 [UI 和翻译更新验收记录](UI_AND_TRANSLATION_REGRESSION.md)。
 
 下文记录工作区早期版本的设计和验证历史。
 

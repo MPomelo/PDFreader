@@ -53,16 +53,30 @@ export function DocumentFind({ adapter, result, disabled, keyboardActive = true 
     if (!open || disabled || !trigger.current || !panel.current) return;
     const button = trigger.current;
     const popup = panel.current;
+    const grid = button.closest('.workspace-grid')!;
+    const column = button.closest('.workspace-column')!;
     const position = () => {
-      const x = button.getBoundingClientRect().left;
-      const rightLimit = document.documentElement.clientWidth - popup.offsetWidth - 8;
-      popup.style.left = `${Math.max(8, Math.min(x, rightLimit)) - x}px`;
+      const anchor = button.getBoundingClientRect();
+      const bounds = grid.getBoundingClientRect();
+      const gap = 6;
+      popup.style.maxWidth = `${Math.max(0, bounds.width - 2 * gap)}px`;
+      const x = Math.max(bounds.left + gap, Math.min(anchor.left, bounds.right - popup.offsetWidth - gap));
+      popup.style.left = `${x - anchor.left}px`;
+      const below = bounds.bottom - anchor.bottom - 2 * gap;
+      const above = anchor.top - bounds.top - 2 * gap;
+      const height = popup.scrollHeight + popup.offsetHeight - popup.clientHeight;
+      const flip = below < height && above > below;
+      popup.style.maxHeight = `${Math.max(0, flip ? above : below)}px`;
+      popup.style.top = `${flip ? -popup.offsetHeight - gap : anchor.height + gap}px`;
     };
     position();
     input.current?.focus({ preventScroll: true });
     input.current?.select();
-    window.addEventListener('resize', position);
-    return () => window.removeEventListener('resize', position);
+    const resize = new ResizeObserver(position);
+    resize.observe(grid);
+    resize.observe(column);
+    resize.observe(button);
+    return () => resize.disconnect();
   }, [disabled, open]);
   useEffect(() => {
     if (disabled || !adapter || !keyboardActive) return;

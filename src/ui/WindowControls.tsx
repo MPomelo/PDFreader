@@ -17,7 +17,7 @@ export function WindowControls({ busy, onClose, onError }: { busy: boolean; onCl
     void getCurrentWindow()[operation]().catch(error => onError(String(error)));
   }
 
-  const sizeLabel = maximized ? '还原窗口' : '最大化';
+  const sizeLabel = maximized ? '还原窗口' : '最大化窗口';
   return <div className="window-controls" role="group" aria-label="窗口控制">
     <button aria-label="最小化" title="最小化" onClick={() => run('minimize')}><Subtract20Regular /></button>
     <button aria-label={sizeLabel} title={sizeLabel} onClick={() => run('toggleMaximize')}>{maximized ? <SquareMultiple20Regular /> : <Square20Regular />}</button>

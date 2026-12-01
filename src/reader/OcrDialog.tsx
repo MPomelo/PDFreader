@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import type { ReaderAdapter } from './ReaderAdapter';
 import { binaryCommand } from './pdfDrafts';
+import { WebTranslationMenu, copyAndOpenTranslator } from '../translation/WebTranslationMenu';
+import type { WebTranslator } from '../translation/presets';
 
 type Languages = { languages: [string, string][]; max_dimension: number };
 
@@ -78,6 +80,15 @@ export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
     } catch { setError('复制失败，可在校对框中选中文字后手动复制。'); }
   }
 
+  async function openWebTranslator(service: WebTranslator) {
+    if (busy || !text.trim()) return;
+    setError('');
+    try {
+      await copyAndOpenTranslator(text.trim(), service);
+      setStatus('校对后的文字已复制，请在翻译网页粘贴。');
+    } catch (reason) { setError(String(reason)); }
+  }
+
   function useText(limit: number, action: (text: string) => void) {
     const value = text.trim();
     if (new TextEncoder().encode(value).length > limit) {
@@ -108,6 +119,7 @@ export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
       <button className="btn-secondary" type="button" onClick={busy ? cancel : onClose}>{busy ? '取消识别' : '关闭'}</button>
       <button className="btn-secondary" type="button" disabled={busy || !text.trim()} onClick={() => { void copy(); }}>复制</button>
       <button className="btn-secondary" type="button" disabled={busy || !text.trim()} onClick={() => useText(40000, onTranslate)}>翻译</button>
+      <WebTranslationMenu disabled={busy || !text.trim()} onOpen={service => void openWebTranslator(service)} />
       <button className="btn-secondary" type="button" disabled={busy || !text.trim()} onClick={() => useText(32000, onAsk)}>加入问答</button>
     </div>
   </dialog>;

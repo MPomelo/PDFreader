@@ -1,5 +1,4 @@
 /* Small shell integration patch. Upstream Viewer controls remain upstream. */
-:root{--toolbar-bg-color:#f6f7f9;--toolbar-border-color:rgba(15,23,42,.09);--body-bg-color:#eef0f3;--button-hover-color:rgba(15,23,42,.055)}
 #openFile,#secondaryOpenFile{display:none!important}
 .pdfreader-host-toolbar #toolbarContainer{height:0!important;padding:0!important;overflow:visible}
 .pdfreader-host-toolbar #toolbarViewer{visibility:hidden;height:0;pointer-events:none}
@@ -9,9 +8,18 @@
 .pdfreader-host-toolbar :is(#findbar,#secondaryToolbar,#editorFreeTextParamsToolbar){display:none!important}
 /* Explicit theme follows the shell, rather than mixing a light toolbar with
    white masks selected from the OS dark preference. Keep the PDF page intact. */
-:root{color-scheme:light;--main-color:#1f2328;--toolbar-icon-bg-color:#1f2328;--toolbar-icon-hover-bg-color:#1f2328;--toolbar-icon-opacity:1;--field-color:#1f2328;--field-bg-color:#fff}
-:root[data-theme=light]{color-scheme:light!important}
-:root[data-theme=dark]{color-scheme:dark!important;--toolbar-bg-color:#202226;--toolbar-border-color:rgba(255,255,255,.1);--body-bg-color:#121316;--button-hover-color:rgba(255,255,255,.065);--main-color:#eceef2;--toolbar-icon-bg-color:#eceef2;--toolbar-icon-hover-bg-color:#eceef2;--field-color:#eceef2;--field-bg-color:#272a30}
+:root {
+  --toolbar-bg-color: var(--surface);
+  --toolbar-border-color: var(--border);
+  --body-bg-color: var(--reader);
+  --button-hover-color: var(--hover);
+  --main-color: var(--text);
+  --toolbar-icon-bg-color: var(--text);
+  --toolbar-icon-hover-bg-color: var(--text);
+  --toolbar-icon-opacity: 1;
+  --field-color: var(--text);
+  --field-bg-color: var(--panel);
+}
 .pdfreader-host-toolbar :is(#passwordDialog, #documentPropertiesDialog) {
   --button-font-size: var(--ui-font-size);
   font: var(--ui-font-size)/1.45 var(--ui-font-family);
@@ -27,7 +35,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   z-index: 70;
   padding: 3px 4px;
   width: max-content;
@@ -41,6 +49,7 @@
   box-shadow: 0 4px 16px #0003;
 }
 .pdfreader-selection-toolbar button {
+  min-height: var(--tool-button-height);
   padding: 5px 7px;
   border: 0;
   border-radius: 5px;
@@ -50,19 +59,14 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.pdfreader-selection-divider {
-  width: 1px;
-  height: 16px;
-  margin: 0 2px;
-  background: var(--toolbar-border-color);
-  flex: none;
+.pdfreader-selection-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 .pdfreader-selection-toolbar button:hover { background: var(--selected); color: var(--accent); }
 .pdfreader-selection-toolbar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pdfreader-selection-toolbar [data-action="translate"] { color: var(--accent); }
-@media (forced-colors: active) {
-  .pdfreader-selection-divider { background: ButtonText; }
-}
 #pdfreader-text-size { min-width: 3ch; text-align: end; }
 
 .pdfreader-precise-drag .textLayer { user-select: none; }
@@ -123,6 +127,9 @@
 @keyframes pdfreader-annotation-flash {
   0%, 45% { opacity: 1; }
   100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdfreader-annotation-location { animation-duration: 0.01s; }
 }
 
 .pdfreader-host-toolbar .annotationEditorLayer .freeTextEditor:not(.pdfreaderNoteEditor) .editToolbar {

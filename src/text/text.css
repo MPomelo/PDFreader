@@ -18,9 +18,7 @@
 .preview-code .hljs-number, .preview-code .hljs-built_in, .preview-code .hljs-title { color: light-dark(#0057a5, #94c8ff); }
 .preview-code .hljs-comment, .preview-code .hljs-quote { color: var(--muted); }
 .network-image { display: inline-flex; font-size: var(--ui-font-size); border: 1px solid var(--border); vertical-align: middle; }
-.text-toolbar .command-menu { inset-inline: 0 auto; }
 .text-toolbar .text-modes button[aria-pressed="true"] { color: var(--accent); background: var(--hover); }
-.text-toolbar .text-modes { flex-wrap: wrap; height: auto; }
 .text-toolbar .toolbar-group button { gap: 5px; }
 .text-editor .cm-panel.cm-search { padding: 8px 24px 6px 8px; }
 .text-editor .cm-panel.cm-search input { font: inherit; }

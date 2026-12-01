@@ -55,22 +55,27 @@ fn wait(receiver: &mpsc::Receiver<Event>, expected: u32, cancel: &AtomicBool, de
     }
 }
 pub fn request(url: &url::Url, auth: &str, secret: Option<&Secret>, body: Option<Vec<u8>>, cancel: &AtomicBool, timeout: Duration) -> Result<Response, String> {
-    request_with(url, auth, secret, body, cancel, timeout, ("application/json", "application/json"), None, None).map(|(response, _)| response)
+    request_with(url, (auth, secret, None), body, cancel, timeout, ("application/json", "application/json"), None, None).map(|(response, _)| response)
+}
+pub fn request_azure(url: &url::Url, secret: Option<&Secret>, region: Option<&str>, body: Option<Vec<u8>>,
+    cancel: &AtomicBool, timeout: Duration) -> Result<Response, String> {
+    request_with(url, ("azure-key", secret, region), body, cancel, timeout, ("application/json", "application/json"), None, None)
+        .map(|(response, _)| response)
 }
 pub fn request_form(url: &url::Url, body: Vec<u8>, cancel: &AtomicBool, timeout: Duration) -> Result<Response, String> {
-    request_with(url, "none", None, Some(body), cancel, timeout, ("application/x-www-form-urlencoded", "application/json"), None, None).map(|(response, _)| response)
+    request_with(url, ("none", None, None), Some(body), cancel, timeout, ("application/x-www-form-urlencoded", "application/json"), None, None).map(|(response, _)| response)
 }
 pub fn request_stream(url: &url::Url, auth: &str, secret: Option<&Secret>, body: Option<Vec<u8>>, cancel: &AtomicBool, timeout: Duration,
     chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>) -> Result<Response, String> {
-    request_with(url, auth, secret, body, cancel, timeout, ("application/json", "text/event-stream"), Some(chunk), None).map(|(response, _)| response)
+    request_with(url, (auth, secret, None), body, cancel, timeout, ("application/json", "text/event-stream"), Some(chunk), None).map(|(response, _)| response)
 }
 pub fn request_ndjson(url: &url::Url, body: Vec<u8>, cancel: &AtomicBool, timeout: Duration,
     chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>) -> Result<Response, String> {
-    request_with(url, "none", None, Some(body), cancel, timeout, ("application/json", "application/x-ndjson"), Some(chunk), None).map(|(response, _)| response)
+    request_with(url, ("none", None, None), Some(body), cancel, timeout, ("application/json", "application/x-ndjson"), Some(chunk), None).map(|(response, _)| response)
 }
 pub fn download(url: &url::Url, limit: usize, cancel: &AtomicBool, timeout: Duration,
     chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>) -> Result<(u32, Option<String>), String> {
-    request_with(url, "none", None, None, cancel, timeout, ("application/octet-stream", "application/octet-stream"),
+    request_with(url, ("none", None, None), None, cancel, timeout, ("application/octet-stream", "application/octet-stream"),
         Some(chunk), Some(limit)).map(|(response, redirect)| (response.status, redirect))
 }
 fn location(request: &Handle) -> Result<String, String> {
@@ -82,7 +87,7 @@ fn location(request: &Handle) -> Result<String, String> {
     String::from_utf16(&buffer[..buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len())])
         .map_err(|_| "安装包下载地址编码无效。".into())
 }
-fn request_with(url: &url::Url, auth: &str, secret: Option<&Secret>, body: Option<Vec<u8>>, cancel: &AtomicBool, timeout: Duration,
+fn request_with(url: &url::Url, (auth, secret, region): (&str, Option<&Secret>, Option<&str>), body: Option<Vec<u8>>, cancel: &AtomicBool, timeout: Duration,
     (content_type, accept): (&str, &str), mut chunk_handler: Option<&mut dyn FnMut(&[u8]) -> Result<bool, String>>,
     download_limit: Option<usize>) -> Result<(Response, Option<String>), String> {
     if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
@@ -113,6 +118,12 @@ fn request_with(url: &url::Url, auth: &str, secret: Option<&Secret>, body: Optio
         let mut headers = format!("Content-Type: {content_type}\r\nAccept: {accept}\r\n");
         if let Some(auth_line) = crate::openai_compat::auth_header(auth, secret)? {
             headers.push_str(&auth_line);
+        }
+        if let Some(region) = region {
+            if auth != "azure-key" || region.is_empty() || region.len() > 40 || !region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
+                return Err("Azure 资源区域无效。".into());
+            }
+            headers.push_str(&format!("Ocp-Apim-Subscription-Region: {region}\r\n"));
         }
         if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
         ok(WinHttpSendRequest(request.0, wide(&headers).as_ptr(), u32::MAX, if context.body.is_empty() { std::ptr::null() } else { context.body.as_ptr().cast() }, context.body.len() as u32, context.body.len() as u32, owned))?;
@@ -145,16 +156,32 @@ fn request_with(url: &url::Url, auth: &str, secret: Option<&Secret>, body: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::{Read, Write}, net::TcpListener, thread};
+    use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, thread};
+
+    fn read_fixture_request(socket: &mut TcpStream, body: &[u8]) -> String {
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut data = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let length = socket.read(&mut buffer).unwrap();
+            assert!(length > 0, "request ended before the fixture body");
+            data.extend_from_slice(&buffer[..length]);
+            if let Some(end) = data.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                if data.len() >= end + 4 + body.len() {
+                    assert_eq!(&data[end + 4..], body);
+                    return String::from_utf8(data).unwrap();
+                }
+            }
+            assert!(data.len() < 8192, "unexpectedly large fixture request");
+        }
+    }
     #[test]
     #[ignore = "Requires Windows loopback networking outside the agent sandbox; Windows 12029 observed here"]
     fn native_http_sends_one_auth_header_and_decodes_chunked_utf8() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap(); let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap(); socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let mut data = Vec::new(); let mut buffer = [0; 4096];
-            loop { let n = socket.read(&mut buffer).unwrap(); data.extend_from_slice(&buffer[..n]); if data.windows(4).any(|w| w == b"\r\n\r\n") && data.ends_with(b"{}") { break; } }
-            let headers = String::from_utf8(data).unwrap().to_ascii_lowercase();
+            let (mut socket, _) = listener.accept().unwrap();
+            let headers = read_fixture_request(&mut socket, b"{}").to_ascii_lowercase();
             assert!(headers.starts_with("post /v1/chat/completions")); assert!(headers.contains("api-key: dummy-test-key")); assert!(!headers.contains("authorization:"));
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").unwrap();
             let bytes = "中文 response".as_bytes();
@@ -164,6 +191,26 @@ mod tests {
         let url = url::Url::parse(&format!("http://{address}/v1/chat/completions")).unwrap();
         let response = request(&url, "api-key", Some(&Secret(b"dummy-test-key".to_vec())), Some(b"{}".to_vec()), &AtomicBool::new(false), Duration::from_secs(5)).unwrap();
         assert_eq!(response.status, 200); assert_eq!(String::from_utf8(response.body).unwrap(), "中文 response"); server.join().unwrap();
+    }
+    #[test]
+    #[ignore = "Run outside the file-system sandbox for WinHTTP loopback"]
+    fn native_http_sends_azure_resource_headers_and_blocks_redirects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let request = read_fixture_request(&mut socket, b"[]").to_ascii_lowercase();
+            assert!(request.starts_with("post /translator/text/v3.0/translate?api-version=3.0&to=zh-hant http/1.1\r\n"));
+            assert_eq!(request.matches("ocp-apim-subscription-key: dummy-azure\r\n").count(), 1);
+            assert_eq!(request.matches("ocp-apim-subscription-region: eastasia\r\n").count(), 1);
+            assert!(!request.contains("authorization:"));
+            socket.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let url = url::Url::parse(&format!("http://{address}/translator/text/v3.0/translate?api-version=3.0&to=zh-Hant")).unwrap();
+        let secret = Secret::from_key("dummy-azure".into()).unwrap();
+        let response = request_azure(&url, Some(&secret), Some("eastasia"), Some(b"[]".to_vec()), &AtomicBool::new(false), Duration::from_secs(5)).unwrap();
+        assert_eq!(response.status, 307);
+        server.join().unwrap();
     }
     #[test]
     #[ignore = "Requires Windows loopback networking outside the agent sandbox; Windows 12029 observed here"]
@@ -197,11 +244,13 @@ mod tests {
     fn native_sse_stream_decodes_split_events_and_keeps_reasoning_separate() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap(); let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap(); let mut request = [0; 4096]; let _ = socket.read(&mut request).unwrap();
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").unwrap();
+            let (mut socket, _) = listener.accept().unwrap();
+            read_fixture_request(&mut socket, b"{}");
+            let mut response = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
             let stream = concat!(": ping\r\n\r\n", "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"思考\"}}]}\r\n\r\n", "data: {\"choices\":[{\"delta\":{\"content\":\"中文 $x$\"}}]}\r\n\r\n", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n", "data: [DONE]\n\n");
-            for byte in stream.as_bytes() { socket.write_all(b"1\r\n").unwrap(); socket.write_all(&[*byte]).unwrap(); socket.write_all(b"\r\n").unwrap(); }
-            let _ = socket.write_all(b"0\r\n\r\n");
+            for &byte in stream.as_bytes() { response.extend_from_slice(&[b'1', b'\r', b'\n', byte, b'\r', b'\n']); }
+            response.extend_from_slice(b"0\r\n\r\n");
+            socket.write_all(&response).unwrap();
         });
         let mut parser = crate::sse::Completion::default();
         let output = request_stream(&url::Url::parse(&format!("http://{address}/chat/completions")).unwrap(), "none", None, Some(b"{}".to_vec()), &AtomicBool::new(false), Duration::from_secs(5), &mut |bytes| { parser.push(bytes)?; Ok(parser.is_done()) }).unwrap();

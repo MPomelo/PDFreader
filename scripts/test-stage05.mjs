@@ -27,6 +27,27 @@ test('notes and cache reopen separately, raw Markdown is retained and clearing c
  await reopened.clearCache(fingerprint);assert.equal(await reopened.cached(fingerprint,'1'.repeat(64)),null);assert.equal(reopened.snapshot.notes.length,1);
  const markdown=notesMarkdown(reopened.snapshot.notes);assert.ok(markdown.includes(response.text));assert.ok(markdown.includes('raw\nsource'));assert.ok(!markdown.includes(response.reasoning));
 });
+test('dedicated translation caches track protocol, languages and region, and plain notes retain literal markup', async () => {
+ const dedicated = { ...profile, auth: 'azure-key', baseUrl: 'https://api.cognitive.microsofttranslator.com', model: '',
+   specialized: { protocol: 'azure', sourceLanguage: 'en', targetLanguage: 'zh-Hans', region: 'eastasia' } };
+ const key = (service, preferences = config) => cacheKey(fingerprint, 'source', [], preferences, service);
+ const first = await key(dedicated);
+ for (const change of [{ protocol: 'google-cloud' }, { sourceLanguage: '' }, { targetLanguage: 'zh-Hant' }, { region: 'westus' }]) {
+   assert.notEqual(await key({ ...dedicated, specialized: { ...dedicated.specialized, ...change } }), first);
+ }
+ assert.notEqual(await key(profile), first);
+ assert.equal(await key(dedicated, { ...config, prompt: 'unused prompt', glossary: 'unused glossary', streaming: false }), first);
+ const plain = '## 不渲染标题\n| literal | $x$ |\n<script>fixture</script>\n```';
+ const db = backend(), repo = new LocalRepository(db);
+ await repo.init();
+ await repo.saveNote({ ...note('plain'), markdown: plain, outputFormat: 'plain', model: '' });
+ await repo.cache(fingerprint, first, { ...response, text: plain, outputFormat: 'plain', model: '', detectedLanguage: 'en' });
+ const reopened = new LocalRepository(db);
+ await reopened.init();
+ assert.equal(reopened.snapshot.notes[0].outputFormat, 'plain');
+ assert.ok(notesMarkdown(reopened.snapshot.notes).includes('\n````text\n' + plain + '\n````\n'));
+ assert.equal((await reopened.cached(fingerprint, first)).outputFormat, 'plain');
+});
 test('cache capacity, recents capacity, content identity and moved path mapping are bounded',async()=>{
  const db=backend(),repo=new LocalRepository(db);await repo.init();
  for(let i=0;i<44;i++)await repo.cache(fingerprint,i.toString(16).padStart(64,'0'),response);

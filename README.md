@@ -4,7 +4,7 @@
 
 A local Windows workspace for reading and annotating PDFs, writing Markdown notes, and editing plain text.
 
-[下载 PDFreader 2.2.6](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) · [使用说明](docs/WORKSPACE_TABS_AND_SETTINGS.md) · [构建与贡献](CONTRIBUTING.md) · [隐私说明](docs/PRIVACY.md)
+[下载 2.2.6 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) · [下载 2.2.7 RC01 预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc01) · [使用说明](docs/WORKSPACE_TABS_AND_SETTINGS.md) · [构建与贡献](CONTRIBUTING.md) · [隐私说明](docs/PRIVACY.md)
 
 ![PDFreader 阅读与翻译界面](docs/assets/workspace-light.png)
 
@@ -20,8 +20,8 @@ A local Windows workspace for reading and annotating PDFs, writing Markdown note
 - **链接预览**：鼠标停在 PDF 内部链接上可查看图表、参考文献条目或目标页，点击跳转到原链接的位置。
 - **保留原件**：导出带批注的 PDF 副本；关闭标签或整窗时检查未保存修改，支持保存、放弃、取消。
 - **PDF 批注恢复**：意外退出后可导出并打开最近一次批注快照，保留原 PDF。
-- **离线 OCR**：在「阅读工具 → 离线识别当前页」使用 Windows 已安装的 OCR 语言包，支持按左右栏识别。校对后可复制、翻译或加入问答。
-- **选区翻译**：流式输出、取消、Markdown 与常见数学排版；原始 Markdown 可复制并保存为笔记。
+- **离线 OCR**。在「阅读工具 → 离线识别当前页」使用 Windows 已安装的 OCR 语言包，支持按左右栏识别。校对后可复制、翻译或加入问答。
+- **选区翻译**。支持官网交接、机器翻译和 AI 翻译。机器译文按纯文本保存，支持流式的 AI 服务可输出 Markdown 和数学公式。两种应用内译文都可保存为笔记。
 - **三栏工作区**：上栏、下栏和右栏可各自打开标签，支持移栏、调整比例和恢复布局。
 - **AI 对话**：用 `@` 添加文档资料，用 `/` 使用快捷命令。支持 ChatGPT 订阅登录、Ollama 本地模型、OpenAI、Anthropic 和第三方兼容 API。回答中的引用可以重新打开本地原文，文件移动后可重新关联，也可查看发送时的原文片段。
 - **本地数据**：阅读恢复、最近文件、按文档隔离的翻译缓存、独立笔记及 Markdown 导出。
@@ -30,17 +30,17 @@ A local Windows workspace for reading and annotating PDFs, writing Markdown note
 
 ## 安装与开始
 
-当前源码版本为 **2.2.6**，适用于 Windows 10/11 x64。[查看版本说明](docs/RELEASE_NOTES.md)。
+当前源码版本为 **2.2.7-rc01**，适用于 Windows 10/11 x64。[查看版本说明](docs/RELEASE_NOTES.md)。
 
-1. 在 [2.2.6 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) 下载 x64 的 `-setup.exe`，核对同版本 SHA256SUMS。
+1. 在 GitHub 下载所选版本的 Windows x64 `-setup.exe`，并用同页的 `SHA256SUMS.txt` 核对。[2.2.6 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.6) · [2.2.7 RC01 预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7-rc01)
 2. 运行安装程序。应用使用 Microsoft Edge WebView2 Runtime；已有运行时可离线阅读，缺失时安装程序需要联网下载安装运行时。日常使用无需 Node.js 或 Python。
 3. 点击“打开”选择文档，或通过“＋”新建 Markdown 和 TXT。PDF 也可从资源管理器的“打开方式”打开。
-4. 需要翻译时，在“设置 → 翻译配置”配置服务和密钥，保存后选择文字，按 Ctrl+Shift+Enter。
+4. 要在应用内翻译，在「设置 → 翻译配置」添加服务，填写相应的语言或模型，按需要输入密钥。可先测试固定短句，再保存并设为当前服务。选中文字后按 `Ctrl+Shift+Enter`。要通过 Google 翻译或必应翻译官网翻译，可从译文栏的「网页翻译」复制文字并打开官网，然后手动粘贴。
 5. 需要使用 ChatGPT 订阅对话时，进入「设置 → AI设置 → 模型服务」，选择「ChatGPT 订阅」并登录授权。
 
-已安装 2.2.3 及以上版本的用户可在「设置 → 应用更新」直接检查、下载并安装更新。更早版本可从发布页下载 2.2.6 安装包升级。
+2.2.6 和更早版本需要从发布页手动下载安装 RC01。RC01 起可在「设置 → 应用更新」勾选「包括预发行版」，检查后续候选版本。
 
-安装包目前未做代码签名，Windows 可能显示未知发布者提示。只在确认下载来源与校验和后继续。翻译使用你配置的外部 API，费用与隐私规则由对应服务决定；自动翻译每次启动默认关闭。
+安装包目前未做代码签名，Windows 可能显示未知发布者提示。只在确认下载来源与校验和后继续。在线翻译的费用与隐私规则由对应服务决定。自动翻译每次启动默认关闭，切换当前服务后需重新启用。
 
 | 快捷键 | 操作 |
 | --- | --- |

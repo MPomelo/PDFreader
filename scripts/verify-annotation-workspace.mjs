@@ -50,7 +50,7 @@ try {
     await button('批注工具', toolbar).click();
     await button(name, toolbar).click();
   };
-  const useSelection = async (name, index) => {
+  const select = async index => {
     const span = text(index);
     await span.evaluate(element => {
       const range = document.createRange();
@@ -59,7 +59,10 @@ try {
       selection.removeAllRanges();
       selection.addRange(range);
     });
-    await span.click({ button: 'right' });
+  };
+  const useSelection = async (name, index) => {
+    await select(index);
+    await text(index).click({ button: 'right' });
     await button(name, markMenu).click();
   };
   async function exportCopy(path) {
@@ -80,7 +83,14 @@ try {
   await hiddenInput.setInputFiles(original);
   await expect(text()).toBeVisible({ timeout: 60000 });
   await page.getByRole('combobox', { name: '缩放' }).selectOption('page-fit');
-  await useSelection('下划线', 0);
+  await select(0);
+  const selection = () => frame.locator('body').evaluate(() => getSelection().toString());
+  const selectedText = await selection();
+  assert.ok(selectedText.trim());
+  await button('批注工具', toolbar).click();
+  await expect(button('下划线', toolbar)).toBeEnabled();
+  assert.equal(await selection(), selectedText);
+  await button('下划线', toolbar).click();
   await useSelection('删除线', 1);
   await menu('管理批注');
   await expect(button('删除下划线', panel)).toBeVisible();

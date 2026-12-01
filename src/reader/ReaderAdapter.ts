@@ -1,5 +1,5 @@
 import type { CitationMetadata } from '../citation/format';
-import type { Accent, ColorScheme } from '../ui/appearance';
+import type { Accent, ColorScheme, Density, Palette } from '../ui/appearance';
 
 export type SelectionRect = { page: number; x: number; y: number; width: number; height: number };
 export type ReaderAction = 'previous' | 'next' | 'zoom-in' | 'zoom-out' | 'rotate' | 'print' | 'highlight' | 'underline' | 'strikeout' | 'text' | 'ink' | 'select' | 'thumbnails' | 'hide-navigation'
@@ -112,7 +112,7 @@ export class ReaderAdapter {
   markExported(token: string) { return this.request<ReaderState>('exported', { token }); }
   commentSelection() { return this.request<boolean>('comment-selection'); }
   citationMetadata() { return this.request<CitationMetadata>('citation-metadata'); }
-  showComments() { return this.request<boolean>('show-comments'); }
+  showComments(reveal = true) { return this.request<boolean>('show-comments', { reveal }); }
   annotationAction(action: AnnotationAction, id: string, value?: number) {
     return this.request<boolean>('annotation-action', { action, id, value });
   }
@@ -130,9 +130,9 @@ export class ReaderAdapter {
   dismissLinkPreview() { this.send('dismiss-link-preview'); }
   navigate(index: number) { this.send('outline', { index }); }
   restore(page: number, zoom = 'auto') { return this.request<ReaderState>('restore', { page, zoom }); }
-  setAppearance(theme: ColorScheme, accent: Accent, uiFontSize: number) {
+  setAppearance(theme: ColorScheme, accent: Accent, palette: Palette, density: Density, uiFontSize: number) {
     void this.ready.then(() => {
-      if (!this.disposed) this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type: 'theme', theme, accent, uiFontSize }, location.origin);
+      if (!this.disposed) this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type: 'theme', theme, accent, palette, density, uiFontSize }, location.origin);
     });
   }
   setSelectionToolbar(enabled: boolean) { void this.ready.then(() => { if (!this.disposed) this.frame.contentWindow?.postMessage({ channel: 'pdfreader', type: 'selection-toolbar', enabled }, location.origin); }); }

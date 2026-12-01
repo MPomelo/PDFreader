@@ -95,7 +95,10 @@ async function stop() {
 }
 
 async function openOcr(lang) {
-  await button('阅读工具').click();
+  const toolbar = page.getByRole('toolbar', { name: '文档工具栏' });
+  const compact = button('PDF 工具', toolbar);
+  if (await compact.isVisible()) await compact.click();
+  await button('阅读工具', toolbar).click();
   await button('离线识别当前页').click();
   const dialog = page.getByRole('dialog', { name: '离线识别当前页' });
   await dialog.getByLabel('识别语言').selectOption(lang);
@@ -170,6 +173,10 @@ try {
     dialog = await ocr(english[0]);
     await dialog.getByRole('textbox').fill(reviewed);
     await button('翻译', dialog).click();
+    const result = page.getByRole('region', { name: '翻译结果' });
+    await expect(result).toContainText('Translated the reviewed OCR text.', { timeout: 15000 });
+    await button('更多译文操作', result).click();
+    await button('查看源码', result).click();
     await expect(page.getByLabel('译文 Markdown 与 LaTeX 源码')).toHaveValue('Translated the reviewed OCR text.', { timeout: 15000 });
     assert.equal(translationRequest.messages.at(-1).content, reviewed);
     dialog = await ocr(english[0]);

@@ -4,6 +4,19 @@ use windows_sys::Win32::{Foundation::{GetLastError, ERROR_NOT_FOUND}, Security::
 
 // No Serialize/Debug implementation: a secret can only cross IPC on submission.
 pub struct Secret(pub Vec<u8>);
+impl Secret {
+    pub fn from_key(key: String) -> Result<Self, String> {
+        let secret = Self(key.into_bytes());
+        secret.validate()?;
+        Ok(secret)
+    }
+    fn validate(&self) -> Result<(), String> {
+        if self.0.is_empty() || self.0.len() > 2500 || !self.0.iter().all(|b| (33..=126).contains(b)) {
+            return Err("密钥应为 1–2500 个可见 ASCII 字符，不能包含空格或换行。".into());
+        }
+        Ok(())
+    }
+}
 impl Drop for Secret {
     fn drop(&mut self) { for byte in &mut self.0 { unsafe { std::ptr::write_volatile(byte, 0) }; } }
 }
@@ -52,9 +65,7 @@ impl SecretStore {
         }
     }
     pub fn save(&self, binding: &str, secret: Secret, session_only: bool) -> Result<SecretStatus, String> {
-        if secret.0.is_empty() || secret.0.len() > 2500 || !secret.0.iter().all(|b| (33..=126).contains(b)) {
-            return Err("密钥应为 1–2500 个可见 ASCII 字符，不能包含空格或换行。".into());
-        }
+        secret.validate()?;
         if session_only {
             self.session.lock().map_err(|_| "密钥状态不可用")?.insert(binding.into(), secret);
             return Ok(SecretStatus { mode: "session", available: true });

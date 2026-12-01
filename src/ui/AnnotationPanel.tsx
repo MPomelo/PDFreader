@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowRedo20Regular, ArrowUndo20Regular, Delete20Regular, Dismiss20Regular, Edit20Regular } from '@fluentui/react-icons';
+import { ArrowLeft16Regular, ArrowRedo20Regular, ArrowUndo20Regular, Delete20Regular, Dismiss20Regular, Edit20Regular } from '@fluentui/react-icons';
 import type { AnnotationAction, AnnotationEntry, AnnotationWorkspace } from '../reader/ReaderAdapter';
 
 const labels: Record<AnnotationEntry['kind'], string> = {
@@ -11,13 +11,14 @@ type Props = {
   draftValue: string;
   busy: boolean;
   onClose: () => void;
+  onBack: () => void;
   onHistory: (action: 'undo' | 'redo') => void;
   onDraftValue: (value: string) => void;
   onNote: (id: string, value: string | null) => Promise<void>;
   onAction: (action: AnnotationAction, id: string, value?: number) => Promise<boolean>;
 };
 
-export function AnnotationPanel({ workspace, draftValue, busy, onClose, onHistory, onDraftValue, onNote, onAction }: Props) {
+export function AnnotationPanel({ workspace, draftValue, busy, onClose, onBack, onHistory, onDraftValue, onNote, onAction }: Props) {
   const [all, setAll] = useState(false);
   const [sending, setSending] = useState(false);
   const [widthEditor, setWidthEditor] = useState<string>();
@@ -46,7 +47,8 @@ export function AnnotationPanel({ workspace, draftValue, busy, onClose, onHistor
   }
 
   return <aside className="annotation-panel" aria-label="批注管理">
-    <div className="panel-heading">
+    <div className="panel-heading navigation-title">
+      <button aria-label="返回文档导航" title="返回文档导航" onClick={onBack}><ArrowLeft16Regular /></button>
       <h2>{draft ? (draft.readOnly ? '查看注释' : draft.existing ? '编辑注释' : '添加注释') : '管理批注'}</h2>
       <button aria-label="关闭批注侧栏" title="关闭侧栏" onClick={onClose}><Dismiss20Regular /></button>
     </div>

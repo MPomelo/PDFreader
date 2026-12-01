@@ -314,12 +314,18 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   }
 
   async function choose(column = opts.current.workspaceRef.current.focus) {
+    if (!opts.current.layoutReadyRef.current || opts.current.exclusiveRef.current) return;
     opts.current.pickerColumnRef.current = column;
-    opts.current.focusColumn(column);
     if (!isTauri()) { opts.current.fileInputRef.current?.click(); return; }
-    await runOperation('choosing', async () => {
+    const focus = document.activeElement;
+    const cancelled = await runOperation('choosing', async () => {
       const paths = await invoke<string[]>('choose_documents');
+      if (!paths.length) return true;
       await openPaths(paths, column);
+      return false;
+    });
+    if (cancelled && focus instanceof HTMLElement) requestAnimationFrame(() => {
+      if (focus.isConnected && document.activeElement === document.body) focus.focus({ preventScroll: true });
     });
   }
 

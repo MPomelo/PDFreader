@@ -1,7 +1,5 @@
 .annotation-panel {
   background: var(--surface);
-  border-inline-end: 1px solid var(--border);
-  padding: 14px 12px;
 }
 .annotation-controls, .annotation-item-row, .annotation-width {
   display: flex;

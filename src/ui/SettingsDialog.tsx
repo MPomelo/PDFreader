@@ -3,7 +3,7 @@ import { ArrowSync20Regular, Chat20Regular, Dismiss20Regular, Settings20Regular,
 import { TranslationSettings, type TranslationDirtyState } from '../translation/TranslationSettings';
 import { repository, exportNotes, UI_FONT_SIZES, TRANSLATION_FONT_SIZES, type ReaderPreferences } from '../local/repository';
 import { ChatSettings } from '../chat/ChatSettings';
-import { ACCENTS, type Accent, type ThemeMode } from './appearance';
+import { ACCENTS, DENSITIES, PALETTES, type Accent, type Density, type Palette, type ThemeMode } from './appearance';
 import { UpdatePanel } from './UpdatePanel';
 
 export type SettingsSection = 'general' | 'translation' | 'api' | 'data' | 'chat' | 'chatgpt' | 'chat-api' | 'update';
@@ -29,7 +29,7 @@ function isChatGroup(value: SettingsSection) {
 }
 
 export function SettingsDialog({
-  open, initialSection, onClose, theme, onTheme, accent, onAccent, preferences, onPreferences,
+  open, initialSection, onClose, theme, onTheme, accent, onAccent, palette, onPalette, density, onDensity, preferences, onPreferences,
   automatic, onAutomatic, documentKey, onClearChat, onInstallUpdate, installUpdateDisabled,
 }: {
   open: boolean;
@@ -39,6 +39,10 @@ export function SettingsDialog({
   onTheme: (theme: ThemeMode) => void;
   accent: Accent;
   onAccent: (accent: Accent) => void;
+  palette: Palette;
+  onPalette: (palette: Palette) => void;
+  density: Density;
+  onDensity: (density: Density) => void;
   preferences: ReaderPreferences;
   onPreferences: (preferences: ReaderPreferences) => void;
   automatic: boolean;
@@ -53,6 +57,7 @@ export function SettingsDialog({
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [dirtySections, setDirtySections] = useState<DirtySections>(EMPTY_DIRTY);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [translationSaving, setTranslationSaving] = useState(false);
   const [translationResetKey, setTranslationResetKey] = useState(0);
   const [notice, setNotice] = useState('');
 
@@ -81,6 +86,7 @@ export function SettingsDialog({
   }, [hasDirty]);
 
   const handleTranslationDirty = useCallback((state: TranslationDirtyState) => {
+    setTranslationSaving(state.saving);
     setDirtySections(previous => (
       previous.translation === state.translation && previous.api === state.api
         ? previous
@@ -97,11 +103,13 @@ export function SettingsDialog({
   }, []);
 
   function requestClose() {
+    if (translationSaving) return;
     if (hasDirty) setPendingAction({ type: 'close' });
     else onClose();
   }
 
   function requestSection(target: SettingsSection) {
+    if (translationSaving) return;
     if (target === section || (isChatGroup(section) && isChatGroup(target))) {
       setPendingAction(null);
       return;
@@ -154,7 +162,7 @@ export function SettingsDialog({
   return <dialog ref={dialog} className="settings-dialog" aria-labelledby="settings-title" onCancel={event => { event.preventDefault(); requestClose(); }}>
     <header className="settings-title">
       <h1 id="settings-title">设置</h1>
-      <button type="button" autoFocus aria-label="关闭设置" title="关闭设置" onClick={requestClose}><Dismiss20Regular /></button>
+      <button type="button" autoFocus aria-label="关闭设置" title="关闭设置" disabled={translationSaving} onClick={requestClose}><Dismiss20Regular /></button>
     </header>
     {open && <div className="settings-body">
       <nav className="settings-nav" aria-label="设置分类">
@@ -163,6 +171,7 @@ export function SettingsDialog({
             type="button"
             key={category.id}
             aria-pressed={section === category.id || (chatSection && category.id === 'chat')}
+            disabled={translationSaving}
             onClick={() => requestSection(category.id)}
           >
             {category.icon}{category.label}
@@ -179,13 +188,27 @@ export function SettingsDialog({
               <option value="dark">深色</option>
             </select>
           </label>
-          <fieldset className="accent-picker"><legend>主题色</legend>
+          <fieldset className="appearance-picker"><legend>底色</legend>
+            {(Object.keys(PALETTES) as Palette[]).map(value => <label key={value}>
+              <input type="radio" name="palette" checked={palette === value} onChange={() => onPalette(value)} />
+              <span className="palette-preview" data-palette={value} aria-hidden="true"><i /><i /><i /></span>
+              {PALETTES[value]}
+            </label>)}
+          </fieldset>
+          <fieldset className="accent-picker"><legend>强调色</legend>
             {(Object.keys(ACCENTS) as Accent[]).map(color => (
               <label key={color}>
                 <input type="radio" name="accent" checked={accent === color} onChange={() => onAccent(color)} />
                 <span className="accent-swatch" data-accent={color} aria-hidden="true" />{ACCENTS[color]}
               </label>
             ))}
+          </fieldset>
+          <fieldset className="appearance-picker"><legend>界面密度</legend>
+            {(Object.keys(DENSITIES) as Density[]).map(value => <label key={value}>
+              <input type="radio" name="density" checked={density === value} onChange={() => onDensity(value)} />
+              <span className="density-preview" data-preview-density={value} aria-hidden="true"><i /><i /></span>
+              {DENSITIES[value]}
+            </label>)}
           </fieldset>
           <div className="compact-fields">
             <label className="field">界面字号
@@ -222,6 +245,8 @@ export function SettingsDialog({
             section={section === 'api' ? 'api' : 'translation'}
             automatic={automatic}
             onAutomatic={onAutomatic}
+            showMetadata={preferences.showMetadata}
+            showOriginal={preferences.showOriginal}
             onDirtyChange={handleTranslationDirty}
           />
         </div>

@@ -101,9 +101,9 @@ export function createAnnotationWorkspace(app, post, getPdf, onChange) {
     clearTimeout(renderTimer);
     renderTimer = setTimeout(() => void publish().catch(error => post({ type: 'error', message: error.message })), 30);
   }
-  function show() {
+  function show(reveal = true) {
     listening = true;
-    post({ type: 'annotations-open' });
+    if (reveal) post({ type: 'annotations-open' });
     schedule();
   }
   function begin({ pageIndex, anchor, editor, imported, readOnly = false }) {

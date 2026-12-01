@@ -6,7 +6,8 @@ const FORBIDDEN_ENDPOINT_SUFFIXES: [&str; 3] = ["/chat/completions", "/responses
 
 /// 规范化 OpenAI 兼容服务的 Base URL，并拒绝控制字符、占位符及完整端点路径。
 pub fn normalize_base_url(raw: &str) -> Result<url::Url, String> {
-    if raw.trim_matches(' ').chars().any(char::is_control) || raw.contains("{WorkspaceId}") {
+    if raw.trim_matches(' ').chars().any(char::is_control) || raw.contains(['{', '}']) ||
+        raw.to_ascii_lowercase().contains("%7bworkspaceid%7d") {
         return Err("请填写 Base URL，例如 https://api.example.com/v1，而不是含占位符或非法字符的地址。".into());
     }
     let url = http::service_base_url(raw)?;
@@ -35,6 +36,9 @@ pub fn auth_header(auth: &str, secret: Option<&Secret>) -> Result<Option<String>
     let prefix = match auth {
         "api-key" => "api-key: ",
         "anthropic" => "anthropic-version: 2023-06-01\r\nx-api-key: ",
+        "google-key" => "x-goog-api-key: ",
+        "azure-key" => "Ocp-Apim-Subscription-Key: ",
+        "deepl-key" => "Authorization: DeepL-Auth-Key ",
         _ => "Authorization: Bearer ",
     };
     Ok(Some(format!("{prefix}{key}\r\n")))

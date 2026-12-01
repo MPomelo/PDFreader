@@ -1,11 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { shortcutTabId } from '../reader/tabs';
 import type { TextEditor } from '../text/TextPane';
-
-export function dismissToolbarMenus() {
-  document.querySelectorAll('.toolbar-menu[open]').forEach(menu => menu.removeAttribute('open'));
-  document.querySelectorAll<HTMLElement>('.new-document-menu:popover-open').forEach(menu => menu.hidePopover());
-}
+import { dismissTopCommandMenu } from './CommandMenu';
 
 export type GlobalShortcutsOptions = {
   isModalOpen: () => boolean;
@@ -33,11 +29,14 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       const api = latest.current;
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
-        dismissToolbarMenus();
+        if (dismissTopCommandMenu()) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
         api.onDismissLinkPreview(api.getActiveId());
       }
-      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'F6' && !api.isModalOpen() && !api.isExclusive()) {
         event.preventDefault();
         api.onCycleColumns(event.shiftKey);
@@ -87,17 +86,11 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
       }
     };
 
-    const dismissMenus = (event: PointerEvent) => {
-      if (!(event.target as Element).closest('.toolbar-menu')) dismissToolbarMenus();
-    };
-
     window.addEventListener('keydown', keydown, true);
     window.addEventListener('beforeunload', beforeUnload);
-    document.addEventListener('pointerdown', dismissMenus);
     return () => {
       window.removeEventListener('keydown', keydown, true);
       window.removeEventListener('beforeunload', beforeUnload);
-      document.removeEventListener('pointerdown', dismissMenus);
     };
   }, []);
 }

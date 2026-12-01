@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  api, RequestGate, StreamAccumulator, selectionIdentity,
+  api, isMachineTranslation, profileIsReady, RequestGate, StreamAccumulator, selectionIdentity, translationTarget,
   type ApiConfig, type ApiResult, type DisplayResult, type SecretStatus,
 } from './client';
 import { APP_EVENTS, onAppEvent } from '../local/events';
 import type { ReaderState } from '../reader/ReaderAdapter';
-import { TranslationOutput } from './TranslationOutput';
+import { TranslationOutput, type ResultExpansion } from './TranslationOutput';
 import { repository, cacheKey } from '../local/repository';
+import { Disclosure } from '../ui/Disclosure';
+import { WebTranslationMenu, copyAndOpenTranslator } from './WebTranslationMenu';
+import type { WebTranslator } from './presets';
 
 export type RememberedSelection = {
   documentId: string;
@@ -21,6 +24,7 @@ export type TranslationSnapshot = {
   result: DisplayResult | null;
   selection: RememberedSelection | null;
   lastAutomatic: string;
+  expansion?: ResultExpansion;
 };
 
 export type TranslationExcerpt = { text: string; page: number };
@@ -61,21 +65,29 @@ export function TranslationView({
   const [result, setResult] = useState<DisplayResult | null>(() => getSnapshot(sourceId)?.result ?? null);
   const [live, setLive] = useState<DisplayResult | null>(null);
   const [savedSelection, setSavedSelection] = useState<RememberedSelection | null>(() => getSnapshot(sourceId)?.selection ?? null);
+  const [resultExpansion, setResultExpansion] = useState<{ requestId: string; value: ResultExpansion } | null>(() => {
+    const snapshot = getSnapshot(sourceId);
+    return snapshot?.result && snapshot.expansion ? { requestId: snapshot.result.response.requestId, value: snapshot.expansion } : null;
+  });
 
   const latestResult = useRef<DisplayResult | null>(result);
   const latestLive = useRef<DisplayResult | null>(null);
   const latestSelection = useRef<RememberedSelection | null>(savedSelection);
+  const latestExpansion = useRef(resultExpansion);
   const lastAutomatic = useRef(getSnapshot(sourceId)?.lastAutomatic ?? '');
   const activeSourceId = useRef(sourceId);
   const snapshotCallbacks = useRef({ getSnapshot, onSnapshotChange, isSignalConsumed, onSignalConsumed });
   const gate = useRef(new RequestGate(api.cancel));
   const runLock = useRef(false);
   const statusRevision = useRef(0);
+  const configRevision = useRef(0);
   const settingsRef = useRef('');
   const runRef = useRef<(retry?: DisplayResult, excerpt?: TranslationExcerpt) => Promise<void>>(async () => {});
 
   const currentConfig = config ? JSON.stringify(config) : '';
   const profile = config?.profiles.find(item => item.id === config.activeId);
+  const machine = isMachineTranslation(profile);
+  const canTranslate = profileIsReady(profile) && (profile?.auth === 'none' || status.available);
   const documentId = reader?.documentId || '';
 
   // 纯派生当前有效选区：优先使用实时选区，点击侧栏按钮导致选区折叠时回退到该文档上次选区
@@ -100,11 +112,7 @@ export function TranslationView({
   function updateResult(value: DisplayResult | null, targetSourceId = activeSourceId.current) {
     latestResult.current = value;
     setResult(value);
-    snapshotCallbacks.current.onSnapshotChange(targetSourceId, {
-      result: value,
-      selection: latestSelection.current,
-      lastAutomatic: lastAutomatic.current,
-    });
+    saveSnapshotFor(targetSourceId, value);
   }
 
   function updateLive(value: DisplayResult | null) {
@@ -115,10 +123,12 @@ export function TranslationView({
   function saveSnapshotFor(targetSourceId: string, overrideResult?: DisplayResult | null) {
     const fallback = latestResult.current ?? (latestLive.current && latestLive.current.outcome !== 'streaming' ? latestLive.current : null);
     const persisted = overrideResult !== undefined ? overrideResult : fallback;
+    const expansion = latestExpansion.current;
     snapshotCallbacks.current.onSnapshotChange(targetSourceId, {
       result: persisted,
       selection: latestSelection.current,
       lastAutomatic: lastAutomatic.current,
+      expansion: persisted && expansion?.requestId === persisted.response.requestId ? expansion.value : undefined,
     });
   }
 
@@ -166,22 +176,25 @@ export function TranslationView({
     latestResult.current = next?.result ?? null;
     latestLive.current = null;
     latestSelection.current = next?.selection ?? null;
+    latestExpansion.current = next?.result && next.expansion ? { requestId: next.result.response.requestId, value: next.expansion } : null;
     lastAutomatic.current = next?.lastAutomatic ?? '';
     setResult(next?.result ?? null);
     setLive(null);
     setSavedSelection(next?.selection ?? null);
+    setResultExpansion(latestExpansion.current);
     setBusy('');
     setError('');
     setNotice('');
   }, [sourceId]);
 
   async function load() {
+    const revision = ++configRevision.current;
     try {
       setLoadError('');
       const loaded = await api.load();
-      setConfig(loaded);
+      if (revision === configRevision.current) setConfig(loaded);
     } catch {
-      setLoadError('无法读取 API 设置。请检查配置文件，原设置不会被覆盖。');
+      if (revision === configRevision.current) setLoadError('无法读取 API 设置。请检查配置文件，原设置不会被覆盖。');
     }
   }
 
@@ -190,6 +203,7 @@ export function TranslationView({
     const refresh = () => {
       gate.current.invalidate();
       runLock.current = false;
+      setConfig(null);
       setBusy('');
       if (latestLive.current?.outcome === 'streaming') {
         const cancelled = { ...latestLive.current, outcome: 'cancelled' as const };
@@ -207,6 +221,7 @@ export function TranslationView({
       gate.current.invalidate();
       runLock.current = false;
       ++statusRevision.current;
+      ++configRevision.current;
     };
   }, []);
 
@@ -226,6 +241,17 @@ export function TranslationView({
     } catch {
       setError('复制失败，请选择源码后手动复制。');
     }
+  }
+
+  async function openWebTranslator(service: WebTranslator) {
+    const selection = context.current.text;
+    if (!selection.trim() || disabled || sourceClosed) return;
+    setError('');
+    setNotice('');
+    try {
+      await copyAndOpenTranslator(selection, service);
+      setNotice('选区已复制，请在翻译网页粘贴。');
+    } catch (reason) { setError(String(reason)); }
   }
 
   function cancel() {
@@ -270,8 +296,8 @@ export function TranslationView({
       page: retry?.page || source.selectedPage,
       test: false,
       service: profile.name,
-      domain: config.prompt,
-      language: config.targetLanguage,
+      domain: machine ? '' : config.prompt,
+      language: translationTarget(config, profile),
     };
     const request = { requestId: id, documentId: source.documentId, profileId: profile.id, kind: 'translate' as const, text: source.text };
     try {
@@ -287,7 +313,7 @@ export function TranslationView({
           return;
         }
       }
-      if (config.streaming !== false) {
+      if (!machine && config.streaming !== false) {
         const accumulator = new StreamAccumulator();
         updateLive({
           ...metadata,
@@ -316,9 +342,9 @@ export function TranslationView({
               saveSnapshotFor(source.sourceId, failed);
             }
           }
-        });
+        }, profile);
       } else {
-        response = await api.request(request);
+        response = await api.request(request, profile);
       }
       if (!gate.current.accepts(generation, id) || settingsRef.current !== configSnapshot
         || context.current.documentId !== source.documentId || response.requestId !== id || response.documentId !== source.documentId) return;
@@ -379,7 +405,7 @@ export function TranslationView({
   }, [disabled, active]);
 
   useEffect(() => {
-    if (!active || !automatic || !api.desktop() || !config || !profile || disabled || !selectionKey || !profile.model.trim() || (profile.auth !== 'none' && !status.available)) return;
+    if (!active || !automatic || !api.desktop() || !config || !profile || disabled || !selectionKey || !canTranslate) return;
     const signature = JSON.stringify([documentId, selectionKey, currentConfig]);
     if (signature === lastAutomatic.current) return;
     const timer = setTimeout(() => {
@@ -390,7 +416,7 @@ export function TranslationView({
       }
     }, 700);
     return () => clearTimeout(timer);
-  }, [active, automatic, documentId, selectionKey, currentConfig, disabled, status.available, busy]);
+  }, [active, automatic, documentId, selectionKey, currentConfig, disabled, canTranslate, busy]);
 
   const displayed = result || live;
 
@@ -405,9 +431,10 @@ export function TranslationView({
         original: displayed.original,
         originalRaw: displayed.originalRaw,
         markdown: displayed.response.text,
+        outputFormat: displayed.response.outputFormat,
         model: displayed.response.model,
         service: displayed.service,
-        domain: displayed.domain || config.prompt,
+        domain: displayed.domain ?? config.prompt,
         language: displayed.language || config.targetLanguage,
         time: new Date().toISOString(),
       });
@@ -418,37 +445,46 @@ export function TranslationView({
   }
 
   return <aside className="translation" aria-label="翻译面板">
+    {!!text && <div className="panel-actions translation-web-tools">
+      <WebTranslationMenu disabled={disabled || sourceClosed} onOpen={service => void openWebTranslator(service)} />
+    </div>}
     {loadError ? <p className="panel-error" role="alert">{loadError}</p>
       : !api.desktop() ? <p className="hint">在桌面版设置中配置翻译服务。</p>
-      : !config || !profile ? <p className="hint">正在读取设置…</p>
+      : !config ? <p className="hint">正在读取设置…</p>
+      : !profile ? <div><p className="hint">尚未选择应用内翻译服务。</p><button type="button" onClick={onSettings}>配置翻译服务</button></div>
       : <>
         {!displayed && <>
           {text ? <>
-            <details className="selection-preview">
-              <summary>已选 {text.length} 字 · 第 {selectedPage} 页</summary>
+            <Disclosure className="selection-preview" label={`已选 ${text.length} 字 · 第 ${selectedPage} 页`}>
               <p className="selection">{text}</p>
-            </details>
+            </Disclosure>
             <button className="primary translate-primary"
-              disabled={disabled || !!busy || !profile.model.trim() || (profile.auth !== 'none' && !status.available)}
+              disabled={disabled || !!busy || !canTranslate}
               onMouseDown={event => event.preventDefault()}
               onClick={() => void run()}>翻译选区</button>
-            {profile.auth !== 'none' && !status.available && <button className="muted" onClick={onSettings}>配置翻译服务</button>}
+            {!canTranslate && <button className="muted" onClick={onSettings}>配置翻译服务</button>}
           </> : <div className="translation-empty">
             <p>{reader?.pageHasText === false ? '此页暂无可提取文字' : '选择文字，开始翻译'}</p>
             <span>Ctrl + Shift + Enter</span>
           </div>}
         </>}
         {displayed && !!text && displayed.originalRaw !== selectedRaw && <button className="translate-primary"
-          disabled={disabled || !!busy || !profile.model.trim() || (profile.auth !== 'none' && !status.available)}
+          disabled={disabled || !!busy || !canTranslate}
           onMouseDown={event => event.preventDefault()}
           onClick={() => { void run(); }}>翻译当前选区</button>}
         {!!busy && <div className="request-actions"><span role="status">翻译中</span><button onClick={cancel}>取消</button></div>}
-        {displayed && <TranslationOutput result={displayed} copy={value => { void copy(value); }}
-          showMetadata={showMetadata} showOriginal={showOriginal}
-          saveNote={documentKey ? () => { void saveAsNote(); } : undefined}
-          retry={() => { void run(displayed); }}
-          disabled={disabled || !!busy || (profile.auth !== 'none' && !status.available)} />}
       </>}
+    {displayed && <TranslationOutput key={displayed.response.requestId} result={displayed} copy={value => { void copy(value); }}
+      showMetadata={showMetadata} showOriginal={showOriginal}
+      expansion={resultExpansion?.requestId === displayed.response.requestId ? resultExpansion.value : undefined}
+      onExpansionChange={value => {
+        latestExpansion.current = { requestId: displayed.response.requestId, value };
+        setResultExpansion(latestExpansion.current);
+        saveSnapshotFor(sourceId);
+      }}
+      saveNote={documentKey && config ? () => { void saveAsNote(); } : undefined}
+      retry={() => { void run(displayed); }}
+      disabled={disabled || !!busy || !canTranslate} />}
     {error && <p className="panel-error" role="alert">{error}</p>}
     {notice && <p className="translation-notice" role="status">{notice}</p>}
   </aside>;

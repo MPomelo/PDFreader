@@ -1,4 +1,5 @@
 use crate::http;
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -105,26 +106,15 @@ impl Updates {
     }
 }
 
-fn version(value: &str) -> Option<[u32; 3]> {
-    let mut parts = value.split('.');
-    let mut result = [0; 3];
-    for number in &mut result {
-        let part = parts.next()?;
-        if !part.bytes().all(|byte| byte.is_ascii_digit()) || (part.len() > 1 && part.starts_with('0')) {
-            return None;
-        }
-        *number = part.parse().ok()?;
-    }
-    parts.next().is_none().then_some(result)
-}
-
-fn choose_release(mut releases: Vec<Release>, current: &str, include_prerelease: bool) -> Result<Option<Candidate>, String> {
-    let current = version(current).ok_or("当前版本号无法用于更新。")?;
-    let newest = releases.drain(..).filter_map(|release| {
-        let number = version(release.tag_name.strip_prefix('v')?)?;
-        (!release.draft && (include_prerelease || !release.prerelease) && number > current).then_some((number, release))
-    }).max_by_key(|(number, _)| *number);
-    let Some((_, release)) = newest else { return Ok(None); };
+fn choose_release(releases: Vec<Release>, current: &str, include_prerelease: bool) -> Result<Option<Candidate>, String> {
+    let current = Version::parse(current).map_err(|_| "当前版本号无法用于更新。")?;
+    let newest = releases.into_iter().filter_map(|release| {
+        let number = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
+        let prerelease = release.prerelease || !number.pre.is_empty();
+        (!release.draft && (include_prerelease || !prerelease) && number.cmp_precedence(&current).is_gt())
+            .then_some((number, prerelease, release))
+    }).max_by(|(left, _, _), (right, _, _)| left.cmp_precedence(right));
+    let Some((_, prerelease, release)) = newest else { return Ok(None); };
     let release_version = &release.tag_name[1..];
     let name = format!("PDFreader_{release_version}_x64-setup.exe");
     let url = format!("https://github.com/{REPO}/releases/download/{}/{name}", release.tag_name);
@@ -135,7 +125,7 @@ fn choose_release(mut releases: Vec<Release>, current: &str, include_prerelease:
         .filter(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
     else { return Err("安装包缺少有效的 SHA-256 校验值。".into()); };
     Ok(Some(Candidate {
-        info: UpdateInfo { version: release_version.into(), prerelease: release.prerelease, size: asset.size },
+        info: UpdateInfo { version: release_version.into(), prerelease, size: asset.size },
         url: Url::parse(&url).map_err(|_| "安装包地址无效。")?,
         hash: hash.to_ascii_lowercase(),
     }))
@@ -328,7 +318,22 @@ mod tests {
         assert_eq!(choose_release(releases(), "2.2.2", true).unwrap().unwrap().info.version, "2.2.10");
         assert_eq!(choose_release(releases(), "2.2.2", false).unwrap().unwrap().info.version, "2.2.9");
         assert!(choose_release(releases(), "2.2.10", true).unwrap().is_none());
-        assert!(version("2.2.03").is_none());
+        assert!(Version::parse("2.2.03").is_err());
+    }
+
+    #[test]
+    fn upgrades_prereleases_in_order_and_offers_the_final_version() {
+        let previews = || vec![release("v2.2.6", false, false), release("v2.2.7-rc01", true, false),
+            release("v2.2.7-rc02", false, false), release("v2.2.7-rc03", true, true)];
+        let next = choose_release(previews(), "2.2.7-rc01", true).unwrap().unwrap();
+        assert_eq!(next.info.version, "2.2.7-rc02");
+        assert!(next.info.prerelease);
+        assert!(choose_release(previews(), "2.2.6", false).unwrap().is_none());
+        assert!(choose_release(previews(), "2.2.7-rc02", true).unwrap().is_none());
+        let final_version = choose_release(vec![release("v2.2.7", false, false)], "2.2.7-rc02", false).unwrap().unwrap();
+        assert_eq!(final_version.info.version, "2.2.7");
+        assert!(!final_version.info.prerelease);
+        assert!(choose_release(vec![release("v2.2.7+other", false, false)], "2.2.7", false).unwrap().is_none());
     }
 
     #[test]

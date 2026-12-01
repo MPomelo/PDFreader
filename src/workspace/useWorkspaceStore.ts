@@ -2,7 +2,7 @@ import { useRef, useState, type CSSProperties } from 'react';
 import type { PdfTab } from '../reader/DocumentPane';
 import { textDirty, type TextTab } from '../text/document';
 import type { ConversationSummary } from '../chat/model';
-import { columns, columnOf, defaultWorkspace, move, remove, saveWorkspace, select, type Column, type Resource, type Workspace } from './layout';
+import { columns, columnOf, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, move, remove, saveWorkspace, select, SPLITTER_SIZE, type Column, type Resource, type Workspace } from './layout';
 
 export type DocumentTab = PdfTab | TextTab;
 
@@ -74,16 +74,23 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     updateWorkspace(move(workspaceRef.current, id, column, before));
   }
 
-  function collapseColumn(column: Column) {
+  function focusColumnHeader(column: Column) {
+    const id = workspaceRef.current.selected[column];
+    (document.getElementById('document-tab-' + id) ??
+      document.querySelector<HTMLElement>(`.workspace-column[data-column="${column}"] .new-document > button`))?.focus();
+  }
+
+  function collapseColumn(column: Column, restoreFocus = false) {
     const current = workspaceRef.current;
+    if (callbacks.current.isExclusive() || !columns.some(other => other !== column && !current.collapsed[other])) return;
     const next = { ...current, collapsed: { ...current.collapsed, [column]: true } };
     if (maximizedRef.current === column) setMaximized(null);
     updateWorkspace(current.focus === column ? select(next, columns.find(item => !next.collapsed[item]) ?? 'upper') : next);
+    if (restoreFocus) requestAnimationFrame(() => focusColumnHeader(workspaceRef.current.focus));
   }
 
   function resetWorkspace() {
     preserveLayout.current = false;
-    setMaximized(null);
     const defaults = defaultWorkspace();
     updateWorkspace({ ...workspaceRef.current, lowerShare: defaults.lowerShare, rightShare: defaults.rightShare });
   }
@@ -190,8 +197,7 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     const next = visible[(index + (reverse ? visible.length - 1 : 1)) % visible.length];
     if (!next) return;
     focusColumn(next);
-    const id = workspaceRef.current.selected[next];
-    (document.getElementById('document-tab-' + id) ?? document.querySelector<HTMLElement>(`.workspace-column[data-column="${next}"] .new-document > button`))?.focus();
+    focusColumnHeader(next);
   }
 
   const active = tabs.find(tab => tab.id === activeId) || null;
@@ -210,8 +216,8 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     gridTemplateAreas: maximized ? `"${maximized}"` : verticalSplit
       ? horizontalSplit ? '"upper divider-right right" "divider-lower divider-right right" "lower divider-right right"' : '"upper" "divider-lower" "lower"'
       : horizontalSplit ? `"${leftColumn} divider-right right"` : `"${openColumns[0] ?? 'upper'}"`,
-    gridTemplateRows: verticalSplit ? `minmax(88px, ${1 - workspace.lowerShare}fr) 1px minmax(88px, ${workspace.lowerShare}fr)` : 'minmax(0, 1fr)',
-    gridTemplateColumns: horizontalSplit ? `minmax(135px, ${1 - workspace.rightShare}fr) 1px minmax(136px, ${workspace.rightShare}fr)` : 'minmax(0, 1fr)',
+    gridTemplateRows: verticalSplit ? `minmax(${MIN_PANE_HEIGHT}px, ${1 - workspace.lowerShare}fr) ${SPLITTER_SIZE}px minmax(${MIN_PANE_HEIGHT}px, ${workspace.lowerShare}fr)` : 'minmax(0, 1fr)',
+    gridTemplateColumns: horizontalSplit ? `minmax(${MIN_PANE_WIDTH}px, ${1 - workspace.rightShare}fr) ${SPLITTER_SIZE}px minmax(${MIN_PANE_WIDTH}px, ${workspace.rightShare}fr)` : 'minmax(0, 1fr)',
   };
 
   return {

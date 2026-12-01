@@ -1,18 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  api, MATH_TEST_TEXT, RequestGate, StreamAccumulator,
-  type ApiConfig, type ApiResult, type DisplayResult, type Profile, type SecretStatus,
-} from './client';
+import { useEffect, useRef, useState } from 'react';
+import { api, isMachineTranslation, MATH_TEST_TEXT, profileIsReady, RequestGate, translationTarget,
+  type ApiConfig, type ApiKind, type DisplayResult, type Profile, type ProfileCredential, type ProtocolSettings, type SecretStatus, type TranslationLanguage } from './client';
 import { TranslationOutput } from './TranslationOutput';
-import { APP_EVENTS, emitAppEvent, onAppEvent } from '../local/events';
-import { ApiKeyField } from '../ui/ApiKeyField';
+import { TranslationPresetCatalog } from './TranslationPresetCatalog';
+import { newTranslationProfile, profileRoute, profileTestIdentity, PROTOCOL_NAMES, TRANSLATION_PRESETS, type TranslationPreset } from './presets';
+import { Disclosure } from '../ui/Disclosure';
+import { APP_EVENTS, emitAppEvent } from '../local/events';
+import './settings.css';
 
-type TestKind = 'test' | 'math-test' | 'models';
-
-export type TranslationDirtyState = {
-  translation: boolean;
-  api: boolean;
-};
+type TestKind = Exclude<ApiKind, 'translate'>;
+export type TranslationDirtyState = { translation: boolean; api: boolean; saving: boolean };
 
 type Props = {
   section: 'translation' | 'api';
@@ -28,24 +25,28 @@ const prompts = {
   academic: '忠实翻译学术文本，保留公式、引用编号、变量及 Markdown 结构；只输出译文，不补写原文缺失内容。',
   ai: '准确翻译计算机与人工智能论文，注意模型、训练流程、数据集和指标术语；保留数学公式、变量、引用编号，只输出译文。',
 };
+const commonLanguages = [
+  ['zh-Hans', '简体中文'], ['zh-Hant', '繁体中文'], ['en', '英语'], ['ja', '日语'], ['ko', '韩语'],
+  ['fr', '法语'], ['de', '德语'], ['es', '西班牙语'], ['pt', '葡萄牙语'], ['it', '意大利语'],
+  ['ru', '俄语'], ['ar', '阿拉伯语'],
+];
+let verifiedThisSession: Record<string, string> = {};
 
-function translationPrefSlice(value: ApiConfig) {
-  return {
-    targetLanguage: value.targetLanguage,
-    prompt: value.prompt,
-    glossary: value.glossary,
-    streaming: value.streaming !== false,
-    answerStyle: value.answerStyle || 'concise',
-  };
+function translationPreferences(config: ApiConfig) {
+  const { targetLanguage, prompt, glossary, streaming, answerStyle, timeoutSeconds, maxTokens } = config;
+  return { targetLanguage, prompt, glossary, streaming: streaming !== false, answerStyle: answerStyle || 'concise', timeoutSeconds, maxTokens };
 }
 
-function apiConfigSlice(value: ApiConfig) {
-  return {
-    activeId: value.activeId,
-    profiles: value.profiles,
-    timeoutSeconds: value.timeoutSeconds,
-    maxTokens: value.maxTokens,
-  };
+function serviceSettings(config: ApiConfig) {
+  return { activeId: config.activeId, profiles: config.profiles };
+}
+
+function activeProfile(config: ApiConfig) {
+  return config.profiles.find(item => item.id === config.activeId);
+}
+
+function activeSettings(config: ApiConfig) {
+  return JSON.stringify([activeProfile(config), translationPreferences(config)]);
 }
 
 export function TranslationSettings({
@@ -53,346 +54,436 @@ export function TranslationSettings({
 }: Props) {
   const [config, setConfig] = useState<ApiConfig | null>(null);
   const [savedConfig, setSavedConfig] = useState<ApiConfig | null>(null);
+  const [editingId, setEditingId] = useState('');
+  const [catalog, setCatalog] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [status, setStatus] = useState<SecretStatus>({ available: false, mode: 'missing' });
+  const [statuses, setStatuses] = useState<Record<string, SecretStatus>>({});
+  const [verified, setVerified] = useState(() => verifiedThisSession);
+  const [pendingProof, setPendingProof] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState<TestKind | ''>('');
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<DisplayResult | null>(null);
-  const [live, setLive] = useState<DisplayResult | null>(null);
-  const latestLive = useRef<DisplayResult | null>(null);
   const [models, setModels] = useState<string[]>([]);
+  const [languages, setLanguages] = useState<TranslationLanguage[]>([]);
+  const [keyFilled, setKeyFilled] = useState(false);
+  const [sessionOnly, setSessionOnly] = useState(false);
+  const [credentialRevision, setCredentialRevision] = useState(0);
+  const [ollamaModelsRoute, setOllamaModelsRoute] = useState('');
+  const keyInput = useRef<HTMLInputElement>(null);
   const gate = useRef(new RequestGate(api.cancel));
-  const runLock = useRef(false);
-  const statusRevision = useRef(0);
-  const settingsRef = useRef('');
+  const mounted = useRef(false);
 
-  const currentConfig = config ? JSON.stringify(config) : '';
-  const saved = savedConfig ? JSON.stringify(savedConfig) : '';
-  const translationDirty = !!config && !!savedConfig
-    && JSON.stringify(translationPrefSlice(config)) !== JSON.stringify(translationPrefSlice(savedConfig));
-  const apiDirty = !!config && !!savedConfig
-    && JSON.stringify(apiConfigSlice(config)) !== JSON.stringify(apiConfigSlice(savedConfig));
+  const profile = config?.profiles.find(item => item.id === editingId);
+  const savedProfile = savedConfig?.profiles.find(item => item.id === editingId);
+  const route = profile ? profileRoute(profile) : '';
+  const savedRoute = savedProfile ? profileRoute(savedProfile) : '';
+  const pendingCredential = !!profile && profile.auth !== 'none' && keyFilled;
+  const translationDirty = !!config && !!savedConfig && JSON.stringify(translationPreferences(config)) !== JSON.stringify(translationPreferences(savedConfig));
+  const apiDirty = !!config && !!savedConfig && (JSON.stringify(serviceSettings(config)) !== JSON.stringify(serviceSettings(savedConfig)) || pendingCredential);
   const dirty = translationDirty || apiDirty;
-  const profile = config?.profiles.find(item => item.id === config.activeId);
-
-  useLayoutEffect(() => { settingsRef.current = currentConfig; });
+  const status = statuses[route];
+  const canReuseKey = route === savedRoute && !!status?.available;
+  const canConnect = !!profile?.baseUrl.trim() && (profile.auth === 'none' || canReuseKey || pendingCredential);
+  const isOllama = profile?.presetId === 'ollama-local';
+  const specialized = profile?.specialized;
+  const machine = isMachineTranslation(profile);
+  const libre = specialized?.protocol === 'libretranslate';
+  const disabledTest = !canConnect || !profileIsReady(profile) || !!busy;
+  const preset = TRANSLATION_PRESETS.find(item => item.id === (profile?.presetId || profile?.provider));
+  const machineActive = isMachineTranslation(savedConfig ? activeProfile(savedConfig) : undefined);
 
   useEffect(() => {
-    onDirtyChange?.({ translation: translationDirty, api: apiDirty });
-  }, [translationDirty, apiDirty, onDirtyChange]);
-
-  useEffect(() => () => {
-    onDirtyChange?.({ translation: false, api: false });
-  }, [onDirtyChange]);
-
-  function updateLive(value: DisplayResult | null) {
-    latestLive.current = value;
-    setLive(value);
-  }
+    onDirtyChange?.({ translation: translationDirty, api: apiDirty, saving });
+  }, [translationDirty, apiDirty, saving, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.({ translation: false, api: false, saving: false }), [onDirtyChange]);
+  useEffect(() => { verifiedThisSession = verified; }, [verified]);
 
   async function load() {
+    setLoadError('');
     try {
-      setLoadError('');
       const loaded = await api.load();
+      if (!mounted.current) return;
       setConfig(loaded);
       setSavedConfig(loaded);
+      setEditingId(loaded.activeId || loaded.profiles[0]?.id || '');
     } catch {
-      setLoadError('无法读取 API 设置。请检查配置文件，原设置不会被覆盖。');
+      if (mounted.current) setLoadError('无法读取 API 设置。请检查配置文件，原设置不会被覆盖。');
     }
   }
 
   useEffect(() => {
+    mounted.current = true;
     if (api.desktop()) void load();
-    const refresh = () => {
-      gate.current.invalidate();
-      runLock.current = false;
-      setBusy('');
-      if (latestLive.current?.outcome === 'streaming') {
-        updateLive({ ...latestLive.current, outcome: 'cancelled' });
-      }
-      void load();
-    };
-    const stopListening = onAppEvent(APP_EVENTS.apiSettingsChanged, refresh);
     return () => {
-      stopListening();
+      mounted.current = false;
       gate.current.invalidate();
-      ++statusRevision.current;
     };
   }, []);
 
   useEffect(() => {
-    setModels([]);
-    setStatus({ mode: 'missing', available: false });
-    const revision = ++statusRevision.current;
-    if (!profile || dirty || !api.desktop()) return;
-    void api.status(profile.id)
-      .then(value => { if (statusRevision.current === revision) setStatus(value); })
-      .catch(() => { if (statusRevision.current === revision) setStatus({ mode: 'unavailable', available: false }); });
-  }, [saved, currentConfig]);
+    if (!savedConfig) return;
+    let live = true;
+    const authenticated = savedConfig.profiles.filter(item => item.auth !== 'none');
+    void Promise.all(authenticated.map(async item => {
+      const value = await api.status(item.id).catch((): SecretStatus => ({ available: false, mode: 'unavailable' }));
+      return [profileRoute(item), value] as const;
+    })).then(values => { if (live) setStatuses(Object.fromEntries(values)); });
+    return () => { live = false; };
+  }, [savedConfig, credentialRevision]);
+
+  function cancelTest() {
+    gate.current.invalidate();
+    setBusy('');
+  }
+
+  function clearCredential() {
+    if (keyInput.current) keyInput.current.value = '';
+    setKeyFilled(false);
+    setSessionOnly(false);
+    setPendingProof('');
+  }
 
   function edit(next: ApiConfig) {
-    gate.current.invalidate();
-    runLock.current = false;
-    setBusy('');
+    cancelTest();
     setResult(null);
-    updateLive(null);
+    setConfirmDelete(false);
     setError('');
     setNotice('');
     setConfig(next);
   }
 
-  function editProfile(patch: Partial<Profile>) {
-    if (config && profile) {
-      edit({ ...config, profiles: config.profiles.map(item => item.id === profile.id ? { ...item, ...patch } : item) });
-    }
+  function selectProfile(id: string) {
+    cancelTest();
+    clearCredential();
+    setConfirmDelete(false);
+    setEditingId(id);
+    setResult(null);
+    setModels([]);
+    setLanguages([]);
+    setOllamaModelsRoute('');
+    setError('');
+    setNotice('');
   }
 
-  function preferences(patch: Partial<ApiConfig>) {
+  function editProfile(patch: Partial<Profile>) {
+    if (!config || !profile) return;
+    const nextProfile = { ...profile, ...patch };
+    if (profileRoute(nextProfile) !== route) {
+      clearCredential();
+      setModels([]);
+      setLanguages([]);
+      setOllamaModelsRoute('');
+    }
+    setPendingProof('');
+    edit({ ...config, profiles: config.profiles.map(item => item.id === editingId ? nextProfile : item) });
+  }
+
+  function editProtocol(patch: Partial<ProtocolSettings>) {
+    if (specialized) editProfile({ specialized: { ...specialized, ...patch } });
+  }
+
+  function editPreference(patch: Partial<ApiConfig>) {
     if (config) edit({ ...config, ...patch });
   }
 
-  async function save() {
-    if (!config) return;
+  function add(preset: TranslationPreset) {
+    if (!config || config.profiles.length >= 12) return;
+    const added = newTranslationProfile(preset);
+    if (!added) return;
+    selectProfile(added.id);
+    setCatalog(false);
+    edit({ ...config, profiles: [...config.profiles, added] });
+  }
+
+  function discardServiceDraft() {
+    if (!config || !savedConfig) return;
+    edit({ ...config, ...serviceSettings(savedConfig) });
+    selectProfile(savedProfile?.id || savedConfig.activeId || savedConfig.profiles[0]?.id || '');
+  }
+
+  async function save(next: ApiConfig, message: string, credential?: ProfileCredential) {
+    if (!savedConfig || saving || busy) return;
     setSaving(true);
     setError('');
     setNotice('');
+    const proof = pendingProof;
+    const before = activeProfile(savedConfig);
+    const after = activeProfile(next);
+    const routeChanged = before && after ? profileTestIdentity(before) !== profileTestIdentity(after) : before !== after;
+    const activeCredential = credential && credential.profileId === next.activeId;
     try {
-      await api.save(config);
-      setSavedConfig(config);
-      setNotice('设置已保存。');
-      emitAppEvent(APP_EVENTS.apiSettingsChanged);
-    } catch (error) {
-      setError(String(error));
+      const warning = await api.save(next, credential);
+      if (!mounted.current) return;
+      setSavedConfig(next);
+      setConfig(next);
+      clearCredential();
+      setConfirmDelete(false);
+      if (credential && profile) {
+        const identity = profileTestIdentity(profile);
+        setVerified(previous => ({ ...previous, [profile.id]: !warning && proof === identity ? identity : '' }));
+        setStatuses(previous => ({ ...previous, [profileRoute(profile)]: { available: false, mode: 'missing' } }));
+      }
+      if (!next.profiles.some(item => item.id === editingId)) {
+        setVerified(previous => Object.fromEntries(next.profiles.map(item => [item.id, previous[item.id] || ''])));
+        selectProfile(next.activeId || next.profiles[0]?.id || '');
+      }
+      if (warning) setError(warning);
+      else setNotice(message);
+      if (routeChanged || activeCredential) onAutomatic(false);
+      if (activeSettings(savedConfig) !== activeSettings(next) || activeCredential) emitAppEvent(APP_EVENTS.apiSettingsChanged);
+    } catch (reason) {
+      if (mounted.current) setError(String(reason));
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   }
 
-  async function saveKey(keyValue: string, sessionOnly: boolean) {
-    if (!profile || dirty) return;
-    gate.current.invalidate();
-    runLock.current = false;
-    setBusy('');
-    setSaving(true);
-    setError('');
-    setNotice('');
-    try {
-      setStatus(await api.saveKey(profile.id, keyValue, sessionOnly));
-      setNotice(sessionOnly ? '本次输入的密钥只在当前会话内使用；此前安全保存的密钥不变。' : '密钥已保存在 Windows 凭据管理器。');
-    } catch (error) {
-      setError(String(error));
-    } finally {
-      setSaving(false);
-      emitAppEvent(APP_EVENTS.apiSettingsChanged);
-    }
+  function saveDraft() {
+    if (!config || !dirty) return;
+    const key = pendingCredential ? keyInput.current?.value.trim() : '';
+    const credential = key && profile ? { profileId: profile.id, key, sessionOnly } : undefined;
+    void save(config, '设置已保存。', credential);
   }
 
   async function deleteKey() {
-    if (!profile || dirty) return;
-    gate.current.invalidate();
-    runLock.current = false;
-    setBusy('');
+    if (!profile || !savedProfile || route !== savedRoute || apiDirty || busy || saving) return;
     setSaving(true);
     setError('');
+    setNotice('');
     try {
-      setStatus(await api.deleteKey(profile.id));
-      setNotice('此配置与地址对应的密钥已删除。');
-    } catch (error) {
-      setError(String(error));
-      setStatus(await api.status(profile.id).catch(() => ({ available: false, mode: 'unavailable' as const })));
+      await api.deleteKey(profile.id, profile);
+      if (mounted.current) setNotice('此配置对应的密钥已删除。');
+    } catch (reason) {
+      if (mounted.current) setError(String(reason));
     } finally {
-      setSaving(false);
-      emitAppEvent(APP_EVENTS.apiSettingsChanged);
+      if (mounted.current) {
+        setVerified(previous => ({ ...previous, [profile.id]: '' }));
+        setCredentialRevision(value => value + 1);
+        setSaving(false);
+        if (profile.id === savedConfig?.activeId) {
+          onAutomatic(false);
+          emitAppEvent(APP_EVENTS.apiSettingsChanged);
+        }
+      }
     }
-  }
-
-  async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice('已复制。');
-    } catch {
-      setError('复制失败，请选择源码后手动复制。');
-    }
-  }
-
-  function cancel() {
-    gate.current.invalidate();
-    runLock.current = false;
-    setBusy('');
-    setNotice('已取消请求，保留的内容尚未完成。');
-    if (latestLive.current) updateLive({ ...latestLive.current, outcome: 'cancelled' });
   }
 
   async function run(kind: TestKind) {
-    if (!config || !profile || dirty || runLock.current) return;
-    const configSnapshot = settingsRef.current;
+    const listing = kind === 'languages' || kind === 'models';
+    if (!profile || !savedConfig || busy || saving || (kind === 'languages' ? !profile.baseUrl.trim() : !canConnect) ||
+      !listing && !profileIsReady(profile)) return;
     const id = crypto.randomUUID();
     const generation = gate.current.begin(id);
-    runLock.current = true;
+    const key = profile.auth === 'none' || kind === 'languages' ? '' : keyInput.current?.value.trim();
+    const identity = profileTestIdentity(profile);
     setBusy(kind);
     setError('');
     setNotice('');
-    if (kind !== 'models') {
+    if (!listing) {
       setResult(null);
-      updateLive(null);
+      setPendingProof('');
+      setVerified(previous => ({ ...previous, [profile.id]: '' }));
     }
-    const testKind = kind === 'test' || kind === 'math-test' ? kind : undefined;
-    const testText = kind === 'math-test' ? MATH_TEST_TEXT : 'The sky is blue.';
-    const metadata = {
-      original: testText,
-      originalRaw: testText,
-      page: 0,
-      test: !!testKind,
-      testKind,
-      service: profile.name,
-      domain: config.prompt,
-      language: config.targetLanguage,
-    };
-    const request = { requestId: id, documentId: '', profileId: profile.id, kind, text: '' };
     try {
-      let response: ApiResult;
-      if (kind !== 'models' && config.streaming !== false) {
-        const accumulator = new StreamAccumulator();
-        updateLive({
-          ...metadata,
-          outcome: 'streaming',
-          response: { requestId: id, documentId: '', text: '', reasoning: '', model: profile.model, elapsedMs: 0, usage: null, models: [] },
-        });
-        response = await api.stream(request, chunk => {
-          if (!gate.current.accepts(generation, id) || chunk.requestId !== id || chunk.documentId !== '' || settingsRef.current !== configSnapshot) return;
-          try {
-            if (accumulator.push(chunk)) {
-              updateLive({
-                ...metadata,
-                outcome: 'streaming',
-                response: { requestId: id, documentId: '', text: accumulator.text, reasoning: accumulator.reasoning, model: profile.model, elapsedMs: 0, usage: null, models: [] },
-              });
-            }
-          } catch (error) {
-            gate.current.invalidate();
-            runLock.current = false;
-            setBusy('');
-            setError(String(error));
-            if (latestLive.current) updateLive({ ...latestLive.current, outcome: 'error' });
-          }
-        });
-      } else {
-        response = await api.request(request);
-      }
-      if (!gate.current.accepts(generation, id) || settingsRef.current !== configSnapshot || response.requestId !== id || response.documentId !== '') return;
+      const response = await api.testProfile(profile, kind, id, key || undefined);
+      if (!gate.current.accepts(generation, id) || response.requestId !== id || response.documentId !== '') return;
       if (kind === 'models') {
         setModels(response.models);
-        setNotice(response.models.length ? `已读取 ${response.models.length} 个模型，也可手填。` : '模型列表为空，请手填。');
+        if (isOllama) setOllamaModelsRoute(route);
+        setNotice(response.models.length ? '已读取 ' + response.models.length + ' 个模型。' :
+          isOllama ? '当前没有已下载的本地模型。' : '模型列表为空，请手填模型。');
+      } else if (kind === 'languages') {
+        setLanguages(response.languages || []);
+        setNotice(`已读取 ${response.languages?.length || 0} 种实例语言。`);
       } else {
-        setResult({ response, ...metadata, outcome: 'complete' });
-        updateLive(null);
+        const original = kind === 'math-test' ? MATH_TEST_TEXT : 'The sky is blue.';
+        setResult({ response, original, originalRaw: original, page: 0, test: true, testKind: kind, outcome: 'complete',
+          service: profile.name, language: translationTarget(savedConfig, profile) });
+        if (key) setPendingProof(identity);
+        else setVerified(previous => ({ ...previous, [profile.id]: identity }));
+        setNotice('固定样例测试通过。');
       }
-    } catch (error) {
-      if (gate.current.accepts(generation, id)) {
-        setError(String(error));
-        if (latestLive.current) updateLive({ ...latestLive.current, outcome: 'error' });
-      }
+    } catch (reason) {
+      if (gate.current.accepts(generation, id)) setError(String(reason));
     } finally {
       if (gate.current.accepts(generation, id)) {
         gate.current.finish(generation, id);
-        runLock.current = false;
         setBusy('');
       }
     }
   }
 
-  const displayed = result || live;
+  async function openPreset(value: TranslationPreset) {
+    setError('');
+    try { await api.openLink(value.id); }
+    catch (reason) { if (mounted.current) setError(String(reason)); }
+  }
+
+  async function copy(value: string) {
+    try { await navigator.clipboard.writeText(value); setNotice('已复制。'); }
+    catch { setError('复制失败，请选择源码后手动复制。'); }
+  }
+
+  function serviceStatus(item: Profile) {
+    if (!profileIsReady(item) || item.auth !== 'none' && !statuses[profileRoute(item)]?.available) return '待设置';
+    if (verified[item.id] === profileTestIdentity(item)) return '测试通过';
+    if (item.presetId === 'ollama-local') return '待验证本地模型';
+    return '已配置';
+  }
+
+  if (!api.desktop()) return <p className="hint">桌面版支持服务配置。</p>;
+  if (loadError) return <div><p role="alert">{loadError}</p><button type="button" className="btn-secondary" onClick={() => void load()}>重新读取设置</button></div>;
+  if (!config || !savedConfig) return <p role="status">正在读取设置…</p>;
 
   return <section className="translation-settings">
-    {!api.desktop() ? <p className="hint">桌面版支持服务配置。</p>
-      : loadError ? <><p role="alert">{loadError}</p><button type="button" className="btn-secondary" onClick={() => void load()}>重新读取设置</button></>
-      : !config || !profile ? <p role="status">正在读取设置…</p>
-      : <>
-        {section === 'api' ? <>
-          <h2>翻译配置</h2>
-          <p className="muted">设置选区翻译使用的服务、模型和密钥。</p>
-          <label className="field">服务配置
-            <select aria-label="服务配置" value={config.activeId} disabled={saving} onChange={event => edit({ ...config, activeId: event.target.value })}>
-              {config.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
+    <div hidden={section !== 'api'}>
+      <h2>翻译配置</h2>
+      {catalog ? <TranslationPresetCatalog full={savedConfig.profiles.length >= 12} onSelect={add}
+        onOpen={value => void openPreset(value)} onBack={() => { setCatalog(false); setError(''); }} /> : <>
+        <p>当前服务 <strong>{activeProfile(savedConfig)?.name || '尚未选择'}</strong></p>
+        <button type="button" className="btn-secondary" disabled={apiDirty || saving || !!busy}
+          onClick={() => { setCatalog(true); setError(''); setNotice(''); }}>添加服务</button>
+        <h3>已配置服务</h3>
+        {!savedConfig.profiles.length && <p className="muted">请先添加服务。</p>}
+        <ul className="translation-service-list" aria-label="已配置服务">
+          {savedConfig.profiles.map(item => <li key={item.id}>
+            <button type="button" aria-pressed={item.id === editingId}
+              disabled={saving || !!busy || apiDirty && item.id !== editingId}
+              onClick={() => { if (item.id !== editingId) selectProfile(item.id); }}>
+              {item.name}<span>{serviceStatus(item)}{savedConfig.activeId === item.id ? ' · 当前' : ''}</span>
+            </button>
+          </li>)}
+        </ul>
+        {profile && <>
           <fieldset className="api-settings" disabled={saving}>
+            <legend>{savedProfile ? '编辑服务配置' : '新建服务配置'}</legend>
+            {preset && <p className="muted">{preset.details}</p>}
             <label className="field">配置名称<input value={profile.name} maxLength={80} onChange={event => editProfile({ name: event.target.value })} /></label>
-            <label className="field">Base URL<input type="url" value={profile.baseUrl} onChange={event => editProfile({ baseUrl: event.target.value })} spellCheck={false} /></label>
-            <label className="field">鉴权
+            {specialized && <p className="muted">{PROTOCOL_NAMES[specialized.protocol]}</p>}
+            <label className="field">Base URL<input type="url" readOnly={!!specialized && !libre && specialized.protocol !== 'azure'} value={profile.baseUrl}
+              onChange={event => editProfile({ baseUrl: event.target.value })} spellCheck={false} /></label>
+            {!isOllama && !specialized && <label className="field">鉴权
               <select aria-label="鉴权" value={profile.auth} onChange={event => editProfile({ auth: event.target.value as Profile['auth'] })}>
-                <option value="bearer">Authorization: Bearer</option>
-                <option value="api-key">api-key</option>
-                <option value="none">不使用密钥</option>
+                <option value="bearer">Authorization: Bearer</option><option value="api-key">api-key</option><option value="none">不使用密钥</option>
               </select>
-            </label>
-            <label className="field">模型
-              <input aria-label="模型" list="api-models" value={profile.model} maxLength={256} onChange={event => editProfile({ model: event.target.value })} placeholder="填写服务提供的模型名称" spellCheck={false} />
+            </label>}
+            {libre && <label className="field">鉴权<select aria-label="鉴权" value={profile.auth}
+              onChange={event => editProfile({ auth: event.target.value as Profile['auth'] })}>
+              <option value="none">不使用密钥</option><option value="libre-key">实例 API 密钥</option>
+            </select></label>}
+            {specialized?.protocol === 'azure' && <label className="field">Azure 资源区域<input value={specialized.region || ''}
+              onChange={event => editProtocol({ region: event.target.value })} maxLength={40} placeholder="例如 eastasia，全局资源可留空" spellCheck={false} /></label>}
+            {machine && specialized && <>
+              <div className="compact-fields">
+                <label className="field">源语言<input list="translation-language-codes" value={specialized.sourceLanguage || ''} maxLength={24}
+                  onChange={event => editProtocol({ sourceLanguage: event.target.value })} placeholder="留空自动检测" spellCheck={false} /></label>
+                <label className="field">目标语言<input list="translation-language-codes" value={specialized.targetLanguage || ''} maxLength={24}
+                  onChange={event => editProtocol({ targetLanguage: event.target.value })} placeholder="填写语言代码" spellCheck={false} /></label>
+                <datalist id="translation-language-codes">
+                  {(languages.length ? languages.map(item => [item.code, item.name]) : commonLanguages)
+                    .map(([code, name]) => <option key={code} value={code} label={name} />)}
+                </datalist>
+              </div>
+              {libre && <div className="panel-actions"><button type="button" className="btn-secondary" disabled={!profile.baseUrl.trim() || !!busy}
+                onClick={() => void run('languages')}>读取语言列表</button></div>}
+              <p className="muted">可填写服务支持的语言代码，例如 zh-Hans、zh-Hant 或 en。译文以纯文本显示。</p>
+            </>}
+            {isOllama && <p className="muted">仅回环地址。读取本机模型列表后选择模型。</p>}
+            {!machine && <label className="field">模型
+              {isOllama && ollamaModelsRoute === route ? <select aria-label="模型" value={profile.model} onChange={event => editProfile({ model: event.target.value })}>
+                <option value="">选择已下载的模型</option>
+                {profile.model && !models.includes(profile.model) && <option value={profile.model} disabled>{profile.model}（未列出）</option>}
+                {models.map(id => <option key={id} value={id}>{id}</option>)}
+              </select> : <input aria-label="模型" list="api-models" value={profile.model} disabled={isOllama} maxLength={256}
+                onChange={event => editProfile({ model: event.target.value })} placeholder={isOllama ? '请先读取本机模型' : '选择或填写服务提供的模型名称'} spellCheck={false} />}
               <datalist id="api-models">{models.map(id => <option key={id} value={id} />)}</datalist>
-            </label>
-            <button type="button" className="btn-secondary" disabled={dirty || !!busy || saving || (profile.auth !== 'none' && !status.available)} onClick={() => void run('models')}>读取模型列表</button>
-            <p className="muted">模型列表可选；不支持时直接填写模型。修改地址或鉴权后须重新配置对应密钥。</p>
-            <div className="compact-fields">
-              <label className="field">超时（秒）<input type="number" min={5} max={180} value={config.timeoutSeconds} onChange={event => edit({ ...config, timeoutSeconds: Number(event.target.value) })} /></label>
-              <label className="field">输出 token 上限<input type="number" min={128} max={32768} value={config.maxTokens} onChange={event => edit({ ...config, maxTokens: Number(event.target.value) })} /></label>
-            </div>
-            {profile.auth !== 'none' && <ApiKeyField
-              resetKey={`${profile.id}|${saved}|${currentConfig}`}
-              status={status}
-              missingText="此配置与地址尚未配置密钥。"
-              inputLabel="输入新密钥"
-              inputPlaceholder="留空不会更改已有密钥"
-              saveLabel="保存 / 替换密钥"
-              disabled={dirty || saving}
-              onSave={saveKey}
-              onDelete={deleteKey}
-            />}
+            </label>}
+            {profile.auth !== 'none' && <fieldset className="key-settings">
+              <legend>API 密钥</legend>
+              <p className="muted">{canReuseKey ? status?.mode === 'session' ? '已配置会话密钥。' : '已配置 Windows 凭据。' :
+                status?.mode === 'unavailable' ? 'Windows 凭据管理器不可用。可填写密钥并选择仅本次会话。' :
+                  '此配置与地址尚无可用密钥。可填写密钥后测试，保存设置时提交。'}</p>
+              <label className="field">输入新密钥<input ref={keyInput} type="password" autoComplete="off" spellCheck={false}
+                onChange={event => {
+                  setKeyFilled(!!event.target.value.trim());
+                  setPendingProof('');
+                  setVerified(previous => ({ ...previous, [profile.id]: '' }));
+                  cancelTest();
+                  setResult(null);
+                  setError('');
+                  setNotice('');
+                }} /></label>
+              <label className="checkbox"><input type="checkbox" checked={sessionOnly}
+                onChange={event => setSessionOnly(event.target.checked)} />仅本次会话</label>
+              {canReuseKey && <button type="button" className="btn-danger" disabled={apiDirty || !!busy} onClick={() => void deleteKey()}>删除密钥</button>}
+            </fieldset>}
             <div className="panel-actions">
-              <button type="button" className="btn-secondary" disabled={dirty || !!busy || saving || !profile.model.trim() || (profile.auth !== 'none' && !status.available)} onClick={() => void run('test')}>测试连接（发送固定短句）</button>
-              <button type="button" className="btn-secondary" disabled={dirty || !!busy || saving || !profile.model.trim() || (profile.auth !== 'none' && !status.available)} onClick={() => void run('math-test')}>测试公式（固定样例）</button>
+              {!machine && <button type="button" className="btn-secondary" disabled={!canConnect || !!busy} onClick={() => void run('models')}>读取模型列表</button>}
+              <button type="button" className="btn-secondary" disabled={disabledTest} onClick={() => void run('test')}>测试连接（发送固定短句）</button>
+              {!machine && <button type="button" className="btn-secondary" disabled={disabledTest} onClick={() => void run('math-test')}>测试公式（固定样例）</button>}
             </div>
-            <p className="muted">连接测试发送固定短句，公式测试发送固定公式，不使用 PDF 内容；测试和翻译可能产生服务商费用，不自动重试或切换服务。</p>
+            <p className="muted">连接测试只发送固定样例。在线服务可能产生费用，失败后可手动重试。</p>
           </fieldset>
-        </> : <>
-          <h2>翻译偏好</h2>
-          <label className="field">目标语言<input value={config.targetLanguage} maxLength={50} onChange={event => edit({ ...config, targetLanguage: event.target.value })} /></label>
-          <div className="translation-preferences">
-            <label className="checkbox"><input type="checkbox" checked={config.streaming !== false} disabled={saving} onChange={event => preferences({ streaming: event.target.checked })} />流式输出</label>
-            <label>回答样式
-              <select aria-label="回答样式" value={config.answerStyle || 'concise'} disabled={saving} onChange={event => preferences({ answerStyle: event.target.value as 'concise' | 'detailed' })}>
-                <option value="concise">普通译文</option>
-                <option value="detailed">长回答与术语说明</option>
-              </select>
-            </label>
+          <div className="panel-actions">
+            <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存设置</button>
+            {apiDirty && <button type="button" className="btn-secondary" disabled={saving} onClick={discardServiceDraft}>放弃服务更改</button>}
+            {savedProfile && <>
+              <button type="button" className="btn-secondary"
+                disabled={dirty || saving || savedConfig.activeId === profile.id || disabledTest}
+                onClick={() => void save({ ...config, activeId: profile.id }, '已设为当前服务。')}>设为当前服务</button>
+              <button type="button" className="btn-danger" disabled={dirty || saving || !!busy}
+                onClick={() => setConfirmDelete(true)}>删除服务配置</button>
+            </>}
           </div>
-          <label className="checkbox"><input type="checkbox" checked={automatic} onChange={event => onAutomatic(event.target.checked)} />选中文字后自动翻译（仅本次运行，可能产生费用）</label>
-          <p className="muted">Ctrl+Shift+Enter 翻译选区；自动翻译默认关闭。</p>
-          <details>
-            <summary>提示词与术语</summary>
-            <div className="prompt-presets">
-              {([['general', '通用'], ['academic', '学术'], ['ai', '计算机 / AI']] as const).map(([id, label]) => (
-                <button type="button" className="btn-secondary" key={id} onClick={() => edit({ ...config, prompt: prompts[id] })}>{label}</button>
-              ))}
-            </div>
-            <label className="field">翻译要求<textarea rows={5} value={config.prompt} maxLength={6000} onChange={event => edit({ ...config, prompt: event.target.value })} /></label>
-            <label className="field">术语表（每行 原词=译法）<textarea rows={4} value={config.glossary} maxLength={6000} placeholder="segmentation=分割" onChange={event => edit({ ...config, glossary: event.target.value })} /></label>
-          </details>
+          {confirmDelete && <div role="alert">
+            <p>删除「{profile.name}」及其密钥？{savedConfig.activeId === profile.id && '删除后请另选当前服务。'}</p>
+            <button type="button" disabled={saving} onClick={() => setConfirmDelete(false)}>保留服务</button>
+            <button type="button" className="btn-danger" disabled={saving} onClick={() => void save({
+              ...config, activeId: config.activeId === profile.id ? '' : config.activeId,
+              profiles: config.profiles.filter(item => item.id !== profile.id),
+            }, '服务配置已删除。')}>确认删除服务</button>
+          </div>}
         </>}
-        <div className="panel-actions">
-          <button type="button" className="btn-primary" disabled={!dirty || saving} onClick={() => void save()}>保存设置</button>
-          {section === 'api' && <button type="button" className="btn-secondary" disabled={saving || config.profiles.length >= 12} onClick={() => {
-            const id = `custom-${crypto.randomUUID()}`;
-            edit({ ...config, activeId: id, profiles: [...config.profiles, { id, name: '自定义服务', provider: 'custom', baseUrl: 'https://example.com/v1', model: '', auth: 'bearer' }] });
-          }}>新增自定义配置</button>}
-        </div>
-        {dirty && <p className="muted">设置尚未保存；保存后可配置密钥、测试或翻译。</p>}
-        {!!busy && <div role="status" className="panel-actions"><span>正在测试…</span><button type="button" className="btn-secondary" onClick={cancel}>取消</button></div>}
-        {displayed && <TranslationOutput result={displayed} copy={value => { void copy(value); }} showMetadata={showMetadata} showOriginal={showOriginal}
-          retry={() => { void run(displayed.testKind || 'test'); }}
-          disabled={dirty || !!busy || saving || (profile?.auth !== 'none' && !status.available)} />}
       </>}
+    </div>
+    {section === 'translation' && <>
+      <h2>翻译偏好</h2>
+      <fieldset className="api-settings" disabled={saving}>
+        {machineActive ? <p>在「翻译配置」中设置当前服务的源语言和目标语言。</p> : <>
+        <label className="field">目标语言<input value={config.targetLanguage} maxLength={50} onChange={event => editPreference({ targetLanguage: event.target.value })} /></label>
+        <div className="translation-preferences">
+          <label className="checkbox"><input type="checkbox" checked={config.streaming !== false} onChange={event => editPreference({ streaming: event.target.checked })} />流式输出</label>
+          <label>回答样式 <select aria-label="回答样式" value={config.answerStyle || 'concise'} onChange={event => editPreference({ answerStyle: event.target.value as 'concise' | 'detailed' })}>
+            <option value="concise">普通译文</option><option value="detailed">长回答与术语说明</option>
+          </select></label>
+        </div>
+        </>}
+        <label className="checkbox"><input type="checkbox" checked={automatic} onChange={event => onAutomatic(event.target.checked)} />选中文字后自动翻译（仅本次运行，可能产生费用）</label>
+        <p className="muted">Ctrl+Shift+Enter 翻译选区。切换当前服务后可重新启用自动翻译。</p>
+        {!machineActive && <Disclosure label="提示词与术语">
+          <div className="prompt-presets">
+            {([['general', '通用'], ['academic', '学术'], ['ai', '计算机 / AI']] as const).map(([id, label]) => (
+              <button type="button" className="btn-secondary" key={id} onClick={() => editPreference({ prompt: prompts[id] })}>{label}</button>
+            ))}
+          </div>
+          <label className="field">翻译要求<textarea rows={5} value={config.prompt} maxLength={6000} onChange={event => editPreference({ prompt: event.target.value })} /></label>
+          <label className="field">术语表（每行 原词=译法）<textarea rows={4} value={config.glossary} maxLength={6000} placeholder="segmentation=分割" onChange={event => editPreference({ glossary: event.target.value })} /></label>
+        </Disclosure>}
+        <div className="compact-fields">
+          <label className="field">超时（秒）<input type="number" min={5} max={180} value={config.timeoutSeconds} onChange={event => editPreference({ timeoutSeconds: Number(event.target.value) })} /></label>
+          {!machineActive && <label className="field">输出 token 上限<input type="number" min={128} max={32768} value={config.maxTokens} onChange={event => editPreference({ maxTokens: Number(event.target.value) })} /></label>}
+        </div>
+      </fieldset>
+      <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存设置</button>
+    </>}
+    {dirty && <p className="muted">设置尚未保存。</p>}
+    {!!busy && <div role="status" className="panel-actions"><span>{busy === 'models' ? '正在读取模型…' : busy === 'languages' ? '正在读取语言…' : '正在测试…'}</span>
+      <button type="button" className="btn-secondary" onClick={() => { cancelTest(); setNotice('已取消请求。'); }}>取消测试</button></div>}
+    {section === 'api' && !catalog && result && <TranslationOutput key={result.response.requestId} result={result} copy={value => void copy(value)}
+      showMetadata={showMetadata} showOriginal={showOriginal} retry={() => void run(result.testKind || 'test')} disabled={!canConnect || !!busy || saving} />}
     {error && <p className="panel-error" role="alert">{error}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
   </section>;
