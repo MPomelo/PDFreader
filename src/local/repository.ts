@@ -1,7 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { defaultChat, validateChat, type ChatData } from '../chat/model';
 import type { SavedWorkspace } from '../workspace/layout';
-import { isMachineTranslation, type ApiConfig, type ApiResult, type Profile } from '../translation/client';
+import { translationResponseMode, usesServiceLanguages, type ApiConfig, type ApiResult, type Profile } from '../translation/client';
 import { DEFAULT_ACCENT, DEFAULT_DENSITY, DEFAULT_PALETTE, isAccent, isDensity, isPalette, type Accent, type Density, type Palette, type ThemeMode } from '../ui/appearance';
 export type Layout = { left: boolean; reading: boolean; leftWidth: number; rightWidth: number; theme: ThemeMode; accent?: Accent; palette?: Palette; density?: Density; right?: boolean; floating?: boolean };
 export type Recent = { fingerprint: string; name: string; path: string; page: number; zoom: string; time: string };
@@ -9,8 +9,8 @@ export const UI_FONT_SIZES = [12, 13, 14, 16];
 export const TRANSLATION_FONT_SIZES = [14, 16, 18, 20];
 export const SCROLLBAR_MODES = { 'auto-hide': '自动隐藏', always: '始终显示', hidden: '完全隐藏' } as const;
 export type ScrollbarMode = keyof typeof SCROLLBAR_MODES;
-export type ReaderPreferences = { restoreProgress: boolean; defaultZoom: string; selectionPopup: boolean; showMetadata: boolean; showOriginal: boolean; uiFontSize: number; translationFontSize: number; scrollbarMode: ScrollbarMode };
-export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { restoreProgress: true, defaultZoom: 'auto', selectionPopup: true, showMetadata: false, showOriginal: false, uiFontSize: UI_FONT_SIZES[0], translationFontSize: TRANSLATION_FONT_SIZES[0], scrollbarMode: 'auto-hide' };
+export type ReaderPreferences = { restoreProgress: boolean; defaultZoom: string; selectionPopup: boolean; showMetadata: boolean; showOriginal: boolean; uiFontSize: number; translationFontSize: number; scrollbarMode: ScrollbarMode; folderFollowActiveDocument: boolean; showLineNumbers: boolean };
+export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { restoreProgress: true, defaultZoom: 'auto', selectionPopup: true, showMetadata: false, showOriginal: false, uiFontSize: UI_FONT_SIZES[0], translationFontSize: TRANSLATION_FONT_SIZES[0], scrollbarMode: 'auto-hide', folderFollowActiveDocument: false, showLineNumbers: true };
 export type Book = { version: 1; layout: Layout; recents: Recent[]; preferences?: ReaderPreferences; workspace?: unknown };
 export type Note = { id: string; fingerprint: string; name: string; page: number; original: string; originalRaw: string; markdown: string;
   outputFormat?: 'plain'; model: string; service: string; domain: string; language: string; time: string };
@@ -22,7 +22,7 @@ export type Envelope = { version: number; revision: number; data: unknown };
 export type Backend = { read(kind: Kind, document: string): Promise<Envelope>; write(kind: Kind, document: string, revision: number, data: unknown): Promise<Envelope>; recover(kind: Kind, document: string): Promise<string> };
 export const defaultLayout = (): Layout => {
   let widths; try { widths = JSON.parse(localStorage.getItem('pdfreader.panel-widths.v1') || 'null'); } catch { /* optional old preference */ }
-  return { left: false, reading: false, leftWidth: Math.max(160, Math.min(400, widths?.left || 216)), rightWidth: Math.max(280, Math.min(720, widths?.right || 340)), theme: 'system', accent: DEFAULT_ACCENT, palette: DEFAULT_PALETTE, density: DEFAULT_DENSITY };
+  return { left: false, reading: false, leftWidth: Math.max(120, Math.min(400, widths?.left || 216)), rightWidth: Math.max(280, Math.min(720, widths?.right || 340)), theme: 'system', accent: DEFAULT_ACCENT, palette: DEFAULT_PALETTE, density: DEFAULT_DENSITY };
 };
 function empty(kind: Kind): RecordData { return kind === 'chat' ? defaultChat() : kind === 'state' ? { version: 1, layout: defaultLayout(), recents: [] } : kind === 'notes' ? { version: 1, notes: [] } : { version: 1, entries: [] }; }
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -43,8 +43,14 @@ export function validate(kind: Kind, value: unknown): RecordData {
       if (!Object.hasOwn(SCROLLBAR_MODES, data.preferences.scrollbarMode)) {
         data.preferences = { ...data.preferences, scrollbarMode: DEFAULT_READER_PREFERENCES.scrollbarMode };
       }
+      if (typeof data.preferences.folderFollowActiveDocument !== 'boolean') {
+        data.preferences = { ...data.preferences, folderFollowActiveDocument: DEFAULT_READER_PREFERENCES.folderFollowActiveDocument };
+      }
+      if (typeof data.preferences.showLineNumbers !== 'boolean') {
+        data.preferences = { ...data.preferences, showLineNumbers: DEFAULT_READER_PREFERENCES.showLineNumbers };
+      }
     }
-    if (!layout || !['left','reading'].every(k => typeof layout[k] === 'boolean') || (layout.right !== undefined && typeof layout.right !== 'boolean') || (layout.floating !== undefined && typeof layout.floating !== 'boolean') || !Number.isFinite(layout.leftWidth) || layout.leftWidth < 160 || layout.leftWidth > 400 || !Number.isFinite(layout.rightWidth) || layout.rightWidth < 280 || layout.rightWidth > 720 || !Array.isArray(data.recents) || data.recents.length > 20 || !data.recents.every((r: Recent) => r && hashPattern.test(r.fingerprint) && text(r.name, 1000) && text(r.path, 32768) && Number.isSafeInteger(r.page) && r.page > 0 && text(r.zoom, 40) && text(r.time, 50))) throw Error('阅读进度数据损坏，未覆盖原文件');
+    if (!layout || !['left','reading'].every(k => typeof layout[k] === 'boolean') || (layout.right !== undefined && typeof layout.right !== 'boolean') || (layout.floating !== undefined && typeof layout.floating !== 'boolean') || !Number.isFinite(layout.leftWidth) || layout.leftWidth < 120 || layout.leftWidth > 400 || !Number.isFinite(layout.rightWidth) || layout.rightWidth < 280 || layout.rightWidth > 720 || !Array.isArray(data.recents) || data.recents.length > 20 || !data.recents.every((r: Recent) => r && hashPattern.test(r.fingerprint) && text(r.name, 1000) && text(r.path, 32768) && Number.isSafeInteger(r.page) && r.page > 0 && text(r.zoom, 40) && text(r.time, 50))) throw Error('阅读进度数据损坏，未覆盖原文件');
     data.layout = {
       ...layout,
       theme: ['system', 'light', 'dark'].includes(layout.theme) ? layout.theme : 'system',
@@ -160,16 +166,22 @@ export async function digest(text: string | Uint8Array) {
 }
 export async function cacheKey(document: string, source: string, rectangles: unknown[], config: ApiConfig, profile: Profile, anchor = '') {
   const location = anchor || rectangles.map(rect => rect && typeof rect === 'object' ? Object.fromEntries(Object.entries(rect).map(([key,value]) => [key, typeof value === 'number' ? Math.round(value * 100000) / 100000 : value])) : rect);
+  if (profile.specialized?.protocol === 'qwen-mt') {
+    const { sourceLanguage, targetLanguage } = profile.specialized;
+    return digest(JSON.stringify(['translation-qwen-mt-v1', document, source, location, profile.id,
+      new URL(profile.baseUrl).href.replace(/\/+$/, ''), profile.auth, profile.model.trim(), sourceLanguage?.trim().toLowerCase() || 'auto', targetLanguage?.trim() || '']));
+  }
+  const streaming = translationResponseMode(config, profile) === 'stream';
   if (profile.specialized) {
     const options = profile.specialized;
-    const settings = isMachineTranslation(profile)
+    const settings = usesServiceLanguages(profile)
       ? [options.sourceLanguage?.trim() || 'auto', options.targetLanguage?.trim() || '', options.region?.trim().toLowerCase() || '']
-      : [profile.model, config.targetLanguage, config.prompt, config.glossary, config.answerStyle || 'concise', config.maxTokens, config.streaming !== false];
+      : [profile.model, config.targetLanguage, config.prompt, config.glossary, config.answerStyle || 'concise', config.maxTokens, streaming];
     return digest(JSON.stringify(['translation-protocol-v1', options.protocol, document, source, location, profile.id,
       profile.baseUrl.trim().replace(/\/+$/, ''), profile.auth, settings]));
   }
   const protocol = profile.presetId === 'ollama-local' ? 'translation-ollama-local-v1' : 'translation-format-v1';
-  return digest(JSON.stringify([protocol, document, source, location, profile.id, profile.provider, profile.baseUrl.trim().replace(/\/+$/, ''), profile.auth, profile.model, config.targetLanguage, config.prompt, config.glossary, config.answerStyle || 'concise', config.maxTokens, config.streaming !== false]));
+  return digest(JSON.stringify([protocol, document, source, location, profile.id, profile.provider, profile.baseUrl.trim().replace(/\/+$/, ''), profile.auth, profile.model, config.targetLanguage, config.prompt, config.glossary, config.answerStyle || 'concise', config.maxTokens, streaming]));
 }
 function fencedText(text: string) {
   let length = 3;

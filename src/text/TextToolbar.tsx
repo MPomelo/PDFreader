@@ -12,7 +12,7 @@ const modes = [
   ['edit', '编辑', Edit16Regular], ['split', '左右分栏', LayoutColumnTwo16Regular], ['preview', '预览', Eye16Regular],
 ] as const;
 
-export function TextToolbar({ tab, busy, attachments, fontSize, scrollbarMode, onScrollbar, onSave, onFind, onUndo, onRedo, onWrap, onMode, onImage, onUtf8 }: {
+export function TextToolbar({ tab, busy, attachments, fontSize, scrollbarMode, onScrollbar, onSave, onFind, onUndo, onRedo, onWrap, onMode, onImage, onUtf8, onChangeEncoding }: {
   tab: TextTab;
   busy: boolean;
   attachments: boolean;
@@ -27,9 +27,37 @@ export function TextToolbar({ tab, busy, attachments, fontSize, scrollbarMode, o
   onMode: (mode: TextMode) => void;
   onImage: () => void;
   onUtf8: () => void;
+  onChangeEncoding?: () => void;
 }) {
   const [toolbar, width] = useToolbarWidth();
   const available = width - (fontSize - 12) * 16;
+  if (tab.readonlyPreview) {
+    const labelled = available >= 360;
+    const inlineEncoding = !!onChangeEncoding && available >= 300;
+    return <div ref={toolbar} role="toolbar" className="document-toolbar text-toolbar readonly-text-toolbar" aria-label="纯文本只读工具栏">
+      <div className="toolbar-group" role="group" aria-label="状态">
+        <span className="readonly-badge" role="status">纯文本 · 只读</span>
+      </div>
+      <div className="toolbar-group" role="group" aria-label="查看">
+        <button type="button" disabled={busy} onClick={onFind} aria-label="查找" title="查找 (Ctrl+F)">
+          <Search20Regular />{labelled && <span>查找</span>}
+        </button>
+        {inlineEncoding && <button type="button" disabled={busy} onClick={onChangeEncoding} aria-label="更换编码" title={`当前编码：${tab.encoding}，点击重新选择编码`}>
+          <span>更换编码</span>
+        </button>}
+      </div>
+      <div className="toolbar-group utilities-group">
+        <CommandMenu label="更多文本操作" disabled={busy} trigger={<MoreHorizontal20Regular />}>
+          {onChangeEncoding && !inlineEncoding && <button type="button" onClick={onChangeEncoding}>更换编码（{tab.encoding}）</button>}
+          <button type="button" aria-pressed={tab.wrap} onClick={onWrap}>自动换行</button>
+          <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
+            {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={mode === scrollbarMode}
+              onClick={() => onScrollbar(mode)}>{label}</button>)}
+          </CommandMenu>
+        </CommandMenu>
+      </div>
+    </div>;
+  }
   const markdown = tab.kind === 'markdown';
   const labelled = available >= (markdown ? 685 : 450);
   const inlineSaveAs = available >= (markdown ? 450 : 340);

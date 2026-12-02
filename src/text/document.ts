@@ -5,6 +5,12 @@ export type TextKind = 'markdown' | 'txt';
 export type TextEncoding = 'UTF-8' | 'UTF-16LE' | 'UTF-16BE' | 'GB18030' | 'Big5' | 'windows-1252';
 export type TextMode = 'edit' | 'preview' | 'split';
 
+export interface ReadonlyPreviewMeta {
+  sessionId: string;
+  relativePath: string;
+  key: string;
+}
+
 export interface TextTab {
   kind: TextKind;
   id: string;
@@ -25,6 +31,7 @@ export interface TextTab {
   staged: Record<string, File>;
   handle?: FileSystemFileHandle;
   recoveryCopy?: { path: string; revision: string; sourceAvailable: boolean };
+  readonlyPreview?: ReadonlyPreviewMeta;
 }
 
 export interface OpenedText {
@@ -55,23 +62,50 @@ export function newTextTab(kind: TextKind, name: string): TextTab {
   };
 }
 
-export function openedTextTab(kind: TextKind, file: OpenedText): TextTab {
-  if (file.content === null || !file.encoding) throw Error('无法读取文件编码');
+export function normalizeTextContent(content: string): { source: string; eol: TextTab['eol'] } {
   const counts = new Map<TextTab['eol'], number>();
-  const source = file.content.replace(/\r\n|\r|\n/g, match => {
+  const source = content.replace(/\r\n|\r|\n/g, match => {
     const eol = match as TextTab['eol'];
     counts.set(eol, (counts.get(eol) || 0) + 1);
     return '\n';
   });
   const eol = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '\n';
+  return { source, eol };
+}
+
+export function openedTextTab(kind: TextKind, file: OpenedText, initialMode?: TextMode): TextTab {
+  if (file.content === null || !file.encoding) throw Error('无法读取文件编码');
+  const { source, eol } = normalizeTextContent(file.content);
   return {
     ...newTextTab(kind, file.name), path: file.path, revision: file.revision, eol,
     encoding: file.encoding, bom: file.bom, source, savedSource: source, savedEncoding: file.encoding,
-    savedBom: file.bom, mode: kind === 'markdown' ? 'preview' : 'edit', assetsDir: file.assetsDir,
+    savedBom: file.bom, mode: initialMode ?? (kind === 'markdown' ? 'preview' : 'edit'), assetsDir: file.assetsDir,
+  };
+}
+
+export function readonlyPreviewTab(
+  file: { name: string; content: string; encoding: TextEncoding; bom: boolean },
+  meta: ReadonlyPreviewMeta,
+): TextTab {
+  const { source, eol } = normalizeTextContent(file.content);
+  return {
+    ...newTextTab('txt', file.name),
+    path: '',
+    revision: null,
+    eol,
+    encoding: file.encoding,
+    bom: file.bom,
+    source,
+    savedSource: source,
+    savedEncoding: file.encoding,
+    savedBom: file.bom,
+    mode: 'edit',
+    readonlyPreview: meta,
   };
 }
 
 export function textDirty(tab: TextTab) {
+  if (tab.readonlyPreview) return false;
   return !!tab.recoveryCopy || tab.source !== tab.savedSource || tab.encoding !== tab.savedEncoding || tab.bom !== tab.savedBom;
 }
 

@@ -1,5 +1,6 @@
 import {
-  CommentMultiple20Filled, CommentMultiple20Regular, ImageMultiple20Filled, ImageMultiple20Regular,
+  CommentMultiple20Filled, CommentMultiple20Regular, Folder20Filled, Folder20Regular,
+  ImageMultiple20Filled, ImageMultiple20Regular,
   Note20Filled, Note20Regular, Settings20Regular, TextBulletListLtr20Filled, TextBulletListLtr20Regular,
   WindowMultiple20Regular,
 } from '@fluentui/react-icons';
@@ -18,8 +19,8 @@ export type NavigationView = keyof typeof navigationViews;
 export type LayoutPreset = 'single' | 'translation' | 'stacked' | 'all';
 export const scrollbarOptions = Object.entries(SCROLLBAR_MODES) as [ScrollbarMode, string][];
 
-export function LayoutMenu({ busy, workspace, reading, maximized, nested = false, scrollbarMode, onPreset, onToggleColumn,
-  onReset, onRestore, onReading, onScrollbar }: {
+export function LayoutMenu({ busy, workspace, reading, maximized, nested = false, scrollbarMode,
+  onPreset, onToggleColumn, onReset, onRestore, onReading, onScrollbar }: {
   busy: boolean; workspace: Workspace; reading: boolean; maximized: Column | null; nested?: boolean; scrollbarMode: ScrollbarMode;
   onPreset: (preset: LayoutPreset) => void; onToggleColumn: (column: Column) => void;
   onReset: () => void; onRestore: () => void; onReading: () => void; onScrollbar: (mode: ScrollbarMode) => void;
@@ -46,10 +47,12 @@ export function LayoutMenu({ busy, workspace, reading, maximized, nested = false
   </CommandMenu>;
 }
 
-export function WorkspaceRail({ selected, busy, pending, updateAvailable, onView, layoutMenu, onSettings }: {
-  selected: NavigationView | null; busy: boolean; pending: boolean; updateAvailable: boolean;
+export function WorkspaceRail({ selected, folderActive = false, onToggleFolder, busy, pending, updateAvailable, onView, layoutMenu, onSettings }: {
+  selected: NavigationView | null; folderActive?: boolean; onToggleFolder?: () => void;
+  busy: boolean; pending: boolean; updateAvailable: boolean;
   onView: (view: NavigationView) => void; layoutMenu: ReactNode; onSettings: () => void;
 }) {
+  const FolderIcon = folderActive ? Folder20Filled : Folder20Regular;
   return <nav className="activity-rail" aria-label="工作区功能">
     {Object.entries(navigationViews).map(([key, view]) => {
       const kind = key as NavigationView;
@@ -61,6 +64,11 @@ export function WorkspaceRail({ selected, busy, pending, updateAvailable, onView
         {kind === 'annotations' && pending && <span className="dirty-dot" role="img" aria-label="有未导出批注" />}
       </button>;
     })}
+    {onToggleFolder && <button type="button" id="activity-folder" aria-label="文件夹" title="文件夹"
+      aria-pressed={folderActive} aria-controls={folderActive ? 'folder-panel' : undefined}
+      disabled={busy} onClick={onToggleFolder}>
+      <FolderIcon />
+    </button>}
     <div className="activity-spacer" />
     {layoutMenu}
     <button type="button" aria-label="设置" aria-description={updateAvailable ? '有可用更新' : undefined}

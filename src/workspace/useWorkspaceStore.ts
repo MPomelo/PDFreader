@@ -178,7 +178,9 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
   }
 
   function workspaceSnapshot(current = workspaceRef.current) {
-    const documents: Resource[] = tabsRef.current.filter(tab => tab.path).map(tab => ({
+    const documents: Resource[] = tabsRef.current
+      .filter(tab => tab.path && !(tab.kind !== 'pdf' && tab.readonlyPreview))
+      .map(tab => ({
       id: tab.id,
       kind: tab.kind,
       name: tab.name,

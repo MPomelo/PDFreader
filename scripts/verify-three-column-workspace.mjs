@@ -14,6 +14,9 @@ const pdf = (await readFile('docs/assets/research-notes.pdf')).toString('base64'
 const otherPdf = (await readFile('docs/assets/reading-workflow.pdf')).toString('base64');
 const movedPdfPath = 'C:/fixtures/relocated.pdf';
 const otherPdfPath = 'C:/fixtures/different.pdf';
+const folderOtherPdfPath = 'C:/other-dir/second.pdf';
+const folderOtherMdPath = 'C:/other-dir/second-notes.md';
+const folderSubMdPath = 'C:/fixtures/sub/nested.md';
 const shiftedPath = 'C:/fixtures/shifted.txt';
 const ambiguousPath = 'C:/fixtures/ambiguous.txt';
 const server = await createServer({ cacheDir: 'node_modules/.vite/three-column', server: { port: 0 } });
@@ -25,7 +28,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 875 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(({ pdf, pdfPath, otherPdf, otherPdfPath, markdownPath, textPath, shiftedPath, ambiguousPath, appVersion, nextVersion }) => {
+  await page.addInitScript(({ pdf, pdfPath, otherPdf, otherPdfPath, markdownPath, textPath, shiftedPath, ambiguousPath, folderOtherPdfPath, folderOtherMdPath, folderSubMdPath, appVersion, nextVersion }) => {
     if (window !== window.top) return;
     const callbacks = new Map();
     let lastCallback = 1;
@@ -34,13 +37,53 @@ try {
       [textPath]: { name: 'notes.txt', path: textPath, revision: '1', encoding: 'UTF-8', bom: true, content: 'original\r\nsecond', assetsDir: 'notes.assets' },
       [shiftedPath]: { name: 'shifted.txt', path: shiftedPath, revision: '2'.repeat(64), encoding: 'UTF-8', bom: false, content: 'added\r\nlines\r\nneedle from last week\r\nend', assetsDir: 'shifted.assets' },
       [ambiguousPath]: { name: 'ambiguous.txt', path: ambiguousPath, revision: '3'.repeat(64), encoding: 'UTF-8', bom: false, content: 'needle from last week\r\nneedle from last week', assetsDir: 'ambiguous.assets' },
+      [folderOtherMdPath]: { name: 'second-notes.md', path: folderOtherMdPath, revision: '4', encoding: 'UTF-8', bom: false, content: '# Second Dir Notes', assetsDir: 'second-notes.assets' },
+      [folderSubMdPath]: { name: 'nested.md', path: folderSubMdPath, revision: '5', encoding: 'UTF-8', bom: false, content: '# Nested Note', assetsDir: 'nested.assets' },
     };
-    window.qa = { open: [pdfPath], requests: [], cancels: [], writes: [], translations: [] };
+    let folderSessionSeq = 0;
+    let lastFolderRequestId = 0;
+    let activeFolderSession = null;
+    const folderTrees = {
+      'C:/fixtures': {
+        name: 'fixtures',
+        dirs: {
+          '': [
+            { name: 'sub', relativePath: 'sub', kind: 'directory', capability: 'none', documentKind: null, size: null },
+            { name: 'archive.zip', relativePath: 'archive.zip', kind: 'file', capability: 'unsupported', documentKind: null, size: 120 },
+            { name: 'linked-dir', relativePath: 'linked-dir', kind: 'link', capability: 'none', documentKind: null, size: null },
+            { name: 'notes.md', relativePath: 'notes.md', kind: 'file', capability: 'document', documentKind: 'markdown', size: 12 },
+            { name: 'notes.txt', relativePath: 'notes.txt', kind: 'file', capability: 'document', documentKind: 'txt', size: 16 },
+            { name: 'paper.pdf', relativePath: 'paper.pdf', kind: 'file', capability: 'document', documentKind: 'pdf', size: 500 },
+            { name: 'README', relativePath: 'README', kind: 'file', capability: 'textPreview', documentKind: null, size: 20 },
+          ],
+          sub: [
+            { name: 'nested.md', relativePath: 'sub/nested.md', kind: 'file', capability: 'document', documentKind: 'markdown', size: 14 },
+          ],
+        },
+      },
+      'C:/other-dir': {
+        name: 'other-dir',
+        dirs: {
+          '': [
+            { name: 'second-notes.md', relativePath: 'second-notes.md', kind: 'file', capability: 'document', documentKind: 'markdown', size: 18 },
+            { name: 'second.pdf', relativePath: 'second.pdf', kind: 'file', capability: 'document', documentKind: 'pdf', size: 420 },
+          ],
+        },
+      },
+    };
+    window.qa = { open: [pdfPath], requests: [], cancels: [], writes: [], translations: [],
+      folderPick: null, folderParentCalls: [], folderListCalls: [], folderCloseCalls: [], holdParentFolder: null };
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.qa.clipboard = text; } } });
     window.qa.translationTests = [];
     window.qa.translationLinks = [];
+    window.qa.fullTranslations = [];
+    const translationKeys = new Set(['bailian-stream']);
     const translationConfig = () => JSON.parse(localStorage.getItem('test-translation-config') ?? 'null') ?? {
-      version: 1, activeId: 'demo', profiles: [{ id: 'demo', provider: 'custom', model: 'mock', name: 'Mock', auth: 'none', baseUrl: 'http://127.0.0.1' }],
+      version: 1, activeId: 'demo', profiles: [
+        { id: 'demo', provider: 'custom', model: 'mock', name: 'Mock', auth: 'none', baseUrl: 'http://127.0.0.1' },
+        { id: 'legacy-qwen', provider: 'custom', model: 'qwen-mt', name: '旧 Qwen-MT', auth: 'api-key', baseUrl: 'https://example.com/v1' },
+        { id: 'bailian-stream', provider: 'custom', model: 'qwen3.5-27b', name: '百炼流式模型', auth: 'bearer', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+      ],
       streaming: true, targetLanguage: '中文', prompt: 'test', glossary: '', timeoutSeconds: 20, maxTokens: 512, answerStyle: 'concise',
     };
     window.qa.chatgpt = { activeId: null, accounts: [], signingIn: false };
@@ -134,10 +177,16 @@ try {
           }
           case 'api_load': return translationConfig();
           case 'api_save':
+            if (window.qa.failTranslationSave) throw Error('模拟安全保存失败');
+            if (args.credential) translationKeys.add(args.credential.profileId);
             localStorage.setItem('test-translation-config', JSON.stringify(args.config)); return null;
           case 'api_test_profile': {
             const response = { requestId: args.requestId, documentId: '', model: args.profile.model, elapsedMs: 20, usage: null,
               text: args.kind === 'models' ? '' : '天空是蓝色的。', models: args.kind === 'models' ? ['qwen3:4b'] : [] };
+            if (args.kind === 'test' || args.kind === 'math-test') {
+              const protocol = args.profile.specialized?.protocol;
+              response.responseMode = args.profile.id === 'bailian-stream' || translationConfig().streaming !== false && (!protocol || protocol === 'anthropic') ? 'stream' : 'full';
+            }
             if (args.profile.specialized?.protocol === 'libretranslate') {
               if (args.kind === 'languages') {
                 response.text = '';
@@ -149,6 +198,10 @@ try {
                 response.detectedLanguage = 'en';
               }
             }
+            if (args.profile.specialized?.protocol === 'qwen-mt') {
+              response.text = '## 天空是蓝色的。 $x$';
+              response.outputFormat = 'plain';
+            }
             window.qa.translationTests.push(args);
             if (window.qa.holdTranslationTest) return new Promise(resolve => {
               window.qa.finishTranslationTest = () => resolve(response);
@@ -157,7 +210,14 @@ try {
           }
           case 'open_translation_link':
             window.qa.translationLinks.push({ ...args, clipboard: window.qa.clipboard }); return;
-          case 'api_secret_status': return { mode: 'missing', available: false };
+          case 'api_secret_status': return translationKeys.has(args.profileId) ? { mode: 'session', available: true } : { mode: 'missing', available: false };
+          case 'api_request': return new Promise((resolve, reject) => {
+            const { request, expectedProfile } = args;
+            window.qa.fullTranslations.push({ request, expectedProfile, finish: text => resolve({
+              requestId: request.requestId, documentId: request.documentId, text, model: expectedProfile.model,
+              outputFormat: 'plain', responseMode: 'full', elapsedMs: 30, usage: null, models: [],
+            }), fail: () => reject(Error('输出被截断，未得到完整译文。')) });
+          });
           case 'api_stream_request': return new Promise(resolve => {
             const { request, onChunk } = args;
             const send = callbacks.get(onChunk.id);
@@ -238,11 +298,76 @@ try {
               send({ index: 1, message: { requestId: request.requestId, sessionId: request.sessionId, sequence: 2, text: 'Partial answer' } });
             });
           }
+          case 'choose_workspace_folder': {
+            const root = window.qa.folderPick;
+            if (!root) return null;
+            const tree = folderTrees[root];
+            if (!tree) throw { code: 'not_found', message: '所选文件夹不存在。' };
+            activeFolderSession = { sessionId: `folder-${++folderSessionSeq}`, name: tree.name, path: root, canonicalPath: root, reusedRoot: false };
+            return { ...activeFolderSession };
+          }
+          case 'open_document_parent_folder': {
+            window.qa.folderParentCalls.push(args);
+            const reqId = args.requestId ?? ++lastFolderRequestId;
+            if (reqId < lastFolderRequestId) throw { code: 'stale_request', message: '目录切换请求已过时。' };
+            lastFolderRequestId = reqId;
+            const makeResult = () => {
+              if (reqId < lastFolderRequestId) throw { code: 'stale_request', message: '目录切换请求已过时。' };
+              const slash = args.path.lastIndexOf('/');
+              const root = args.path.slice(0, slash);
+              const name = args.path.slice(slash + 1);
+              const tree = folderTrees[root];
+              if (!tree) throw { code: 'not_found', message: '文件夹不存在。' };
+              const reusedRoot = activeFolderSession?.canonicalPath === root;
+              if (!reusedRoot) {
+                activeFolderSession = { sessionId: `folder-${++folderSessionSeq}`, name: tree.name, path: root, canonicalPath: root, reusedRoot: false };
+              }
+              return { session: { ...activeFolderSession, reusedRoot }, targetRelativePath: name, targetPath: args.path };
+            };
+            if (window.qa.holdParentFolder === args.path) {
+              return new Promise((resolve, reject) => {
+                window.qa.releaseHeldParentFolder = () => {
+                  try { resolve(makeResult()); } catch (err) { reject(err); }
+                };
+              });
+            }
+            return makeResult();
+          }
+          case 'list_workspace_folder': {
+            window.qa.folderListCalls.push(args);
+            if (!activeFolderSession || activeFolderSession.sessionId !== args.sessionId) {
+              throw { code: 'stale_session', message: '当前文件夹会话已过期，请重新打开文件夹。' };
+            }
+            const rel = args.relativePath ?? '';
+            const entries = folderTrees[activeFolderSession.canonicalPath]?.dirs[rel] ?? [];
+            return { sessionId: args.sessionId, relativePath: rel, entries: structuredClone(entries), total: entries.length, nextCursor: null, hasMore: false };
+          }
+          case 'open_workspace_file': {
+            if (!activeFolderSession || activeFolderSession.sessionId !== args.sessionId) {
+              throw { code: 'stale_session', message: '当前文件夹会话已过期，请重新打开文件夹。' };
+            }
+            const rel = args.relativePath;
+            const slash = rel.lastIndexOf('/');
+            const dir = slash < 0 ? '' : rel.slice(0, slash);
+            const entries = folderTrees[activeFolderSession.canonicalPath]?.dirs[dir] ?? [];
+            const entry = entries.find(item => item.relativePath === rel);
+            if (!entry) throw { code: 'not_found', message: '文件已移动或删除。' };
+            const fullPath = entry.capability === 'document' ? `${activeFolderSession.canonicalPath}/${rel}` : null;
+            return { capability: entry.capability, documentKind: entry.documentKind, name: entry.name, relativePath: rel, path: fullPath, displayPath: fullPath, size: entry.size ?? 0 };
+          }
+          case 'close_workspace_folder': {
+            window.qa.folderCloseCalls.push(args);
+            if (!args.sessionId || activeFolderSession?.sessionId === args.sessionId) {
+              activeFolderSession = null;
+              return true;
+            }
+            return false;
+          }
           default: throw Error('Unexpected IPC ' + command);
         }
       },
     };
-  }, { pdf, pdfPath, otherPdf, otherPdfPath, markdownPath, textPath, shiftedPath, ambiguousPath, appVersion, nextVersion });
+  }, { pdf, pdfPath, otherPdf, otherPdfPath, markdownPath, textPath, shiftedPath, ambiguousPath, folderOtherPdfPath, folderOtherMdPath, folderSubMdPath, appVersion, nextVersion });
 
   await page.goto(server.resolvedUrls.local[0]);
   const button = (name, locator = page) => locator.getByRole('button', { name, exact: true });
@@ -873,7 +998,7 @@ try {
   assert.ok(calls.every(call => call.profile.presetId === 'ollama-local' && !('text' in call) && !('documentId' in call)));
   assert.ok((await page.evaluate(() => window.qa.cancels)).includes(calls[1].requestId));
   await button('保存配置', translationSettings).click();
-  await expect(serviceRow('Ollama 本地')).toContainText('测试通过');
+  await expect(serviceRow('Ollama 本地')).toContainText('流式测试通过');
   await expect(serviceRow('Mock')).toContainText('当前');
   await button('设为当前服务', translationSettings).click();
   await expect(serviceRow('Ollama 本地')).toContainText('当前');
@@ -914,12 +1039,132 @@ try {
   await expect(translationSettings.getByRole('checkbox', { name: '流式输出' })).toHaveCount(0);
   await expect(translationSettings.getByText('提示词与术语')).toHaveCount(0);
   await button('服务配置', chatSettings).click();
+  await button('添加服务', translationSettings).click();
+  await search.fill('百炼 Qwen-MT');
+  await button('选用预设', translationSettings).click();
+  const qwenModel = translationSettings.getByLabel('模型', { exact: true });
+  const qwenTarget = translationSettings.getByLabel('目标语言', { exact: true });
+  await expect(qwenModel).toHaveValue('qwen-mt-plus');
+  await expect(translationSettings.getByLabel('鉴权', { exact: true })).toHaveValue('Authorization: Bearer');
+  await expect(translationSettings.getByLabel('Base URL', { exact: true })).toHaveValue('https://dashscope.aliyuncs.com/compatible-mode/v1');
+  await expect(qwenTarget).toHaveValue('zh');
+  await expect(qwenTarget.locator('option')).toHaveCount(92);
+  await qwenModel.selectOption('qwen-mt-lite');
+  await expect(qwenTarget.locator('option')).toHaveCount(31);
+  await expect(button('读取模型列表', translationSettings)).toHaveCount(0);
+  await translationSettings.getByLabel('输入新密钥', { exact: true }).fill('dummy-qwen-key');
+  await translationSettings.getByRole('checkbox', { name: '仅本次会话' }).check();
+  await testConnection.click();
+  await expect(machineSample.locator('.translation-plain-text')).toHaveText('## 天空是蓝色的。 $x$');
+  await expect(translationSettings.getByText('完整响应测试通过。', { exact: true })).toBeVisible();
+  const qwenTest = await page.evaluate(() => window.qa.translationTests.at(-1));
+  assert.equal(qwenTest.kind, 'test');
+  assert.equal(qwenTest.profile.model, 'qwen-mt-lite');
+  assert.equal(qwenTest.profile.auth, 'bearer');
+  assert.deepEqual(qwenTest.profile.specialized, { protocol: 'qwen-mt', sourceLanguage: 'auto', targetLanguage: 'zh' });
+  await button('保存配置', translationSettings).click();
+  await button('设为当前服务', translationSettings).click();
+  await expect(serviceRow('百炼 Qwen-MT')).toContainText('完整响应测试通过 · 当前');
+  await button('翻译偏好', chatSettings).click();
+  await expect(translationSettings.getByRole('checkbox', { name: '流式输出' })).toHaveCount(0);
+  await expect(translationSettings.getByText('提示词与术语')).toHaveCount(0);
+  await button('服务配置', chatSettings).click();
+  await serviceRow('旧 Qwen-MT').click();
+  await expect(serviceRow('旧 Qwen-MT')).toContainText('待填写服务地址');
+  await expect(testConnection).toBeDisabled();
+  await expect(button('读取模型列表', translationSettings)).toBeDisabled();
+  await button('切换到 Qwen-MT 专用协议', translationSettings).click();
+  const migrationAddress = translationSettings.getByLabel('Base URL', { exact: true });
+  await expect(migrationAddress).toHaveValue('https://dashscope.aliyuncs.com/compatible-mode/v1');
+  await button('放弃服务更改', translationSettings).click();
+  const regionalAddress = 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1';
+  await migrationAddress.fill(regionalAddress);
+  await button('切换到 Qwen-MT 专用协议', translationSettings).click();
+  await expect(migrationAddress).toHaveValue(regionalAddress);
+  await expect(qwenModel).toHaveValue('qwen-mt-plus');
+  await expect(qwenTarget).toHaveValue('zh');
+  await expect(translationSettings.getByLabel('鉴权', { exact: true })).toHaveValue('Authorization: Bearer');
+  const confirmMigration = button('确认迁移', translationSettings);
+  await expect(confirmMigration).toBeDisabled();
+  const migratedKey = translationSettings.getByLabel('输入新密钥', { exact: true });
+  await expect(migratedKey).toHaveValue('');
+  await migratedKey.fill('dummy-migration-key');
+  await page.evaluate(() => { window.qa.failTranslationSave = true; });
+  await confirmMigration.click();
+  await expect(translationSettings.getByRole('alert')).toContainText('模拟安全保存失败');
+  await expect(serviceRow('旧 Qwen-MT')).toContainText('待填写服务地址');
+  const persistedMigration = () => page.evaluate(() => JSON.parse(localStorage.getItem('test-translation-config')).profiles.find(item => item.id === 'legacy-qwen'));
+  assert.equal((await persistedMigration()).baseUrl, 'https://example.com/v1');
+  await page.evaluate(() => { window.qa.failTranslationSave = false; });
+  await confirmMigration.click();
+  await expect.poll(async () => (await persistedMigration()).specialized?.protocol).toBe('qwen-mt');
+  assert.equal((await persistedMigration()).auth, 'bearer');
+  assert.equal((await persistedMigration()).baseUrl, regionalAddress);
+  await button('设为当前服务', translationSettings).click();
+  await expect(serviceRow('旧 Qwen-MT')).toContainText('当前');
+  await button('关闭设置', chatSettings).click();
+  await tab('paper.pdf').click();
+  await button('译文', pane('right')).click();
+  const qwenSelection = await selection(0);
+  const qwenPane = page.getByRole('complementary', { name: '翻译面板' });
+  const translateQwen = button('翻译选区', qwenPane);
+  const streamsBeforeQwen = await page.evaluate(() => window.qa.translations.length);
+  await translateQwen.click();
+  await expect.poll(() => page.evaluate(() => window.qa.fullTranslations.length)).toBe(1);
+  const fullRequest = await page.evaluate(() => window.qa.fullTranslations[0].request);
+  assert.equal(fullRequest.profileId, 'legacy-qwen');
+  assert.equal(fullRequest.text.trim(), qwenSelection.trim());
+  await button('停止', qwenPane).click();
+  await expect.poll(() => page.evaluate(id => window.qa.cancels.includes(id), fullRequest.requestId)).toBe(true);
+  await page.evaluate(() => window.qa.fullTranslations[0].finish('过时的完整响应'));
+
+  await translateQwen.click();
+  await expect.poll(() => page.evaluate(() => window.qa.fullTranslations.length)).toBe(2);
+  await page.evaluate(() => window.qa.fullTranslations[1].fail());
+  await expect(qwenPane.getByRole('alert')).toContainText('输出被截断');
+  await expect(qwenPane.locator('.translation-plain-text')).toHaveCount(0);
+  await translateQwen.click();
+  await expect.poll(() => page.evaluate(() => window.qa.fullTranslations.length)).toBe(3);
+  const qwenText = '## 专用翻译结果 <b>原样</b> $x$';
+  await page.evaluate(text => window.qa.fullTranslations[2].finish(text), qwenText);
+  await expect(qwenPane.locator('.translation-plain-text')).toHaveText(qwenText);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-cache') ?? 'null')?.data.entries
+    .filter(entry => entry.response.model === 'qwen-mt-plus').map(entry => entry.response.text))).toEqual([qwenText]);
+  assert.equal(await page.evaluate(() => window.qa.translations.length), streamsBeforeQwen);
+  await button('关闭 译文').click();
+  await button('设置').click();
+  await button('翻译', chatSettings).click();
+  await button('服务配置', chatSettings).click();
   await serviceRow('Mock').click();
   await button('设为当前服务', translationSettings).click();
   await button('翻译偏好', chatSettings).click();
   const prompts = chatSettings.locator('summary').filter({ hasText: '提示词与术语' });
   await prompts.press('Enter');
   await expect(prompts.locator('..')).toHaveAttribute('open', '');
+  const streaming = translationSettings.getByRole('checkbox', { name: '流式输出' });
+  await streaming.uncheck();
+  await button('保存设置', translationSettings).click();
+  await button('服务配置', chatSettings).click();
+  await testConnection.click();
+  await expect(serviceRow('Mock')).toContainText('完整响应测试通过');
+  await serviceRow('百炼流式模型').click();
+  await expect(translationSettings.getByText('此百炼模型使用流式响应。')).toBeVisible();
+  await testConnection.click();
+  await expect(serviceRow('百炼流式模型')).toContainText('流式测试通过');
+  await button('设为当前服务', translationSettings).click();
+  await expect(serviceRow('百炼流式模型')).toContainText('当前');
+  await button('翻译偏好', chatSettings).click();
+  await expect(translationSettings.getByText('当前百炼模型使用流式响应。')).toBeVisible();
+  await expect(streaming).toHaveCount(0);
+  await button('服务配置', chatSettings).click();
+  await serviceRow('Mock').click();
+  await button('设为当前服务', translationSettings).click();
+  await expect(serviceRow('Mock')).toContainText('当前');
+  await button('翻译偏好', chatSettings).click();
+  await streaming.check();
+  await button('保存设置', translationSettings).click();
+  await button('服务配置', chatSettings).click();
+  await expect(serviceRow('Mock')).toContainText('已配置');
   await button('AI 问答', chatSettings).click();
   await button('模型服务', chatSettings).click();
   await chatSettings.getByLabel('配置服务', { exact: true }).selectOption('compatible');
@@ -1117,8 +1362,218 @@ try {
   await page.evaluate(() => window.qa.requests[1].finish());
   await expect(page.getByRole('log')).toContainText('其中 1 轮来自其他服务');
   await expect(share).not.toBeChecked();
+
+  // 批次 4 · 右侧功能栏、文件夹面板、树操作、文档打开去重与自动跟随偏好回归
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.evaluate(() => {
+    localStorage.removeItem('test-state');
+    window.qa.folderParentCalls = [];
+    window.qa.folderListCalls = [];
+    window.qa.folderCloseCalls = [];
+    window.qa.folderPick = null;
+    window.qa.holdParentFolder = null;
+  });
+  await page.reload();
+  await expect(page.locator('#activity-folder')).toBeVisible();
+  await expect(page.locator('#folder-panel')).toHaveCount(0);
+
+  // 空态点击右侧文件夹图标显示空状态与「打开文件夹…」
+  await page.locator('#activity-folder').click();
+  const folderPanel = page.locator('#folder-panel');
+  await expect(folderPanel).toBeVisible();
+  await expect(folderPanel).toContainText('打开文件夹后，可在这里浏览和新建文件');
+  await button('收起文件夹面板', folderPanel).click();
+  await expect(folderPanel).toHaveCount(0);
+
+  // 打开单个磁盘 PDF 后，面板默认保持收起；点击文件夹图标直接定位其父目录并高亮该文件
+  await openIn('', pdfPath);
+  await expect(tab('paper.pdf')).toBeVisible();
+  await expect(folderPanel).toHaveCount(0);
+  await page.locator('#activity-folder').click();
+  await expect(folderPanel).toBeVisible();
+  const tree = folderPanel.getByRole('tree', { name: 'fixtures' });
+  await expect(tree).toBeVisible();
+  const paperTreeItem = tree.locator('[data-tree-id="paper.pdf"]');
+  await expect(paperTreeItem).toHaveAttribute('aria-current', 'true');
+
+  // 展开子目录并用树打开嵌套 Markdown，验证去重与非支持/链接反馈
+  const subDirItem = tree.locator('[data-tree-id="sub"]');
+  await subDirItem.focus();
+  await page.keyboard.press('ArrowRight');
+  const nestedMdItem = tree.locator('[data-tree-id="sub/nested.md"]');
+  await expect(nestedMdItem).toBeVisible();
+  await nestedMdItem.press('Enter');
+  await expect(tab('nested.md')).toBeVisible();
+  await expect(nestedMdItem).toHaveAttribute('aria-current', 'true');
+
+  // 重复点击已打开的 paper.pdf 激活原标签，不产生重复标签
+  await paperTreeItem.click();
+  await expect(tab('paper.pdf')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'paper.pdf' })).toHaveCount(1);
+
+  // 右键菜单 / Shift+F10 与 Esc 分层关闭、链接与不支持类型提示、刷新
+  await subDirItem.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(folderPanel.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(folderPanel.getByRole('menu')).toHaveCount(0);
+  await expect(folderPanel).toBeVisible();
+  await tree.locator('[data-tree-id="linked-dir"]').click();
+  await expect(folderPanel).toContainText('符号链接或目录联接');
+  await tree.locator('[data-tree-id="archive.zip"]').click();
+  await expect(folderPanel).toContainText('暂不支持打开此文件类型');
+  const listCountBeforeRefresh = await page.evaluate(() => window.qa.folderListCalls.length);
+  await button('刷新文件夹', folderPanel).click();
+  await expect.poll(() => page.evaluate(() => window.qa.folderListCalls.length)).toBeGreaterThan(listCountBeforeRefresh);
+  assert.equal(await page.evaluate(() => window.qa.folderListCalls.at(-1).refresh), true);
+
+  // 顶栏「文件 → 打开文件夹…」取消时保留原目录
+  await button('文件').click();
+  await button('打开文件夹…').click();
+  await expect(folderPanel.getByRole('tree', { name: 'fixtures' })).toBeVisible();
+
+  // 验证文件夹图标在左侧功能竖条、右侧无新增功能栏、文件夹面板位于阅读区左侧，且与文档目录互斥切换不丢树会话
+  await expect(page.locator('.right-activity-rail')).toHaveCount(0);
+  await expect(page.locator('nav[aria-label="工作区功能"] #activity-folder')).toBeVisible();
+  const leftFolderBox = await folderPanel.boundingBox();
+  const readerGridBox = await page.locator('section.reader.workspace-grid').boundingBox();
+  assert.ok(leftFolderBox && readerGridBox && leftFolderBox.x < readerGridBox.x, 'folder panel must render on the left side');
+  await page.locator('#activity-outline').click();
+  await expect(page.locator('#left-panel')).toBeVisible();
+  await expect(folderPanel).toHaveCount(0);
+  await page.locator('#activity-folder').click();
+  await expect(folderPanel.getByRole('tree', { name: 'fixtures' })).toBeVisible();
+  await expect(page.locator('#left-panel')).toHaveCount(0);
+  await button('收起文件夹面板', folderPanel).click();
+  await expect(folderPanel).toHaveCount(0);
+
+  // 开启「设置 → 外观与阅读 → 工作区：文件夹面板跟随当前文档」并验证跨重启保存与跟随规则
+  await button('设置').click();
+  const followCheckbox = page.getByRole('checkbox', { name: '文件夹面板跟随当前文档' });
+  await expect(followCheckbox).toBeVisible();
+  await expect(followCheckbox).not.toBeChecked();
+  await followCheckbox.check();
+  await button('关闭设置').click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-state'))?.data.preferences?.folderFollowActiveDocument)).toBe(true);
+
+  // 重新打开文件夹面板，此时已有 paper.pdf 与 nested.md（>=2 本地文档）；打开另一目录 second.pdf 自动跟随到 other-dir
+  await page.locator('#activity-folder').click();
+  await expect(folderPanel).toBeVisible();
+  await openIn('', folderOtherPdfPath);
+  await expect(tab('second.pdf')).toBeVisible();
+  await expect(folderPanel.getByRole('tree', { name: 'other-dir' })).toBeVisible();
+  await expect(folderPanel.locator('[data-tree-id="second.pdf"]')).toHaveAttribute('aria-current', 'true');
+
+  // 同目录切换（second.pdf -> second-notes.md）只更新高亮，不触发额外的 open_document_parent_folder
+  await openIn('', folderOtherMdPath);
+  await expect(tab('second-notes.md')).toBeVisible();
+  const parentCallsBeforeSameDir = await page.evaluate(() => window.qa.folderParentCalls.length);
+  await tab('second.pdf').click();
+  await expect(folderPanel.locator('[data-tree-id="second.pdf"]')).toHaveAttribute('aria-current', 'true');
+  assert.equal(await page.evaluate(() => window.qa.folderParentCalls.length), parentCallsBeforeSameDir);
+
+  // 面板收起期间切换目录暂停跟随读取，再次展开时按最新活动文档同步
+  await button('收起文件夹面板', folderPanel).click();
+  await expect(folderPanel).toHaveCount(0);
+  const parentCallsWhileHidden = await page.evaluate(() => window.qa.folderParentCalls.length);
+  await tab('paper.pdf').click();
+  await page.waitForTimeout(120);
+  assert.equal(await page.evaluate(() => window.qa.folderParentCalls.length), parentCallsWhileHidden);
+  await page.locator('#activity-folder').click();
+  await expect(folderPanel.getByRole('tree', { name: 'fixtures' })).toBeVisible();
+
+  // 快速切换文档时，较慢的过时目录响应不会覆盖最新目录
+  await page.evaluate(target => { window.qa.holdParentFolder = target; }, folderOtherPdfPath);
+  await tab('second.pdf').click();
+  await expect.poll(() => page.evaluate(() => typeof window.qa.releaseHeldParentFolder)).toBe('function');
+  await tab('paper.pdf').click();
+  await page.evaluate(() => { window.qa.holdParentFolder = null; window.qa.releaseHeldParentFolder(); });
+  await page.waitForTimeout(100);
+  await expect(folderPanel.getByRole('tree', { name: 'fixtures' })).toBeVisible();
+
+  // 窄窗下切换为覆盖式右侧抽屉，点击树中文档成功后自动收起抽屉
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(folderPanel).toHaveClass(/folder-drawer/);
+  await folderPanel.locator('[data-tree-id="notes.md"]').click();
+  await expect(tab('notes.md')).toBeVisible();
+  await expect(folderPanel).toHaveCount(0);
+
+  // 批次 6 · 联合验收：树打开 PDF -> 完成选区翻译 -> 切根期间保护已开文档与译文会话 -> 多尺寸/主题/密度与重启恢复
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.evaluate(() => {
+    localStorage.removeItem('test-state');
+    localStorage.removeItem('test-cache');
+    localStorage.removeItem('test-translation-config');
+  });
+  await page.reload();
+  await page.evaluate(() => {
+    window.qa.translations = [];
+    window.qa.fullTranslations = [];
+    window.qa.folderPick = 'C:/fixtures';
+  });
+
+  // 通过目录树打开 fixtures 中的 paper.pdf
+  await page.locator('#activity-folder').click();
+  await expect(folderPanel).toBeVisible();
+  await button('打开文件夹…', folderPanel).click();
+  await expect(folderPanel.getByRole('tree', { name: 'fixtures' })).toBeVisible();
+  await folderPanel.locator('[data-tree-id="paper.pdf"]').click();
+  await expect(tab('paper.pdf')).toBeVisible();
+  const jointFrame = page.frameLocator('iframe[title="PDF · paper.pdf"]');
+  await expect(jointFrame.locator('.textLayer span[dir]').first()).toBeVisible();
+
+  // 选区翻译（真实 PDF.js 选区 -> 打开译文栏并确认选区同步后按快捷键触发流式翻译并完成）
+  await button('译文').click();
+  await selection(0, jointFrame);
+  await expect(button('翻译选区')).toBeEnabled();
+  await page.keyboard.press('Control+Shift+Enter');
+  await expect.poll(() => page.evaluate(() => window.qa.translations.length)).toBe(1);
+  await page.evaluate(() => window.qa.translations[0].finish());
+  await expect(page.getByRole('complementary', { name: '翻译面板' })).toContainText('Translated source');
+
+  // 切换根目录到 C:/other-dir，验证已打开的 paper.pdf 与译文会话保持完好
+  await page.evaluate(() => { window.qa.folderPick = 'C:/other-dir'; });
+  await button('文件').click();
+  await button('打开文件夹…').click();
+  await expect(folderPanel.getByRole('tree', { name: 'other-dir' })).toBeVisible();
+  await expect(tab('paper.pdf')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: '翻译面板' })).toContainText('Translated source');
+
+  // 覆盖 1600 / 1280 / 900 / 720 宽度、浅色/深色与标准/紧凑密度下的文件夹面板与无水平溢出
+  for (const [width, height, expectDrawer] of [
+    [1600, 900, false],
+    [1280, 860, false],
+    [900, 700, true],
+    [720, 520, true],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(folderPanel).toBeVisible();
+    if (expectDrawer) await expect(folderPanel).toHaveClass(/folder-drawer/);
+    else await expect(folderPanel).not.toHaveClass(/folder-drawer/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, `horizontal overflow at ${width}x${height}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await changeTheme('dark');
+  await page.keyboard.press('Control+,');
+  await page.getByRole('radio', { name: '紧凑', exact: true }).check();
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+  await button('关闭设置').click();
+  await expect(folderPanel).toBeVisible();
+  await changeTheme('light');
+  await page.keyboard.press('Control+,');
+  await page.getByRole('radio', { name: '标准', exact: true }).check();
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'standard');
+  await button('关闭设置').click();
+
+  // 刷新重启后，通过树打开的普通文档 paper.pdf 按工作区持久化正常恢复
+  await expect.poll(() => page.evaluate(() =>
+    (JSON.parse(localStorage.getItem('test-state'))?.data.workspace?.resources ?? []).some(item => item.path === 'C:/fixtures/paper.pdf'),
+  )).toBe(true);
+  await page.reload();
+  await expect(tab('paper.pdf')).toBeVisible();
+
   assert.deepEqual(errors, []);
-  console.log('Three-column workspace and AI browser regressions passed.');
+  console.log('Three-column workspace, AI, folder explorer, and joint Batch 6 browser regressions passed.');
 } finally {
   await browser.close();
   await server.close();

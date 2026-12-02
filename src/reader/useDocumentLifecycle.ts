@@ -9,9 +9,11 @@ import type { UnsavedPrompt } from '../ui/ConfirmDialogs';
 import type { TextEditor } from '../text/TextPane';
 import { cursorStore } from '../text/cursor-store';
 import {
-  chooseTextDestination, documentKind, newTextTab, openedTextTab, openBrowserText, openNativeText,
-  saveBrowserText, textDirty, type OpenedText, type TextEncoding, type TextKind, type TextTab,
+  chooseTextDestination, documentKind, newTextTab, normalizeTextContent, openedTextTab, openBrowserText, openNativeText,
+  readonlyPreviewTab, saveBrowserText, textDirty,
+  type OpenedText, type ReadonlyPreviewMeta, type TextEncoding, type TextKind, type TextMode, type TextTab,
 } from '../text/document';
+import { parseExplorerError, type WorkspaceTextPreview } from '../explorer/ipc';
 import { saveNativeText } from '../text/attachments';
 import type { Material } from '../chat/model';
 import type { StopChat } from '../chat/ChatPane';
@@ -71,7 +73,8 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   const [missing, setMissing] = useState<Record<string, string>>({});
   const [prompt, setPrompt] = useState<UnsavedPrompt | null>(null);
   const leaveAnswer = useRef<((choice: LeaveChoice) => void) | null>(null);
-  const [encodingFile, setEncodingFile] = useState('');
+  const [encodingPrompt, setEncodingPrompt] = useState<{ name: string; initialEncoding?: TextEncoding; reason?: string } | null>(null);
+  const encodingFile = encodingPrompt?.name ?? '';
   const [encodingError, setEncodingError] = useState('');
   const encodingAnswer = useRef<((value: TextEncoding | null) => void) | null>(null);
   const progressTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -88,7 +91,9 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   function trackTextDraft(id: string) {
     if (!isTauri()) return;
     const tab = opts.current.tabsRef.current.find(tab => tab.id === id);
-    if (tab && tab.kind !== 'pdf') draftWriter.track(tab, columnOf(opts.current.workspaceRef.current, id) ?? 'upper');
+    if (tab && tab.kind !== 'pdf' && !tab.readonlyPreview) {
+      draftWriter.track(tab, columnOf(opts.current.workspaceRef.current, id) ?? 'upper');
+    }
   }
 
   function trackPdfDraft(id: string, state: ReaderState) {
@@ -146,14 +151,14 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   function answerEncoding(value: TextEncoding | null) {
     const resolve = encodingAnswer.current;
     encodingAnswer.current = null;
-    setEncodingFile('');
+    setEncodingPrompt(null);
     resolve?.(value);
   }
 
-  function selectEncoding(name: string) {
+  function selectEncoding(name: string, options?: { initialEncoding?: TextEncoding; reason?: string }) {
     return new Promise<TextEncoding | null>(resolve => {
       encodingAnswer.current = resolve;
-      setEncodingFile(name);
+      setEncodingPrompt({ name, initialEncoding: options?.initialEncoding, reason: options?.reason });
     });
   }
 
@@ -232,12 +237,14 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     column = opts.current.workspaceRef.current.focus,
     restoredId?: string,
     verify?: (tab: TextTab) => void,
+    initialMode?: TextMode,
   ) {
     let file = await load();
     setEncodingError('');
     const existing = opts.current.tabsRef.current.find((tab): tab is TextTab => tab.kind !== 'pdf' && !!file.path && tab.path.toLowerCase() === file.path.toLowerCase());
     if (existing) {
       verify?.(existing);
+      if (initialMode && existing.mode !== initialMode) opts.current.patchText(existing.id, { mode: initialMode });
       opts.current.activate(existing.id, true);
       return existing.id;
     }
@@ -247,11 +254,99 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       try { file = await load(encoding); }
       catch (error) { setEncodingError(String(error)); }
     }
-    const tab = openedTextTab(kind, file);
+    const tab = openedTextTab(kind, file, initialMode);
     verify?.(tab);
     if (restoredId) tab.id = restoredId;
     opts.current.addDocument(tab, column, !!restoredId);
     return tab.id;
+  }
+
+  async function openReadonlyPreview(
+    load: (encoding?: TextEncoding) => Promise<WorkspaceTextPreview>,
+    meta: ReadonlyPreviewMeta,
+    column = opts.current.workspaceRef.current.focus,
+  ): Promise<string> {
+    const existing = opts.current.tabsRef.current.find((tab): tab is TextTab =>
+      tab.kind !== 'pdf' && tab.readonlyPreview?.key === meta.key,
+    );
+    if (existing) {
+      opts.current.activate(existing.id, true);
+      return existing.id;
+    }
+    let preview = await load();
+    setEncodingError('');
+    while (preview.content === null || !preview.encoding) {
+      const encoding = await selectEncoding(preview.name);
+      if (!encoding) return '';
+      try {
+        preview = await load(encoding);
+      } catch (error) {
+        const parsed = parseExplorerError(error);
+        if (parsed.code !== 'invalid_encoding') throw error;
+        setEncodingError(parsed.message);
+      }
+    }
+    const tab = readonlyPreviewTab(
+      { name: preview.name, content: preview.content, encoding: preview.encoding, bom: preview.bom },
+      meta,
+    );
+    opts.current.addDocument(tab, column);
+    return tab.id;
+  }
+
+  async function changeReadonlyPreviewEncoding(
+    tabId: string,
+    load: (encoding: TextEncoding) => Promise<WorkspaceTextPreview>,
+  ): Promise<boolean> {
+    const current = opts.current.tabsRef.current.find((tab): tab is TextTab => tab.kind !== 'pdf' && tab.id === tabId && !!tab.readonlyPreview);
+    if (!current) return false;
+    setEncodingError('');
+    let chosen: TextEncoding | null = await selectEncoding(current.name, {
+      initialEncoding: current.encoding,
+      reason: `选择用于重新读取“${current.name}”的文件编码。`,
+    });
+    while (chosen) {
+      const currentChoice = chosen;
+      try {
+        const preview = await load(currentChoice);
+        if (preview.content === null || !preview.encoding) {
+          setEncodingError('无法用所选编码读取此文件，请选择其他编码。');
+          chosen = await selectEncoding(current.name, {
+            initialEncoding: currentChoice,
+            reason: `选择用于重新读取“${current.name}”的文件编码。`,
+          });
+          continue;
+        }
+        const { source, eol } = normalizeTextContent(preview.content);
+        opts.current.editors.current.get(tabId)?.replaceDoc(source);
+        opts.current.patchText(tabId, {
+          source,
+          savedSource: source,
+          encoding: preview.encoding,
+          savedEncoding: preview.encoding,
+          bom: preview.bom,
+          savedBom: preview.bom,
+          eol,
+        });
+        opts.current.onNotice(`已按 ${preview.encoding} 重新读取 ${current.name}`);
+        return true;
+      } catch (error) {
+        const parsed = parseExplorerError(error);
+        if (parsed.code === 'invalid_encoding') {
+          setEncodingError(parsed.message);
+          chosen = await selectEncoding(current.name, {
+            initialEncoding: currentChoice,
+            reason: `选择用于重新读取“${current.name}”的文件编码。`,
+          });
+          continue;
+        }
+        if (parsed.code === 'stale_session') {
+          throw Error('原文件夹会话已关闭或已切换，当前仅保留已读取的只读快照，无法重新读取文件编码。');
+        }
+        throw Error(parsed.message);
+      }
+    }
+    return false;
   }
 
   async function openPath(
@@ -260,12 +355,13 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     page?: number,
     column = opts.current.workspaceRef.current.focus,
     restoredId?: string,
+    initialMode?: TextMode,
   ) {
     const kind = documentKind(path);
     if (!kind) throw Error('请选择 PDF、Markdown 或 TXT 文件');
     if (kind !== 'pdf') {
       if (expected) throw Error('请选择匹配的 PDF 文件');
-      return openText(kind, encoding => openNativeText(path, encoding), column, restoredId);
+      return openText(kind, encoding => openNativeText(path, encoding), column, restoredId, undefined, initialMode);
     }
     const meta = await invoke<{ name: string; path: string }>('resolve_pdf_meta', { path });
     const buffer = await invoke<ArrayBuffer>('read_pdf_bytes', { path: meta.path });
@@ -418,6 +514,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     const tab = opts.current.tabsRef.current.find(item => item.id === id);
     if (!tab) return false;
     if (tab.kind === 'pdf') return exportTab(id);
+    if (tab.readonlyPreview) return false;
     if (!saveAs && (tab.path || tab.handle) && !textDirty(tab)) return true;
     setOperation('saving');
     if (isTauri()) {
@@ -476,7 +573,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       const tab = opts.current.tabsRef.current.find(item => item.id === id);
       if (!tab || !await mayClose(tab)) return;
       if (tab.kind === 'pdf') await pdfDraftWriter.forget(tab.id);
-      else await draftWriter.forget(tab);
+      else if (!tab.readonlyPreview) await draftWriter.forget(tab);
       await persist(tab).catch(() => {});
       clearTimeout(progressTimers.current.get(id));
       progressTimers.current.delete(id);
@@ -749,6 +846,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     prompt,
     answerLeave,
     encodingFile,
+    encodingPrompt,
     encodingError,
     answerEncoding,
     runOperation,
@@ -758,6 +856,8 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     reportRestoreRender,
     openData,
     openText,
+    openReadonlyPreview,
+    changeReadonlyPreviewEncoding,
     openPath,
     openPaths,
     openCitationPath,

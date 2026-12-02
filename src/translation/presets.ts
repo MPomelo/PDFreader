@@ -1,4 +1,5 @@
-import type { Profile, Protocol } from './client';
+import { QWEN_MT_MODELS, legacyQwenMtModel, isPlaceholderBase, profileBaseUrl, qwenMtLanguages, translationResponseMode,
+  type ApiConfig, type Profile, type Protocol, type ResponseMode } from './client';
 
 export const WEB_TRANSLATORS = [
   { id: 'google-web', name: 'Google 翻译', url: 'https://translate.google.com/' },
@@ -6,7 +7,7 @@ export const WEB_TRANSLATORS = [
 ] as const;
 export type WebTranslator = (typeof WEB_TRANSLATORS)[number];
 
-type Connection = Pick<Profile, 'baseUrl' | 'auth' | 'provider' | 'specialized'>;
+type Connection = Pick<Profile, 'baseUrl' | 'auth' | 'provider' | 'specialized'> & { model?: string };
 export type TranslationPreset = {
   id: string;
   name: string;
@@ -19,7 +20,7 @@ export type TranslationPreset = {
 
 export const PROTOCOL_NAMES: Record<Protocol, string> = {
   'google-cloud': 'Cloud Translation Basic v2', azure: 'Azure Translator 3.0', deepl: 'DeepL API v2',
-  libretranslate: 'LibreTranslate', anthropic: 'Anthropic Messages',
+  libretranslate: 'LibreTranslate', anthropic: 'Anthropic Messages', 'qwen-mt': '百炼 Qwen-MT · 完整响应',
 };
 function dedicatedConnection(baseUrl: string, auth: Profile['auth'], protocol: Protocol): Connection {
   return { baseUrl, auth, provider: 'custom', specialized: protocol === 'anthropic' ? { protocol } : { protocol, targetLanguage: 'zh-Hans' } };
@@ -64,6 +65,10 @@ export const TRANSLATION_PRESETS: readonly TranslationPreset[] = [
   { id: 'qwen', name: '通义千问（阿里云百炼）', category: 'cloud', docs: true,
     details: '预填北京区域的兼容地址。可粘贴控制台提供的其他区域或工作空间专用地址，使用对应区域与空间的密钥。',
     connection: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', auth: 'bearer', provider: 'custom' } },
+  { id: 'qwen-mt', name: '百炼 Qwen-MT', category: 'cloud', docs: true,
+    details: '预填北京共享兼容地址。可以选择其他区域或输入工作空间的兼容地址，并使用对应的百炼 API 密钥。',
+    connection: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', auth: 'bearer', provider: 'custom',
+      model: QWEN_MT_MODELS[0], specialized: { protocol: 'qwen-mt', sourceLanguage: 'auto', targetLanguage: 'zh' } } },
   { id: 'kimi-cn', name: 'Kimi（国内）', category: 'cloud', docs: true,
     details: '国内开放平台账户及 API 密钥，价格与模型以该平台为准。',
     connection: { baseUrl: 'https://api.moonshot.cn/v1', auth: 'bearer', provider: 'custom' } },
@@ -90,16 +95,32 @@ export const TRANSLATION_PRESETS: readonly TranslationPreset[] = [
 ];
 
 export function newTranslationProfile(preset: TranslationPreset): Profile | undefined {
-  if (preset.connection) return { ...preset.connection, id: crypto.randomUUID(), name: preset.name, model: '', presetId: preset.id };
+  if (preset.connection) return { ...preset.connection, id: crypto.randomUUID(), name: preset.name, model: preset.connection.model ?? '', presetId: preset.id };
 }
 
 export function profileRoute(profile: Profile) {
   const specialized = profile.specialized;
   const region = specialized?.region?.trim().toLowerCase();
-  const base = profile.baseUrl.trim().replace(/\/+$/, '');
-  return JSON.stringify([profile.id, base, profile.auth, profile.presetId, specialized?.protocol, region === 'global' ? '' : region || '']);
+  const base = (profileBaseUrl(profile)?.href ?? profile.baseUrl.trim()).replace(/\/+$/, '');
+  return JSON.stringify([profile.id, base, profile.auth, specialized?.protocol, region === 'global' ? '' : region || '']);
 }
 
-export function profileTestIdentity(profile: Profile) {
-  return JSON.stringify([profileRoute(profile), profile.provider, profile.model.trim(), profile.specialized?.sourceLanguage?.trim() || '', profile.specialized?.targetLanguage?.trim() || '']);
+export function profileTestIdentity(profile: Profile, config: ApiConfig, mode: ResponseMode = translationResponseMode(config, profile)) {
+  return JSON.stringify([profileRoute(profile), profile.provider, profile.presetId, profile.model.trim(),
+    profile.specialized?.sourceLanguage?.trim() || '', profile.specialized?.targetLanguage?.trim() || config.targetLanguage.trim(), mode]);
+}
+
+export function qwenMtMigration(profile: Profile, desiredLanguage: string): Profile | undefined {
+  const model = legacyQwenMtModel(profile);
+  const base = profileBaseUrl(profile);
+  const connection = TRANSLATION_PRESETS.find(item => item.id === 'qwen-mt')?.connection;
+  if (!model || !base || !connection) return;
+  const value = desiredLanguage.trim().toLowerCase();
+  const aliases: Record<string, string> = { 'zh-cn': 'zh', 'zh-hans': 'zh', '中文': 'zh', 'zh-tw': 'zh_tw',
+    'zh-hant': 'zh_tw', '繁體中文': 'zh_tw', '英文': 'en', 'en-us': 'en', 'en-gb': 'en' };
+  const targetLanguage = qwenMtLanguages(model).find(language =>
+    [language.code, language.label?.toLowerCase(), language.name.toLowerCase(), language.liteName?.toLowerCase()]
+      .includes(aliases[value] ?? value))?.code || '';
+  return { ...profile, ...connection, presetId: 'qwen-mt', model, baseUrl: isPlaceholderBase(base) ? connection.baseUrl : base.href.replace(/\/+$/, ''),
+    specialized: { protocol: 'qwen-mt', sourceLanguage: 'auto', targetLanguage } };
 }

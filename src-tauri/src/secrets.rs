@@ -49,6 +49,14 @@ fn delete_credential(binding: &str) -> Result<(), String> {
     }
     Ok(())
 }
+fn write_credential(binding: &str, secret: &Secret) -> Result<(), String> {
+    let mut name = target(binding); let mut user = wide("PDFreader");
+    let item = CREDENTIALW { Type: CRED_TYPE_GENERIC, TargetName: name.as_mut_ptr(),
+        CredentialBlobSize: secret.0.len() as u32, CredentialBlob: secret.0.as_ptr() as *mut u8,
+        Persist: CRED_PERSIST_LOCAL_MACHINE, UserName: user.as_mut_ptr(), ..Default::default() };
+    if unsafe { CredWriteW(&item, 0) } == 0 { return Err("安全保存失败。密钥未保存；可重新输入并明确选择“仅本次会话”。".into()); }
+    Ok(())
+}
 impl SecretStore {
     pub fn get(&self, binding: &str) -> Result<Secret, String> {
         if let Some(value) = self.session.lock().map_err(|_| "密钥状态不可用")?.get(binding) {
@@ -66,17 +74,36 @@ impl SecretStore {
     }
     pub fn save(&self, binding: &str, secret: Secret, session_only: bool) -> Result<SecretStatus, String> {
         secret.validate()?;
+        let mut session = self.session.lock().map_err(|_| "密钥状态不可用")?;
         if session_only {
-            self.session.lock().map_err(|_| "密钥状态不可用")?.insert(binding.into(), secret);
+            session.insert(binding.into(), secret);
             return Ok(SecretStatus { mode: "session", available: true });
         }
-        let mut name = target(binding); let mut user = wide("PDFreader");
-        let item = CREDENTIALW { Type: CRED_TYPE_GENERIC, TargetName: name.as_mut_ptr(),
-            CredentialBlobSize: secret.0.len() as u32, CredentialBlob: secret.0.as_ptr() as *mut u8,
-            Persist: CRED_PERSIST_LOCAL_MACHINE, UserName: user.as_mut_ptr(), ..Default::default() };
-        if unsafe { CredWriteW(&item, 0) } == 0 { return Err("安全保存失败。密钥未保存；可重新输入并明确选择“仅本次会话”。".into()); }
-        self.session.lock().map_err(|_| "密钥状态不可用")?.remove(binding);
+        write_credential(binding, &secret)?;
+        session.remove(binding);
         Ok(SecretStatus { mode: "credential", available: true })
+    }
+
+    pub fn save_with_config(&self, binding: &str, secret: Secret, session_only: bool,
+        commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        secret.validate()?;
+        let mut session = self.session.lock().map_err(|_| "密钥状态不可用")?;
+        if session_only {
+            commit()?;
+            session.insert(binding.into(), secret);
+            return Ok(());
+        }
+        let previous = read_credential(binding)?;
+        write_credential(binding, &secret)?;
+        if let Err(error) = commit() {
+            let restored = match previous {
+                Some(previous) => write_credential(binding, &previous),
+                None => delete_credential(binding),
+            };
+            return if restored.is_ok() { Err(error) } else { Err(format!("{error} 新凭据的回退失败，请检查 Windows 凭据管理器。")) };
+        }
+        session.remove(binding);
+        Ok(())
     }
     pub fn delete(&self, binding: &str) -> Result<SecretStatus, String> {
         let removed = self.session.lock().map_err(|_| "密钥状态不可用")?.remove(binding).is_some();
@@ -107,5 +134,19 @@ mod tests {
         let result = store.save(&binding, Secret(b"dummy-key-for-credential-test".to_vec()), false);
         if result.is_ok() { assert_eq!(store.get(&binding).unwrap().0, b"dummy-key-for-credential-test"); store.delete(&binding).unwrap(); }
         assert!(result.is_ok(), "Windows credential store unavailable");
+    }
+
+    #[test]
+    #[ignore = "Requires an interactive Windows credential store; run explicitly with a dummy unique target"]
+    fn windows_credential_is_restored_if_the_config_commit_fails() {
+        let binding = format!("credential-rollback-probe-{}", std::process::id());
+        let store = SecretStore::default();
+        store.save(&binding, Secret::from_key("dummy-original".into()).unwrap(), false).unwrap();
+        let result = store.save_with_config(&binding, Secret::from_key("dummy-replacement".into()).unwrap(), false,
+            || Err("fixture config write failed".into()));
+        let restored = store.get(&binding).map(|secret| secret.0 == b"dummy-original");
+        store.delete(&binding).unwrap();
+        assert_eq!(result.unwrap_err(), "fixture config write failed");
+        assert!(restored.unwrap());
     }
 }

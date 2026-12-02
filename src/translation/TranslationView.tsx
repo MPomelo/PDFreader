@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight16Regular, Note20Regular, ScanText20Regular } from '@fluentui/react-icons';
 import {
-  api, isMachineTranslation, profileIsReady, RequestGate, StreamAccumulator, selectionIdentity, translationTarget,
+  api, connectionBlock, usesServiceLanguages, translationResponseMode, profileIsReady, RequestGate, StreamAccumulator, selectionIdentity, translationTarget,
   type ApiConfig, type ApiResult, type DisplayResult, type SecretStatus,
 } from './client';
 import { APP_EVENTS, onAppEvent } from '../local/events';
@@ -89,7 +89,7 @@ export function TranslationView({
 
   const currentConfig = config ? JSON.stringify(config) : '';
   const profile = config?.profiles.find(item => item.id === config.activeId);
-  const machine = isMachineTranslation(profile);
+  const serviceLanguages = usesServiceLanguages(profile);
   const canTranslate = profileIsReady(profile) && (profile?.auth === 'none' || status.available);
   const documentId = reader?.documentId || '';
 
@@ -273,6 +273,8 @@ export function TranslationView({
 
   async function run(retry?: DisplayResult, excerpt?: TranslationExcerpt) {
     if (!config || !profile || runLock.current) return;
+    const blocked = connectionBlock(profile);
+    if (blocked) { setError(blocked); return; }
     const source = { ...context.current };
     if (retry) {
       if (retry.response.documentId !== source.documentId) return;
@@ -301,7 +303,7 @@ export function TranslationView({
       page: retry?.page || source.selectedPage,
       test: false,
       service: profile.name,
-      domain: machine ? '' : config.prompt,
+      domain: serviceLanguages ? '' : config.prompt,
       language: translationTarget(config, profile),
     };
     const request = { requestId: id, documentId: source.documentId, profileId: profile.id, kind: 'translate' as const, text: source.text };
@@ -318,7 +320,7 @@ export function TranslationView({
           return;
         }
       }
-      if (!machine && config.streaming !== false) {
+      if (translationResponseMode(config, profile) === 'stream') {
         const accumulator = new StreamAccumulator();
         updateLive({
           ...metadata,

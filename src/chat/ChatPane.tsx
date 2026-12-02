@@ -14,6 +14,7 @@ import {
 import { defaultChat, materialMarker, providerName, providers, turnProviderName, type ChatCommand, type ConversationSummary, type Material, type MaterialMode, type MaterialSource, type Provider, type Turn } from './model';
 import { materialLimit, otherRouteTurns, planChatContext, routeKey } from './context';
 import { chatHistory } from './history';
+import { DocumentKindIcon } from '../ui/DocumentKindIcon';
 import './chat.css';
 
 export type { Material } from './model';
@@ -477,7 +478,7 @@ export function ChatPane({ id, visible, incoming, onReceive, onTemporary, docume
             : <button type="button" disabled={adding} onClick={() => { void add(source, 'document'); }}>加入全文</button>}
         </> : matchingDocuments.length ? matchingDocuments.map(item => <button type="button" key={item.id} onClick={() => {
           setSource(item); textarea.current?.focus();
-        }} title={item.name}>{item.name}</button>) : <p>{documents.length ? '没有匹配的文档' : '请先打开文档'}</p>)}
+        }} title={item.name}><DocumentKindIcon kind={item.kind === 'pdf' || item.kind === 'markdown' || item.kind === 'txt' ? item.kind : 'other'} />{item.name}</button>) : <p>{documents.length ? '没有匹配的文档' : '请先打开文档'}</p>)}
         {picker === 'commands' && (matchingCommands.length ? matchingCommands.map(item =>
           <button type="button" key={item.name} onClick={() => chooseCommand(item)} title={item.instruction}>/{item.name}</button>)
           : <p>没有匹配的快捷命令</p>)}

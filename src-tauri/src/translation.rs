@@ -47,6 +47,20 @@ pub fn base_url(profile: &Profile) -> Result<url::Url, String> {
     }
     Ok(url)
 }
+fn request_base(profile: &Profile) -> Result<url::Url, String> {
+    let url = base_url(profile)?;
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    if ["example.com", "example.net", "example.org"].iter().any(|domain| host == *domain ||
+        host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'))) ||
+        host.ends_with(".example") || host.ends_with(".invalid") {
+        return Err("待填写服务地址：请将示例 Base URL 改为实际服务地址。".into());
+    }
+    if profile.specialized.is_none() && dedicated::recognizes_qwen_mt_model(&profile.model) &&
+        Protocol::QwenMt.normalize_base(&profile.base_url).is_ok() {
+        return Err("请在翻译配置中将此百炼服务迁移到 Qwen-MT 专用协议。".into());
+    }
+    Ok(url)
+}
 pub fn binding(profile: &Profile) -> Result<String, String> {
     let mut binding = format!("{}|{}|{}", profile.id, base_url(profile)?, profile.auth);
     if let Some(settings) = &profile.specialized {
@@ -66,11 +80,14 @@ fn validate_profile(p: &Profile) -> Result<(), String> {
     let expected_protocol = p.preset_id.as_deref().and_then(Protocol::for_preset);
     if let Some(settings) = &p.specialized {
         if expected_protocol.is_some_and(|protocol| protocol != settings.protocol) || p.provider != "custom" ||
-            !settings.protocol.accepts_auth(&p.auth) || settings.protocol.machine() && !p.model.is_empty() ||
+            !settings.protocol.accepts_auth(&p.auth) || !settings.protocol.requires_model() && !p.model.is_empty() ||
             p.preset_id.as_deref() == Some("ollama-local") {
             return Err("服务协议、模型或鉴权设置无效。".into());
         }
         settings.validate()?;
+        if settings.protocol == Protocol::QwenMt { settings.qwen_mt_pair(p.model.trim())?; }
+    } else if expected_protocol == Some(Protocol::QwenMt) {
+        return Err("Qwen-MT 预设需要专用翻译协议。".into());
     } else if !matches!(p.auth.as_str(), "bearer" | "api-key" | "none") {
         return Err("服务协议或鉴权设置无效。".into());
     }
@@ -152,13 +169,27 @@ fn save_config(path: &Path, state: &ApiState, config: Config, credential: Option
     let credential = credential.map(|value| -> Result<_, String> {
         let target = profile(&config, &value.profile_id)?;
         if target.auth == "none" { return Err("免密钥服务不接受密钥。".into()); }
+        request_base(&target)?;
         Ok((binding(&target)?, Secret::from_key(value.key)?, value.session_only))
     }).transpose()?;
+    for next in &config.profiles {
+        if next.specialized.as_ref().is_some_and(|settings| settings.protocol == Protocol::QwenMt) {
+            let target = binding(next)?;
+            if previous.profiles.iter().find(|old| old.id == next.id).is_some_and(|old| binding(old).is_ok_and(|old| old != target)) &&
+                !credential.as_ref().is_some_and(|(provided, _, _)| provided == &target) {
+                return Err("请填写适用于新 Qwen-MT 地址的密钥后再保存。".into());
+            }
+        }
+    }
     let legacy = |value: &Config| !value.active_id.is_empty() && value.profiles.iter().all(|p| p.preset_id.is_none() && p.specialized.is_none());
     let specialized = |value: &Config| value.profiles.iter().any(|p| p.specialized.is_some());
     if legacy(&previous) && !legacy(&config) { backup_config(path, &previous, "api-settings-v1.before-3A.json")?; }
     if !specialized(&previous) && specialized(&config) { backup_config(path, &previous, "api-settings-v1.before-3B.json")?; }
-    write_config(path, &config)?;
+    if let Some((target, secret, session_only)) = credential {
+        state.secrets.save_with_config(&target, secret, session_only, || write_config(path, &config))?;
+    } else {
+        write_config(path, &config)?;
+    }
     let mut warnings = Vec::new();
     for old in &previous.profiles {
         if old.auth == "none" { continue; }
@@ -167,11 +198,6 @@ fn save_config(path: &Path, state: &ApiState, config: Config, credential: Option
             .is_some_and(|p| binding(p).is_ok_and(|binding| binding == target));
         if !still_bound && state.secrets.delete(&target).is_err() && warnings.is_empty() {
             warnings.push("配置已保存。部分旧密钥无法从 Windows 凭据管理器清除。".to_string());
-        }
-    }
-    if let Some((target, secret, session_only)) = credential {
-        if let Err(error) = state.secrets.save(&target, secret, session_only) {
-            warnings.push(format!("配置已保存。{error}"));
         }
     }
     Ok((!warnings.is_empty()).then(|| warnings.join(" ")))
@@ -203,7 +229,10 @@ pub fn api_secret_status(app: tauri::AppHandle, state: tauri::State<ApiState>, p
 }
 #[tauri::command]
 pub fn api_secret_save(app: tauri::AppHandle, state: tauri::State<ApiState>, profile_id: String, key: String, session_only: bool) -> Result<SecretStatus, String> {
-    state.secrets.save(&binding(&saved_profile(&app, &state, &profile_id)?)?, crate::secrets::Secret(key.into_bytes()), session_only)
+    let _guard = state.config_lock.lock().map_err(|_| "设置正在使用")?;
+    let saved = profile(&read_config(&config_path(&app)?)?, &profile_id)?;
+    request_base(&saved)?;
+    state.secrets.save(&binding(&saved)?, Secret::from_key(key)?, session_only)
 }
 #[tauri::command]
 pub fn api_secret_delete(app: tauri::AppHandle, state: tauri::State<ApiState>, profile_id: String, expected_profile: Option<Profile>) -> Result<SecretStatus, String> {
@@ -215,6 +244,19 @@ pub fn api_secret_delete(app: tauri::AppHandle, state: tauri::State<ApiState>, p
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApiRequest { pub request_id: String, pub document_id: String, pub profile_id: String, pub kind: String, pub text: String }
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ResponseMode { Stream, Full }
+
+fn response_mode(config: &Config, profile: &Profile) -> ResponseMode {
+    let required = !config.streaming && profile.specialized.is_none() && base_url(profile)
+        .is_ok_and(|url| dedicated::bailian_requires_stream(&url, &profile.model));
+    if required || config.streaming && profile.specialized.as_ref().is_none_or(|settings| settings.protocol.supports_stream()) {
+        ResponseMode::Stream
+    } else {
+        ResponseMode::Full
+    }
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiResult {
@@ -224,12 +266,13 @@ pub struct ApiResult {
     #[serde(skip_serializing_if = "Option::is_none")] pub detected_language: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub billed_characters: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")] pub languages: Vec<dedicated::Language>,
+    #[serde(skip_serializing_if = "Option::is_none")] response_mode: Option<ResponseMode>,
 }
 impl ApiResult {
     fn new(request: ApiRequest, started: Instant) -> Self {
         Self { request_id:request.request_id, document_id:request.document_id, text:String::new(), model:String::new(),
             elapsed_ms:started.elapsed().as_millis(), usage:None, models:Vec::new(), reasoning:String::new(),
-            output_format:None, detected_language:None, billed_characters:None, languages:Vec::new() }
+            output_format:None, detected_language:None, billed_characters:None, languages:Vec::new(), response_mode:None }
     }
 }
 #[derive(Clone, Serialize)]
@@ -247,10 +290,14 @@ fn request_body(config: &Config, p: &Profile, text: &str, is_test: bool) -> Valu
     let endpoint = base_url(p).ok();
     let official = |host: &str, paths: &[&str]| endpoint.as_ref().is_some_and(|url|
         url.scheme() == "https" && url.host_str() == Some(host) && url.port().is_none() && paths.contains(&url.path()));
-    let mimo = p.provider == "mimo" && official("api.xiaomimimo.com", &["/v1"]);
+    let model = p.model.trim();
+    let mimo = matches!(model, "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed") &&
+        (official("api.xiaomimimo.com", &["/v1"]) || official("token-plan-cn.xiaomimimo.com", &["/v1"]));
+    let deepseek = matches!(model, "deepseek-flash" | "deepseek-v4-pro" | "deepseek-v4-flash" | "deepseek-v4-flash-vision-exp") &&
+        official("api.deepseek.com", &["/", "/v1"]);
     let openai = official("api.openai.com", &["/v1"]);
     body[if mimo || openai { "max_completion_tokens" } else { "max_tokens" }] = json!(if is_test { 256 } else { config.max_tokens });
-    if mimo || (p.provider == "deepseek" && official("api.deepseek.com", &["/", "/v1"])) { body["thinking"] = json!({"type":"disabled"}); }
+    if mimo || deepseek { body["thinking"] = json!({"type":"disabled"}); }
     if p.preset_id.as_deref() == Some("openrouter") && official("openrouter.ai", &["/api/v1"]) {
         body["provider"] = json!({"allow_fallbacks":false});
     }
@@ -303,12 +350,17 @@ fn perform_with(config: Config, mut p: Profile, req: ApiRequest, credentials: Cr
     transport: impl FnOnce(&url::Url, &str, Option<&crate::secrets::Secret>, Option<Vec<u8>>, &AtomicBool, Duration) -> Result<http::Response, String>) -> Result<ApiResult, String> {
     let started = Instant::now();
     let models = req.kind == "models";
+    let qwen_mt = p.specialized.as_ref().filter(|settings| settings.protocol == Protocol::QwenMt);
     if !matches!(req.kind.as_str(), "models" | "test" | "math-test" | "translate") || req.document_id.len() > 128 { return Err("请求类型或文档标识无效。".into()); }
+    if qwen_mt.is_some() && !matches!(req.kind.as_str(), "test" | "translate") { return Err("Qwen-MT 只支持固定短句测试和选区翻译。".into()); }
     if !models && p.model.trim().is_empty() { return Err("请填写模型名称。".into()); }
-    let text = request_text(&req);
+    let text = match (qwen_mt, req.kind.as_str()) {
+        (Some(settings), "test") => settings.qwen_mt_sample(),
+        _ => request_text(&req),
+    };
     if !models { validate_text(text)?; }
+    let base = request_base(&p)?;
     let secret = credentials.secret(&p)?;
-    let base = base_url(&p)?;
     let timeout = Duration::from_secs(config.timeout_seconds);
     if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
     if p.preset_id.as_deref() == Some("ollama-local") {
@@ -326,31 +378,44 @@ fn perform_with(config: Config, mut p: Profile, req: ApiRequest, credentials: Cr
             .ok_or("请选择已下载的 Ollama 本地模型，云模型不可用于此配置。")?;
     }
     let url = openai_compat::endpoint_url(&base, if models { "models" } else { "chat/completions" })?;
-    let body = if models { None } else { Some(serde_json::to_vec(&request_body(&config, &p, text, matches!(req.kind.as_str(), "test" | "math-test"))).map_err(|_| "请求生成失败")?) };
+    let body = if models { None } else {
+        let body = if let Some(settings) = qwen_mt {
+            let model = p.model.trim();
+            let (source, target) = settings.qwen_mt_pair(model)?;
+            // The fixed sample may differ from the profile's source language.
+            let source = if req.kind == "test" { "auto" } else { source.unwrap_or("auto") };
+            json!({ "model": model, "messages": [{"role": "user", "content": text}], "stream": false,
+                "translation_options": {"source_lang": source, "target_lang": target} })
+        } else { request_body(&config, &p, text, matches!(req.kind.as_str(), "test" | "math-test")) };
+        Some(serde_json::to_vec(&body).map_err(|_| "请求生成失败")?)
+    };
     if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
     let remaining = timeout.checked_sub(started.elapsed()).filter(|time| !time.is_zero()).ok_or("请求超时。")?;
     let response = transport(&url, &p.auth, secret.as_ref(), body, cancel, remaining)?;
     if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
-    let reasoning = serde_json::from_slice::<Value>(&response.body).ok().and_then(|v| v["choices"][0]["message"]["reasoning_content"].as_str().or_else(|| v["choices"][0]["message"]["reasoning"].as_str()).map(str::to_owned)).unwrap_or_default();
+    let reasoning = if qwen_mt.is_some() { String::new() } else {
+        serde_json::from_slice::<Value>(&response.body).ok().and_then(|v| v["choices"][0]["message"]["reasoning_content"].as_str().or_else(|| v["choices"][0]["message"]["reasoning"].as_str()).map(str::to_owned)).unwrap_or_default()
+    };
     let (text, model, usage, models) = parse_response(response, models)?;
-    Ok(ApiResult { text, model: if model.is_empty() { p.model } else { model }, usage, models, reasoning, ..ApiResult::new(req, started) })
+    Ok(ApiResult { text, model: if model.is_empty() { p.model } else { model }, usage, models, reasoning,
+        output_format: qwen_mt.is_some().then_some("plain"), ..ApiResult::new(req, started) })
 }
 fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials: CredentialSource<'_>,
-    cancel: &AtomicBool, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Result<ApiResult, String> {
+    cancel: &AtomicBool, mode: ResponseMode, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Result<ApiResult, String> {
     let started = Instant::now();
     let settings = p.specialized.as_ref().ok_or("服务缺少协议配置。")?;
     let protocol = settings.protocol;
-    let base = base_url(&p)?;
+    let base = request_base(&p)?;
     let timeout = Duration::from_secs(config.timeout_seconds);
     let remaining = || timeout.checked_sub(started.elapsed()).filter(|time| !time.is_zero()).ok_or_else(|| "请求超时。".to_string());
     let models = req.kind == "models";
     let listing = req.kind == "languages";
     let is_test = matches!(req.kind.as_str(), "test" | "math-test");
     if req.document_id.len() > 128 || !matches!(req.kind.as_str(), "translate" | "test" | "math-test" | "models" | "languages") ||
-        protocol.machine() && (models || req.kind == "math-test" || channel.is_some()) ||
-        listing && protocol != Protocol::Libretranslate || models && channel.is_some() {
+        protocol.uses_service_languages() && (models || req.kind == "math-test") || listing && protocol != Protocol::Libretranslate {
         return Err("此翻译协议不支持所选操作。".into());
     }
+    if protocol == Protocol::QwenMt { return perform_with(config, p, req, credentials, cancel, http::request); }
     let text = request_text(&req);
     if !listing && !models { validate_text(text)?; }
     if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
@@ -361,7 +426,7 @@ fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials:
         if listing { return Ok(ApiResult { languages: available, ..ApiResult::new(req, started) }); }
         settings.validate_libre_pair(&available, is_test)?;
     }
-    if protocol.machine() {
+    if !protocol.requires_model() {
         let request = settings.request(&base, &req.kind, text, &p.auth, secret.as_ref())?;
         let response = request.send(secret.as_ref(), cancel, remaining()?)?;
         let (text, detected_language, billed_characters) = dedicated::machine_response(protocol, response)?;
@@ -378,8 +443,9 @@ fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials:
     let model = p.model.trim();
     if model.is_empty() { return Err("请填写模型名称。".into()); }
     let url = openai_compat::endpoint_url(&base, "v1/messages")?;
-    let body = anthropic_body(&config, model, text, is_test, channel.is_some())?;
-    let (text, reply_model, usage) = if let Some(channel) = channel {
+    let streaming = mode == ResponseMode::Stream;
+    let body = anthropic_body(&config, model, text, is_test, streaming)?;
+    let (text, reply_model, usage) = if streaming {
         let mut parser = crate::chat::Stream::new(crate::chat::Provider::Anthropic);
         let mut seq = 0;
         let mut sent = 0;
@@ -387,7 +453,7 @@ fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials:
         let response = http::request_stream(&url, "anthropic", secret.as_ref(), Some(body), cancel, remaining()?, &mut |bytes| {
             parser.push(bytes)?;
             let text = parser.text();
-            if text.len() != sent && (parser.is_done() || last.elapsed() >= Duration::from_millis(80)) {
+            if let Some(channel) = channel.as_ref().filter(|_| text.len() != sent && (parser.is_done() || last.elapsed() >= Duration::from_millis(80))) {
                 if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
                 seq += 1;
                 channel.send(StreamUpdate { request_id: req.request_id.clone(), document_id: req.document_id.clone(), seq,
@@ -414,10 +480,10 @@ fn anthropic_body(config: &Config, model: &str, text: &str, is_test: bool, strea
         "stream":streaming })).map_err(|_| "无法生成 Anthropic 翻译请求。".into())
 }
 
-fn perform_stream(config: Config, p: Profile, req: ApiRequest, state: &ApiState, cancel: &AtomicBool, channel: tauri::ipc::Channel<StreamUpdate>) -> Result<ApiResult, String> {
-    if !matches!(req.kind.as_str(), "translate" | "test" | "math-test") { return Err("此请求类型不支持流式输出。".into()); }
+fn perform_stream(config: Config, p: Profile, req: ApiRequest, credentials: CredentialSource<'_>,
+    cancel: &AtomicBool, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Result<ApiResult, String> {
     let id = req.request_id.clone(); let doc = req.document_id.clone();
-    perform_with(config, p, req, CredentialSource::Saved(state), cancel, |url, auth, secret, body, flag, timeout| {
+    perform_with(config, p, req, credentials, cancel, |url, auth, secret, body, flag, timeout| {
         let mut body: Value = serde_json::from_slice(&body.ok_or("流式请求缺少正文")?).map_err(|_| "流式请求正文无效")?;
         body["stream"] = json!(true);
         let mut parser = crate::sse::Completion::default();
@@ -427,7 +493,7 @@ fn perform_stream(config: Config, p: Profile, req: ApiRequest, state: &ApiState,
         let response = http::request_stream(url, auth, secret, Some(serde_json::to_vec(&body).map_err(|_| "流式请求正文无效")?), flag, timeout, &mut |bytes| {
             let result = parser.push(bytes);
             let changed = sent_text != parser.text.len() || sent_thought != parser.reasoning.len();
-            if changed && (last.elapsed() >= Duration::from_millis(80) || parser.is_done() || result.is_err()) {
+            if let Some(channel) = channel.as_ref().filter(|_| changed && (last.elapsed() >= Duration::from_millis(80) || parser.is_done() || result.is_err())) {
                 if flag.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
                 seq += 1;
                 channel.send(StreamUpdate { request_id: id.clone(), document_id: doc.clone(), seq,
@@ -440,6 +506,24 @@ fn perform_stream(config: Config, p: Profile, req: ApiRequest, state: &ApiState,
         let complete = parser.complete()?;
         Ok(http::Response { status: 200, body: serde_json::to_vec(&complete).map_err(|_| "无法生成流式结果")? })
     })
+}
+
+fn perform_request(config: Config, p: Profile, req: ApiRequest, credentials: CredentialSource<'_>,
+    cancel: &AtomicBool, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Result<ApiResult, String> {
+    let mode = matches!(req.kind.as_str(), "translate" | "test" | "math-test").then(|| response_mode(&config, &p));
+    let transport_mode = mode.unwrap_or(ResponseMode::Full);
+    if channel.is_some() && transport_mode != ResponseMode::Stream {
+        return Err("当前请求使用完整响应，请刷新翻译设置后重试。".into());
+    }
+    let mut result = if p.specialized.is_some() {
+        perform_specialized(config, p, req, credentials, cancel, transport_mode, channel)
+    } else if transport_mode == ResponseMode::Stream {
+        perform_stream(config, p, req, credentials, cancel, channel)
+    } else {
+        perform_with(config, p, req, credentials, cancel, http::request)
+    }?;
+    result.response_mode = mode;
+    Ok(result)
 }
 #[tauri::command]
 pub async fn api_request(app: tauri::AppHandle, state: tauri::State<'_, ApiState>, request: ApiRequest, expected_profile: Option<Profile>) -> Result<ApiResult, String> {
@@ -455,6 +539,7 @@ async fn execute(app: tauri::AppHandle, state: tauri::State<'_, ApiState>, reque
     if expected_profile.as_ref().is_some_and(|expected| *expected != p) || request.kind == "translate" && p.id != config.active_id {
         return Err("翻译服务配置已更改，请确认当前服务后重试。".into());
     }
+    request_base(&p)?;
     let id = request.request_id.clone();
     if id.is_empty() || id.len() > 128 { return Err("请求标识无效".into()); }
     let cancel = {
@@ -465,9 +550,7 @@ async fn execute(app: tauri::AppHandle, state: tauri::State<'_, ApiState>, reque
     let result = tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app_for_job.state::<ApiState>();
-        if p.specialized.is_some() { perform_specialized(config, p, request, CredentialSource::Saved(&state), &cancel, channel) }
-        else if let Some(channel) = channel { perform_stream(config, p, request, &state, &cancel, channel) }
-        else { perform_with(config, p, request, CredentialSource::Saved(&state), &cancel, http::request) }
+        perform_request(config, p, request, CredentialSource::Saved(&state), &cancel, channel)
     }).await.map_err(|_| "请求工作线程异常结束。".to_string());
     state.jobs.lock().map_err(|_| "任务状态不可用")?.running.remove(&id);
     result?
@@ -476,6 +559,7 @@ async fn execute(app: tauri::AppHandle, state: tauri::State<'_, ApiState>, reque
 pub async fn api_test_profile(app: tauri::AppHandle, state: tauri::State<'_, ApiState>, profile: Profile, kind: String, request_id: String, key: Option<String>) -> Result<ApiResult, String> {
     if !matches!(kind.as_str(), "test" | "math-test" | "models" | "languages") { return Err("仅支持固定样例、模型列表和语言列表。".into()); }
     validate_profile(&profile)?;
+    request_base(&profile)?;
     let (config, secret) = {
         let _guard = state.config_lock.lock().map_err(|_| "设置正在使用")?;
         let config = read_config(&config_path(&app)?)?;
@@ -496,9 +580,7 @@ pub async fn api_test_profile(app: tauri::AppHandle, state: tauri::State<'_, Api
     let request = ApiRequest { request_id: request_id.clone(), document_id: String::new(), profile_id: profile.id.clone(), kind, text: String::new() };
     let cancel = state.start_job(&request_id)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let credentials = CredentialSource::Draft(secret);
-        if profile.specialized.is_some() { perform_specialized(config, profile, request, credentials, &cancel, None) }
-        else { perform_with(config, profile, request, credentials, &cancel, http::request) }
+        perform_request(config, profile, request, CredentialSource::Draft(secret), &cancel, None)
     })
         .await.map_err(|_| "测试工作线程异常结束。".to_string());
     state.finish_job(&request_id)?;
@@ -515,6 +597,7 @@ fn translation_link(id: &str) -> Option<&'static str> {
         "gemini" => "https://aistudio.google.com/docs/openai",
         "openrouter" => "https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion",
         "qwen" => "https://docs.modelstudio.console.alibabacloud.com/en/model-studio/base-url",
+        "qwen-mt" => "https://help.aliyun.com/zh/model-studio/qwen-mt-api",
         "kimi-cn" => "https://platform.kimi.com/docs/api/chat",
         "kimi-global" => "https://platform.kimi.ai/docs/get-your-api-key",
         "glm" => "https://docs.bigmodel.cn/api-reference/模型-api/对话补全",
@@ -546,6 +629,122 @@ pub fn api_cancel(state: tauri::State<ApiState>, request_id: String) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_and_legacy_qwen_configs_load_but_only_real_compatible_routes_can_send() {
+        let mut config = Config::default();
+        let profile = &mut config.profiles[2];
+        profile.model = "qwen-mt".into();
+        let value = serde_json::to_vec(&config).unwrap();
+        let config: Config = serde_json::from_slice(&value).unwrap();
+        validate(&config).unwrap();
+        let mut legacy = config.profiles[2].clone();
+        for kind in ["test", "models", "translate"] {
+            let request = ApiRequest { request_id: kind.into(), document_id: String::new(), profile_id: legacy.id.clone(),
+                kind: kind.into(), text: "fixture".into() };
+            let result = perform_with(config.clone(), legacy.clone(), request, CredentialSource::Draft(None), &AtomicBool::new(false),
+                |_, _, _, _, _, _| panic!("placeholder reached the transport"));
+            assert!(result.err().unwrap().contains("待填写服务地址"));
+        }
+        legacy.base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1".into();
+        assert!(validate_profile(&legacy).is_ok());
+        assert!(request_base(&legacy).unwrap_err().contains("迁移"));
+        legacy.base_url = "https://proxy.example-reader.com/v1".into();
+        assert!(request_base(&legacy).is_ok());
+    }
+
+    #[test]
+    fn qwen_migration_keeps_the_old_config_and_binding_when_saving_fails() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("pdfreader-qwen-migration-{}", std::process::id()));
+        let path = dir.join("api-settings-v1.json");
+        let mut before = Config::default();
+        let legacy = &mut before.profiles[2];
+        legacy.id = format!("test-qwen-migration-{}", std::process::id());
+        legacy.model = "qwen-mt".into();
+        legacy.auth = "api-key".into();
+        let old_binding = binding(legacy).unwrap();
+        let state = ApiState::default();
+        state.secrets.save(&old_binding, Secret::from_key("old-fixture".into()).unwrap(), true).unwrap();
+        write_config(&path, &before).unwrap();
+        let original = fs::read(&path).unwrap();
+        let mut after = before.clone();
+        let updated = &mut after.profiles[2];
+        updated.model = "qwen-mt-plus".into();
+        updated.auth = "bearer".into();
+        updated.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1".into();
+        updated.preset_id = Some("qwen-mt".into());
+        updated.specialized = Some(dedicated::Settings { protocol: Protocol::QwenMt, source_language: "auto".into(),
+            target_language: "zh".into(), region: String::new() });
+        let new_binding = binding(updated).unwrap();
+        let key = |value: &str| Some(CredentialInput { profile_id: after.profiles[2].id.clone(), key: value.into(), session_only: true });
+
+        assert!(save_config(&path, &state, after.clone(), None).is_err());
+        assert!(save_config(&path, &state, after.clone(), key("invalid key")).is_err());
+        let locked = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        assert!(save_config(&path, &state, after.clone(), key("new-fixture")).is_err());
+        drop(locked);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(state.secrets.get(&old_binding).unwrap().0, b"old-fixture");
+        assert!(!state.secrets.status(&new_binding).available);
+
+        save_config(&path, &state, after.clone(), key("new-fixture")).unwrap();
+        assert!(read_config(&path).unwrap().profiles[2] == after.profiles[2]);
+        assert_eq!(state.secrets.get(&new_binding).unwrap().0, b"new-fixture");
+        assert!(!state.secrets.status(&old_binding).available);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Requires native Windows HTTP loopback outside the sandbox"]
+    fn fixed_sample_and_selection_use_the_same_saved_response_mode() {
+        use std::{io::{BufRead, BufReader, Read}, net::TcpListener, thread};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for (streaming, expected_text) in [(true, "The sky is blue."), (true, "selected text"),
+                (false, "The sky is blue."), (false, "selected text")] {
+                let (socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(socket);
+                let mut length = None;
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" { break; }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") { length = Some(value.trim().parse().unwrap()); }
+                }
+                let mut body = vec![0; length.unwrap()];
+                reader.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["stream"], streaming);
+                assert_eq!(body["messages"][1]["content"], expected_text);
+                let (content_type, reply) = if streaming {
+                    ("text/event-stream", concat!("data: {\"choices\":[{\"delta\":{\"content\":\"translated\"},\"finish_reason\":\"stop\"}]}\n\n", "data: [DONE]\n\n"))
+                } else {
+                    ("application/json", r#"{"choices":[{"message":{"content":"translated"},"finish_reason":"stop"}]}"#)
+                };
+                write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            }
+        });
+        let mut config = Config::default();
+        config.timeout_seconds = 5;
+        let mut profile = config.profiles[2].clone();
+        profile.base_url = format!("http://{address}/v1");
+        profile.auth = "none".into();
+        profile.model = "fixture-model".into();
+        for streaming in [true, false] {
+            config.streaming = streaming;
+            for kind in ["test", "translate"] {
+                let request = ApiRequest { request_id: kind.into(), document_id: String::new(), profile_id: profile.id.clone(),
+                    kind: kind.into(), text: "selected text".into() };
+                let result = perform_request(config.clone(), profile.clone(), request, CredentialSource::Draft(None), &AtomicBool::new(false), None).unwrap();
+                assert_eq!(result.text, "translated");
+                assert!(result.response_mode == Some(if streaming { ResponseMode::Stream } else { ResponseMode::Full }));
+            }
+        }
+        server.join().unwrap();
+    }
 
     #[test]
     fn specialized_profiles_keep_legacy_credentials_and_back_up_pre_protocol_config() {
@@ -692,12 +891,154 @@ mod tests {
         let body = request_body(&config, &custom, "α + \\lambda_1 [2]", false);
         assert!(body.get("thinking").is_none()); assert_eq!(body["messages"][1]["content"], "α + \\lambda_1 [2]");
     }
+
+    #[test]
+    fn bailian_requires_stream_only_for_confirmed_chat_models_on_official_routes() {
+        let mut config = Config::default();
+        config.streaming = false;
+        let mut profile = config.profiles[2].clone();
+        for (base, model, expected) in [
+            ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.5-27b", ResponseMode::Stream),
+            ("https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/", "qwen3.5-122b-a10b", ResponseMode::Stream),
+            ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.5-plus", ResponseMode::Full),
+            ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.5-27b-other", ResponseMode::Full),
+            ("https://dashscope.aliyuncs.com:8443/compatible-mode/v1", "qwen3.5-27b", ResponseMode::Full),
+            ("https://dashscope.aliyuncs.com/v1", "qwen3.5-27b", ResponseMode::Full),
+            ("https://dashscope.aliyuncs.com.gateway.com/compatible-mode/v1", "qwen3.5-27b", ResponseMode::Full),
+        ] {
+            profile.base_url = base.into();
+            profile.model = model.into();
+            assert!(response_mode(&config, &profile) == expected, "{base} {model}");
+        }
+
+        config.streaming = true;
+        for (protocol, expected) in [(Protocol::Anthropic, ResponseMode::Stream), (Protocol::QwenMt, ResponseMode::Full),
+            (Protocol::Deepl, ResponseMode::Full)] {
+            profile.specialized = Some(dedicated::Settings { protocol, source_language: String::new(), target_language: String::new(), region: String::new() });
+            assert!(response_mode(&config, &profile) == expected);
+        }
+        config.streaming = false;
+        profile.specialized.as_mut().unwrap().protocol = Protocol::Anthropic;
+        assert!(response_mode(&config, &profile) == ResponseMode::Full);
+    }
+
+    #[test]
+    fn vendor_translation_parameters_follow_the_official_endpoint_and_supported_model() {
+        let config = Config::default();
+        let mut profile = config.profiles[2].clone();
+        for (base, model, token_key, thinking_disabled) in [
+            ("https://api.deepseek.com", "deepseek-flash", "max_tokens", true),
+            ("https://api.deepseek.com/v1/", "deepseek-v4-pro", "max_tokens", true),
+            ("https://api.deepseek.com/v1", "deepseek-v4-flash", "max_tokens", true),
+            ("https://api.deepseek.com", "unknown-deepseek", "max_tokens", false),
+            ("https://api.deepseek.com/v2", "deepseek-flash", "max_tokens", false),
+            ("https://api.deepseek.com.proxy.com/v1", "deepseek-flash", "max_tokens", false),
+            ("https://api.xiaomimimo.com/v1", "mimo-v2.6-flash", "max_completion_tokens", true),
+            ("https://token-plan-cn.xiaomimimo.com/v1/", "mimo-v2.6-pro-ultraspeed", "max_completion_tokens", true),
+            ("https://api.xiaomimimo.com/v1", "unknown-mimo", "max_tokens", false),
+            ("https://api.xiaomimimo.com:8443/v1", "mimo-v2.6-pro", "max_tokens", false),
+            ("https://api.xiaomimimo.com/v1", "deepseek-flash", "max_tokens", false),
+            ("https://gateway.com/v1", "mimo-v2.6-flash", "max_tokens", false),
+        ] {
+            profile.base_url = base.into();
+            profile.model = model.into();
+            for (test, limit) in [(true, 256), (false, config.max_tokens)] {
+                let body = request_body(&config, &profile, "fixture", test);
+                assert_eq!(body[token_key], limit, "{base} {model}");
+                assert_eq!(body.get("max_completion_tokens").is_some(), token_key == "max_completion_tokens");
+                assert_eq!(body["thinking"]["type"].as_str(), thinking_disabled.then_some("disabled"));
+            }
+        }
+    }
+
+    fn qwen_mt_fixture() -> Profile {
+        Profile { id: "qwen-mt-fixture".into(), name: "百炼 Qwen-MT".into(), provider: "custom".into(),
+            base_url: "https://ws-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/".into(),
+            model: "qwen-mt-plus".into(), auth: "bearer".into(), preset_id: Some("qwen-mt".into()),
+            specialized: Some(dedicated::Settings { protocol: Protocol::QwenMt,
+                source_language: "ja".into(), target_language: "zh".into(), region: String::new() }) }
+    }
+
+    #[test]
+    fn qwen_mt_sample_and_selection_use_bearer_and_the_specialized_complete_response() {
+        let mut config = Config::default();
+        config.prompt = "private prompt".into();
+        config.glossary = "private glossary".into();
+        let mut profile = qwen_mt_fixture();
+        for (model, kind, source, target_code, target, original) in [
+            ("qwen-mt-plus", "test", "auto", "zh", "Chinese", "The sky is blue."),
+            ("qwen-mt-plus", "test", "auto", "en", "English", "天空是蓝色的。"),
+            ("qwen-mt-flash", "translate", "Japanese", "zh", "Chinese", "空は青い [1] $x$。"),
+            ("qwen-mt-lite", "translate", "Japanese", "zh", "Chinese", "空は青い [1] $x$。"),
+        ] {
+            profile.model = model.into();
+            profile.specialized.as_mut().unwrap().target_language = target_code.into();
+            validate_profile(&profile).unwrap();
+            let request = ApiRequest { request_id: "fixture".into(), document_id: "doc".into(), profile_id: profile.id.clone(),
+                kind: kind.into(), text: "空は青い [1] $x$。".into() };
+            let credentials = CredentialSource::Draft(Some(Secret::from_key("dummy-qwen-mt".into()).unwrap()));
+            let result = perform_with(config.clone(), profile.clone(), request, credentials, &AtomicBool::new(false),
+                |url, auth, secret, body, _, _| {
+                    assert_eq!(url.as_str(), "https://ws-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions");
+                    assert_eq!(openai_compat::auth_header(auth, secret)?.as_deref(), Some("Authorization: Bearer dummy-qwen-mt\r\n"));
+                    let body: Value = serde_json::from_slice(&body.unwrap()).unwrap();
+                    assert_eq!(body, json!({ "model": model, "stream": false, "messages": [{"role":"user","content":original}],
+                        "translation_options":{"source_lang":source,"target_lang":target} }));
+                    Ok(response(200, json!({"model":model, "usage":{"total_tokens":20},
+                        "choices":[{"finish_reason":"stop","message":{"content":"## 天空是蓝色的。"}}]})))
+                }).unwrap();
+            assert_eq!(result.text, "## 天空是蓝色的。");
+            assert_eq!(result.output_format, Some("plain"));
+            assert_eq!(result.model, model);
+            assert_eq!(result.usage.unwrap()["total_tokens"], 20);
+        }
+
+        let mut invalid = profile.clone();
+        invalid.auth = "api-key".into();
+        assert!(validate_profile(&invalid).is_err());
+        invalid = profile.clone();
+        invalid.model = "qwen-mt".into();
+        assert!(validate_profile(&invalid).is_err());
+        profile.specialized.as_mut().unwrap().target_language = "yue".into();
+        assert!(validate_profile(&profile).is_err());
+        profile.model = "qwen-mt-plus".into();
+        assert!(validate_profile(&profile).is_ok());
+    }
+
+    #[test]
+    fn qwen_mt_discards_cancelled_empty_truncated_and_unsuccessful_responses() {
+        let profile = qwen_mt_fixture();
+        let request = || ApiRequest { request_id: "qwen-fixture".into(), document_id: "fixture-doc".into(),
+            profile_id: profile.id.clone(), kind: "translate".into(), text: "翻訳サンプル".into() };
+        let credential = || CredentialSource::Draft(Some(Secret::from_key("not-a-real-key".into()).unwrap()));
+        let run = |cancel: &AtomicBool, status, reason: Value, text, cancel_after_send| {
+            perform_with(Config::default(), profile.clone(), request(), credential(), cancel, |_, _, _, _, flag, _| {
+                if cancel_after_send { flag.store(true, Ordering::SeqCst); }
+                Ok(response(status, json!({"choices":[{"finish_reason":reason,"message":{"content":text}}]})))
+            })
+        };
+        let early = perform_with(Config::default(), profile.clone(), request(), credential(), &AtomicBool::new(true),
+            |_, _, _, _, _, _| panic!("cancelled request reached the transport"));
+        assert_eq!(early.err().unwrap(), "已取消请求。");
+        for (status, reason, text, cancelled, expected) in [
+            (200, json!("stop"), "translated", true, "已取消请求"),
+            (200, json!("length"), "partial", false, "截断"),
+            (200, Value::Null, "partial", false, "未正常结束"),
+            (200, json!("stop"), "  ", false, "未得到正式译文"),
+            (401, json!("stop"), "private diagnostic", false, "401"),
+        ] {
+            let error = run(&AtomicBool::new(false), status, reason, text, cancelled).err().unwrap();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("private diagnostic"));
+        }
+    }
     #[test]
     fn preset_routes_send_only_the_fixed_sample_with_the_documented_headers_and_limits() {
         let config = Config::default();
         let endpoints = [
             ("deepseek", "https://api.deepseek.com", "bearer", "deepseek", "max_tokens"),
             ("mimo", "https://api.xiaomimimo.com/v1", "api-key", "mimo", "max_completion_tokens"),
+            ("mimo-token-plan", "https://token-plan-cn.xiaomimimo.com/v1", "bearer", "custom", "max_completion_tokens"),
             ("openai", "https://api.openai.com/v1", "bearer", "custom", "max_completion_tokens"),
             ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "bearer", "custom", "max_tokens"),
             ("openrouter", "https://openrouter.ai/api/v1", "bearer", "custom", "max_tokens"),
@@ -708,11 +1049,12 @@ mod tests {
             ("glm", "https://open.bigmodel.cn/api/paas/v4", "bearer", "custom", "max_tokens"),
             ("volcengine", "https://ark.cn-beijing.volces.com/api/v3", "bearer", "custom", "max_tokens"),
             ("siliconflow", "https://api.siliconflow.cn/v1", "bearer", "custom", "max_tokens"),
-            ("custom", "https://example.invalid/v1", "none", "custom", "max_tokens"),
+            ("custom", "http://127.0.0.1:4242/v1", "none", "custom", "max_tokens"),
         ];
         for (preset, endpoint, auth, provider, limit) in endpoints {
+            let model = match preset { "deepseek" => "deepseek-flash", "mimo" | "mimo-token-plan" => "mimo-v2.6-flash", _ => "fixture-model" };
             let instance = Profile { id: "fixture-instance".into(), name: preset.into(), preset_id: Some(preset.into()),
-                provider: provider.into(), base_url: endpoint.into(), model: "fixture-model".into(), auth: auth.into(), specialized: None };
+                provider: provider.into(), base_url: endpoint.into(), model: model.into(), auth: auth.into(), specialized: None };
             validate_profile(&instance).unwrap();
             let request = ApiRequest { request_id: "fixed-test".into(), document_id: String::new(), profile_id: instance.id.clone(),
                 kind: "test".into(), text: "real content sentinel".into() };

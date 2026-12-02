@@ -9,6 +9,7 @@ use std::{
 };
 
 mod files;
+mod explorer;
 mod secrets;
 mod http;
 mod openai_compat;
@@ -217,6 +218,7 @@ fn main() {
     use tauri::{Emitter, Manager};
     tauri::Builder::default()
         .manage(AllowedFiles::default())
+        .manage(explorer::WorkspaceExplorer::default())
         .manage(PdfLayoutCache::default())
         .manage(launch::IncomingPdfs::default())
         .manage(text::TextFiles::default())
@@ -242,6 +244,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             choose_pdf, choose_documents, launch::startup_pdfs, resolve_pdf_meta, read_pdf_bytes, export_pdf, finish_close,
+            explorer::choose_workspace_folder, explorer::open_document_parent_folder, explorer::list_workspace_folder,
+            explorer::open_workspace_file, explorer::read_workspace_text_preview, explorer::create_workspace_entry,
+            explorer::close_workspace_folder,
             native_page_layout, text::read_text, text::choose_text_destination, text::save_text,
             text_drafts::text_draft_list, text_drafts::text_draft_read, text_drafts::text_draft_write,
             text_drafts::text_draft_store_asset, text_drafts::text_draft_read_asset,

@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Add16Regular, ArrowExpand16Regular, ChatBubblesQuestion16Regular, ChevronDown16Regular,
-  Dismiss16Regular, DocumentPdf16Regular, DocumentText16Regular, List16Regular, PanelBottomContract20Regular,
+  Dismiss16Regular, List16Regular, PanelBottomContract20Regular,
   PanelRightContract16Regular, PanelTopContract20Regular, Translate16Regular, WindowMultiple16Regular,
 } from '@fluentui/react-icons';
 import { CommandMenu, dismissToolbarMenus } from '../ui/CommandMenu';
+import { DocumentKindIcon, type VisualDocumentKind } from '../ui/DocumentKindIcon';
 import { displayPath } from '../ui/display-path';
 import { columns, columnName, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, SPLITTER_SIZE, SPLITTER_TRACK_SIZE, type Column } from './layout';
 
-export type HeaderTab = { id: string; kind: string; name: string; path?: string; dirty?: boolean };
+export type HeaderTab = { id: string; kind: string; name: string; path?: string; dirty?: boolean; readonly?: boolean };
 const dragType = 'application/x-pdfreader-tab';
 
 export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose, onMove, onOpen, onNew, onCollapse, onMaximize, maximized, onReset, onExpandTools, narrowCommands }: {
@@ -70,7 +71,7 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
         draggable={!busy} onDragStart={event => { event.dataTransfer.setData(dragType, tab.id); event.dataTransfer.effectAllowed = 'move'; }}>
         <button id={'document-tab-' + tab.id} role="tab" aria-label={tab.name} aria-controls={'document-pane-' + tab.id}
           aria-description={tab.dirty ? (tab.kind === 'pdf' ? '有未导出批注' : '有未保存修改') : undefined}
-          aria-selected={tab.id === selected} aria-disabled={busy || undefined} tabIndex={tab.id === selected ? 0 : -1} title={displayPath(tab.path) || tab.name} onClick={() => { if (!busy) onSelect(tab.id); }}
+          aria-selected={tab.id === selected} aria-disabled={busy || undefined} tabIndex={tab.id === selected ? 0 : -1} title={tab.readonly ? `${tab.name}（纯文本 · 只读）` : displayPath(tab.path) || tab.name} onClick={() => { if (!busy) onSelect(tab.id); }}
           onKeyDown={event => {
             if (busy || event.nativeEvent.isComposing || event.keyCode === 229) return;
             const targets: Record<string, number> = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
@@ -79,7 +80,7 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
             event.preventDefault(); onSelect(next.id); document.getElementById('document-tab-' + next.id)?.focus();
           }}>
           {tab.kind === 'translation' ? <Translate16Regular /> : tab.kind === 'chat' ? <ChatBubblesQuestion16Regular />
-            : tab.kind === 'pdf' ? <DocumentPdf16Regular /> : <DocumentText16Regular />}
+            : <DocumentKindIcon kind={tab.readonly ? 'textPreview' : (tab.kind === 'pdf' || tab.kind === 'markdown' || tab.kind === 'txt' ? tab.kind : 'other') as VisualDocumentKind} />}
           <span>{tab.name}{tabs.some(other => other.id !== tab.id && other.name === tab.name) && tab.path &&
             <small> · {tab.path.split(/[\\/]/).at(-2)}/</small>}</span>
           {tab.dirty && <span className="dirty-dot" role="img" aria-label={tab.kind === 'pdf' ? '有未导出批注' : '有未保存修改'} />}
@@ -90,8 +91,8 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
     <CommandMenu className="new-document" popupClassName="command-menu new-document-menu" withinColumn disabled={busy}
       label={column === 'upper' ? '新建或打开文档' : columnName[column] + '新建或打开文档'} trigger={<Add16Regular />}>
         <button disabled={busy} onClick={onOpen}>打开文档</button>
-        <button disabled={busy} onClick={() => onNew('markdown')}>新建 Markdown</button>
-        <button disabled={busy} onClick={() => onNew('txt')}>新建 TXT</button>
+        <button disabled={busy} onClick={() => onNew('markdown')}><DocumentKindIcon kind="markdown" />新建 Markdown</button>
+        <button disabled={busy} onClick={() => onNew('txt')}><DocumentKindIcon kind="txt" />新建 TXT</button>
         <button disabled={busy} onClick={() => onNew('translation')}>新建译文</button>
         <button disabled={busy} onClick={() => onNew('chat')}>新建 AI 对话</button>
     </CommandMenu>

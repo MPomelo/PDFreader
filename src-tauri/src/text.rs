@@ -74,13 +74,18 @@ fn allowed(path: &Path, files: &AllowedFiles) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-fn read_bytes(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn read_handle_bytes(file: &mut File, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    File::open(path)?.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+    file.take((limit + 1) as u64).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "文件超过大小限制"));
     }
     Ok(bytes)
+}
+
+fn read_bytes(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    read_handle_bytes(&mut file, limit)
 }
 
 fn revision(bytes: &[u8]) -> String {
@@ -105,6 +110,10 @@ fn encoding_for(label: &str) -> Result<&'static Encoding, String> {
         }
         _ => Err("请选择支持的文件编码".into()),
     }
+}
+
+pub(crate) fn decode_bytes(bytes: &[u8], chosen: Option<&str>) -> Result<(Option<&'static str>, bool, Option<String>), String> {
+    decode(bytes, chosen)
 }
 
 fn decode(bytes: &[u8], chosen: Option<&str>) -> Result<(Option<&'static str>, bool, Option<String>), String> {

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, isMachineTranslation, MATH_TEST_TEXT, profileIsReady, RequestGate, translationTarget,
+import { api, bailianRequiresStreaming, connectionBlock, usesServiceLanguages, qwenMtLanguages, QWEN_MT_MODELS, fixedTestText, profileIsReady, RequestGate, translationTarget, translationResponseMode,
   type ApiConfig, type ApiKind, type DisplayResult, type Profile, type ProfileCredential, type ProtocolSettings, type SecretStatus, type TranslationLanguage } from './client';
 import { TranslationOutput } from './TranslationOutput';
 import { TranslationPresetCatalog } from './TranslationPresetCatalog';
-import { newTranslationProfile, profileRoute, profileTestIdentity, PROTOCOL_NAMES, TRANSLATION_PRESETS, type TranslationPreset } from './presets';
+import { newTranslationProfile, profileRoute, profileTestIdentity, qwenMtMigration, PROTOCOL_NAMES, TRANSLATION_PRESETS, type TranslationPreset } from './presets';
 import { Disclosure } from '../ui/Disclosure';
 import { APP_EVENTS, emitAppEvent } from '../local/events';
 import './settings.css';
@@ -29,6 +29,12 @@ const commonLanguages = [
   ['zh-Hans', '简体中文'], ['zh-Hant', '繁体中文'], ['en', '英语'], ['ja', '日语'], ['ko', '韩语'],
   ['fr', '法语'], ['de', '德语'], ['es', '西班牙语'], ['pt', '葡萄牙语'], ['it', '意大利语'],
   ['ru', '俄语'], ['ar', '阿拉伯语'],
+];
+const qwenMtAddresses = [
+  ['https://dashscope.aliyuncs.com/compatible-mode/v1', '北京'],
+  ['https://dashscope-intl.aliyuncs.com/compatible-mode/v1', '新加坡'],
+  ['https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1', '中国香港'],
+  ['https://dashscope-us.aliyuncs.com/compatible-mode/v1', '美国弗吉尼亚'],
 ];
 let verifiedThisSession: Record<string, string> = {};
 
@@ -86,14 +92,22 @@ export function TranslationSettings({
   const dirty = translationDirty || apiDirty;
   const status = statuses[route];
   const canReuseKey = route === savedRoute && !!status?.available;
-  const canConnect = !!profile?.baseUrl.trim() && (profile.auth === 'none' || canReuseKey || pendingCredential);
+  const blocked = profile ? connectionBlock(profile) : '';
+  const canConnect = !!profile && !blocked && (profile.auth === 'none' || canReuseKey || pendingCredential);
   const isOllama = profile?.presetId === 'ollama-local';
   const specialized = profile?.specialized;
-  const machine = isMachineTranslation(profile);
+  const serviceLanguages = usesServiceLanguages(profile);
+  const qwenMt = specialized?.protocol === 'qwen-mt';
+  const qwenLanguages = qwenMt ? qwenMtLanguages(profile?.model || '') : [];
+  const migration = profile && config ? qwenMtMigration(profile, config.targetLanguage) : undefined;
+  const migrating = qwenMt && !!savedProfile && !savedProfile.specialized;
+  const needsNewKey = qwenMt && !!savedProfile && route !== savedRoute;
+  const saveBlocked = qwenMt && (!profileIsReady(profile) || needsNewKey && !pendingCredential);
   const libre = specialized?.protocol === 'libretranslate';
   const disabledTest = !canConnect || !profileIsReady(profile) || !!busy;
   const preset = TRANSLATION_PRESETS.find(item => item.id === (profile?.presetId || profile?.provider));
-  const machineActive = isMachineTranslation(savedConfig ? activeProfile(savedConfig) : undefined);
+  const activeService = savedConfig ? activeProfile(savedConfig) : undefined;
+  const serviceLanguagesActive = usesServiceLanguages(activeService);
 
   useEffect(() => {
     onDirtyChange?.({ translation: translationDirty, api: apiDirty, saving });
@@ -212,7 +226,7 @@ export function TranslationSettings({
     const proof = pendingProof;
     const before = activeProfile(savedConfig);
     const after = activeProfile(next);
-    const routeChanged = before && after ? profileTestIdentity(before) !== profileTestIdentity(after) : before !== after;
+    const routeChanged = before && after ? profileTestIdentity(before, savedConfig) !== profileTestIdentity(after, next) : before !== after;
     const activeCredential = credential && credential.profileId === next.activeId;
     try {
       const warning = await api.save(next, credential);
@@ -222,7 +236,7 @@ export function TranslationSettings({
       clearCredential();
       setConfirmDelete(false);
       if (credential && profile) {
-        const identity = profileTestIdentity(profile);
+        const identity = profileTestIdentity(profile, next);
         setVerified(previous => ({ ...previous, [profile.id]: !warning && proof === identity ? identity : '' }));
         setStatuses(previous => ({ ...previous, [profileRoute(profile)]: { available: false, mode: 'missing' } }));
       }
@@ -242,7 +256,7 @@ export function TranslationSettings({
   }
 
   function saveDraft() {
-    if (!config || !dirty) return;
+    if (!config || !dirty || saveBlocked) return;
     const key = pendingCredential ? keyInput.current?.value.trim() : '';
     const credential = key && profile ? { profileId: profile.id, key, sessionOnly } : undefined;
     void save(config, '设置已保存。', credential);
@@ -273,12 +287,11 @@ export function TranslationSettings({
 
   async function run(kind: TestKind) {
     const listing = kind === 'languages' || kind === 'models';
-    if (!profile || !savedConfig || busy || saving || (kind === 'languages' ? !profile.baseUrl.trim() : !canConnect) ||
+    if (!profile || !savedConfig || busy || saving || blocked || kind !== 'languages' && !canConnect ||
       !listing && !profileIsReady(profile)) return;
     const id = crypto.randomUUID();
     const generation = gate.current.begin(id);
     const key = profile.auth === 'none' || kind === 'languages' ? '' : keyInput.current?.value.trim();
-    const identity = profileTestIdentity(profile);
     setBusy(kind);
     setError('');
     setNotice('');
@@ -299,12 +312,15 @@ export function TranslationSettings({
         setLanguages(response.languages || []);
         setNotice(`已读取 ${response.languages?.length || 0} 种实例语言。`);
       } else {
-        const original = kind === 'math-test' ? MATH_TEST_TEXT : 'The sky is blue.';
+        const mode = response.responseMode;
+        if (!mode || mode !== translationResponseMode(savedConfig, profile)) throw Error('翻译响应模式已变更，请重新读取设置并测试。');
+        const identity = profileTestIdentity(profile, savedConfig, mode);
+        const original = fixedTestText(profile, kind);
         setResult({ response, original, originalRaw: original, page: 0, test: true, testKind: kind, outcome: 'complete',
           service: profile.name, language: translationTarget(savedConfig, profile) });
         if (key) setPendingProof(identity);
         else setVerified(previous => ({ ...previous, [profile.id]: identity }));
-        setNotice('固定样例测试通过。');
+        setNotice(mode === 'stream' ? '流式测试通过。' : '完整响应测试通过。');
       }
     } catch (reason) {
       if (gate.current.accepts(generation, id)) setError(String(reason));
@@ -328,8 +344,12 @@ export function TranslationSettings({
   }
 
   function serviceStatus(item: Profile) {
+    const blocked = connectionBlock(item);
+    if (blocked) return blocked;
     if (!profileIsReady(item) || item.auth !== 'none' && !statuses[profileRoute(item)]?.available) return '待设置';
-    if (verified[item.id] === profileTestIdentity(item)) return '测试通过';
+    if (savedConfig && verified[item.id] === profileTestIdentity(item, savedConfig)) {
+      return translationResponseMode(savedConfig, item) === 'stream' ? '流式测试通过' : '完整响应测试通过';
+    }
     if (item.presetId === 'ollama-local') return '待验证本地模型';
     return '已配置';
   }
@@ -361,10 +381,38 @@ export function TranslationSettings({
           <fieldset className="api-settings" disabled={saving}>
             <legend>{savedProfile ? '编辑服务配置' : '新建服务配置'}</legend>
             {preset && <p className="muted">{preset.details}</p>}
+            {blocked && <p className="muted">{blocked}</p>}
+            {migration && <button type="button" onClick={() => editProfile(migration)}>切换到 Qwen-MT 专用协议</button>}
+            {migrating && <p className="muted">请核对迁移后的地址、模型和语言，并填写该地址的百炼密钥。</p>}
+            {needsNewKey && !migrating && <p className="muted">请填写适用于新地址的密钥。</p>}
             <label className="field">配置名称<input value={profile.name} maxLength={80} onChange={event => editProfile({ name: event.target.value })} /></label>
             {specialized && <p className="muted">{PROTOCOL_NAMES[specialized.protocol]}</p>}
-            <label className="field">Base URL<input type="url" readOnly={!!specialized && !libre && specialized.protocol !== 'azure'} value={profile.baseUrl}
+            <label className="field">Base URL<input type="url" list={qwenMt ? 'qwen-mt-addresses' : undefined}
+              readOnly={!!specialized && !libre && !qwenMt && specialized.protocol !== 'azure'} value={profile.baseUrl}
               onChange={event => editProfile({ baseUrl: event.target.value })} spellCheck={false} /></label>
+            {qwenMt && <>
+              <datalist id="qwen-mt-addresses">{qwenMtAddresses.map(([url, region]) => <option key={url} value={url} label={region} />)}</datalist>
+              <label className="field">鉴权<input value="Authorization: Bearer" readOnly /></label>
+              <label className="field">模型<select aria-label="模型" value={profile.model} onChange={event => editProfile({ model: event.target.value })}>
+                {QWEN_MT_MODELS.map(model => <option key={model} value={model}>{model}</option>)}
+              </select></label>
+              <div className="compact-fields">
+                <label className="field">源语言<select aria-label="源语言" value={specialized.sourceLanguage || 'auto'}
+                  onChange={event => editProtocol({ sourceLanguage: event.target.value })}>
+                  <option value="auto">自动检测</option>
+                  {specialized.sourceLanguage && specialized.sourceLanguage !== 'auto' && !qwenLanguages.some(language => language.code === specialized.sourceLanguage) &&
+                    <option value={specialized.sourceLanguage} disabled>当前模型不支持原选语言</option>}
+                  {qwenLanguages.map(language => <option key={language.code} value={language.code}>{language.label || language.name}</option>)}
+                </select></label>
+                <label className="field">目标语言<select aria-label="目标语言" value={specialized.targetLanguage || ''}
+                  onChange={event => editProtocol({ targetLanguage: event.target.value })}>
+                  {!specialized.targetLanguage && <option value="" disabled>选择目标语言</option>}
+                  {specialized.targetLanguage && !qwenLanguages.some(language => language.code === specialized.targetLanguage) &&
+                    <option value={specialized.targetLanguage} disabled>当前模型不支持原选语言</option>}
+                  {qwenLanguages.map(language => <option key={language.code} value={language.code}>{language.label || language.name}</option>)}
+                </select></label>
+              </div>
+            </>}
             {!isOllama && !specialized && <label className="field">鉴权
               <select aria-label="鉴权" value={profile.auth} onChange={event => editProfile({ auth: event.target.value as Profile['auth'] })}>
                 <option value="bearer">Authorization: Bearer</option><option value="api-key">api-key</option><option value="none">不使用密钥</option>
@@ -376,7 +424,7 @@ export function TranslationSettings({
             </select></label>}
             {specialized?.protocol === 'azure' && <label className="field">Azure 资源区域<input value={specialized.region || ''}
               onChange={event => editProtocol({ region: event.target.value })} maxLength={40} placeholder="例如 eastasia，全局资源可留空" spellCheck={false} /></label>}
-            {machine && specialized && <>
+            {serviceLanguages && !qwenMt && specialized && <>
               <div className="compact-fields">
                 <label className="field">源语言<input list="translation-language-codes" value={specialized.sourceLanguage || ''} maxLength={24}
                   onChange={event => editProtocol({ sourceLanguage: event.target.value })} placeholder="留空自动检测" spellCheck={false} /></label>
@@ -392,7 +440,7 @@ export function TranslationSettings({
               <p className="muted">可填写服务支持的语言代码，例如 zh-Hans、zh-Hant 或 en。译文以纯文本显示。</p>
             </>}
             {isOllama && <p className="muted">仅回环地址。读取本机模型列表后选择模型。</p>}
-            {!machine && <label className="field">模型
+            {!serviceLanguages && <label className="field">模型
               {isOllama && ollamaModelsRoute === route ? <select aria-label="模型" value={profile.model} onChange={event => editProfile({ model: event.target.value })}>
                 <option value="">选择已下载的模型</option>
                 {profile.model && !models.includes(profile.model) && <option value={profile.model} disabled>{profile.model}（未列出）</option>}
@@ -401,12 +449,13 @@ export function TranslationSettings({
                 onChange={event => editProfile({ model: event.target.value })} placeholder={isOllama ? '请先读取本机模型' : '选择或填写服务提供的模型名称'} spellCheck={false} />}
               <datalist id="api-models">{models.map(id => <option key={id} value={id} />)}</datalist>
             </label>}
+            {bailianRequiresStreaming(profile) && <p className="muted">此百炼模型使用流式响应。</p>}
             {profile.auth !== 'none' && <fieldset className="key-settings">
               <legend>API 密钥</legend>
               <p className="muted">{canReuseKey ? status?.mode === 'session' ? '已配置会话密钥。' : '已配置 Windows 凭据。' :
                 status?.mode === 'unavailable' ? 'Windows 凭据管理器不可用。可填写密钥并选择仅本次会话。' :
                   '此配置与地址尚无可用密钥。可填写密钥后测试，保存设置时提交。'}</p>
-              <label className="field">输入新密钥<input ref={keyInput} type="password" autoComplete="off" spellCheck={false}
+              <label className="field">输入新密钥<input ref={keyInput} type="password" autoComplete="off" spellCheck={false} disabled={!!blocked}
                 onChange={event => {
                   setKeyFilled(!!event.target.value.trim());
                   setPendingProof('');
@@ -421,9 +470,9 @@ export function TranslationSettings({
               {canReuseKey && <button type="button" className="btn-danger" disabled={apiDirty || !!busy} onClick={() => void deleteKey()}>删除密钥</button>}
             </fieldset>}
             <div className="panel-actions">
-              {!machine && <button type="button" className="btn-secondary" disabled={!canConnect || !!busy} onClick={() => void run('models')}>读取模型列表</button>}
+              {!serviceLanguages && <button type="button" className="btn-secondary" disabled={!canConnect || !!busy} onClick={() => void run('models')}>读取模型列表</button>}
               <button type="button" className="btn-secondary" disabled={disabledTest} onClick={() => void run('test')}>测试连接（发送固定短句）</button>
-              {!machine && <button type="button" className="btn-secondary" disabled={disabledTest} onClick={() => void run('math-test')}>测试公式（固定样例）</button>}
+              {!serviceLanguages && <button type="button" className="btn-secondary" disabled={disabledTest} onClick={() => void run('math-test')}>测试公式（固定样例）</button>}
             </div>
             <p className="muted">连接测试只发送固定样例。在线服务可能产生费用，失败后可手动重试。</p>
           </fieldset>
@@ -437,7 +486,7 @@ export function TranslationSettings({
               <button type="button" className="btn-danger" disabled={dirty || saving || !!busy}
                 onClick={() => setConfirmDelete(true)}>删除服务配置</button>
             </>}
-            <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存配置</button>
+            <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy || saveBlocked} onClick={saveDraft}>{migrating ? '确认迁移' : '保存配置'}</button>
           </div>
           {confirmDelete && <div role="alert">
             <p>删除「{profile.name}」及其密钥？{savedConfig.activeId === profile.id && '删除后请另选当前服务。'}</p>
@@ -453,10 +502,11 @@ export function TranslationSettings({
     {section === 'translation' && <>
       <h2>翻译偏好</h2>
       <fieldset className="api-settings" disabled={saving}>
-        {machineActive ? <p>在「翻译配置」中设置当前服务的源语言和目标语言。</p> : <>
+        {serviceLanguagesActive ? <p>在「翻译配置」中设置当前服务的源语言和目标语言。</p> : <>
         <label className="field">目标语言<input value={config.targetLanguage} maxLength={50} onChange={event => editPreference({ targetLanguage: event.target.value })} /></label>
         <div className="translation-preferences">
-          <label className="checkbox"><input type="checkbox" checked={config.streaming !== false} onChange={event => editPreference({ streaming: event.target.checked })} />流式输出</label>
+          {bailianRequiresStreaming(activeService) ? <p className="muted">当前百炼模型使用流式响应。</p> :
+            <label className="checkbox"><input type="checkbox" checked={config.streaming !== false} onChange={event => editPreference({ streaming: event.target.checked })} />流式输出</label>}
           <label>回答样式 <select aria-label="回答样式" value={config.answerStyle || 'concise'} onChange={event => editPreference({ answerStyle: event.target.value as 'concise' | 'detailed' })}>
             <option value="concise">普通译文</option><option value="detailed">长回答与术语说明</option>
           </select></label>
@@ -464,7 +514,7 @@ export function TranslationSettings({
         </>}
         <label className="checkbox"><input type="checkbox" checked={automatic} onChange={event => onAutomatic(event.target.checked)} />选中文字后自动翻译（仅本次运行，可能产生费用）</label>
         <p className="muted">Ctrl+Shift+Enter 翻译选区。切换当前服务后可重新启用自动翻译。</p>
-        {!machineActive && <Disclosure label="提示词与术语">
+        {!serviceLanguagesActive && <Disclosure label="提示词与术语">
           <div className="prompt-presets">
             {([['general', '通用'], ['academic', '学术'], ['ai', '计算机 / AI']] as const).map(([id, label]) => (
               <button type="button" className="btn-secondary" key={id} onClick={() => editPreference({ prompt: prompts[id] })}>{label}</button>
@@ -475,12 +525,12 @@ export function TranslationSettings({
         </Disclosure>}
         <div className="compact-fields">
           <label className="field">超时（秒）<input type="number" min={5} max={180} value={config.timeoutSeconds} onChange={event => editPreference({ timeoutSeconds: Number(event.target.value) })} /></label>
-          {!machineActive && <label className="field">输出 token 上限<input type="number" min={128} max={32768} value={config.maxTokens} onChange={event => editPreference({ maxTokens: Number(event.target.value) })} /></label>}
+          {!serviceLanguagesActive && <label className="field">输出 token 上限<input type="number" min={128} max={32768} value={config.maxTokens} onChange={event => editPreference({ maxTokens: Number(event.target.value) })} /></label>}
         </div>
       </fieldset>
       <div className="panel-actions settings-save-bar">
         {dirty && <span className="settings-dirty"><i className="dirty-dot" />有未保存更改</span>}
-        <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy} onClick={saveDraft}>保存设置</button>
+        <button type="button" className="btn-primary" disabled={!dirty || saving || !!busy || saveBlocked} onClick={saveDraft}>保存设置</button>
       </div>
     </>}
     {!!busy && <div role="status" className="panel-actions"><span>{busy === 'models' ? '正在读取模型…' : busy === 'languages' ? '正在读取语言…' : '正在测试…'}</span>

@@ -248,6 +248,12 @@ export function SettingsDialog({
           <label className="checkbox"><input type="checkbox" checked={preferences.selectionPopup} onChange={event => onPreferences({ ...preferences, selectionPopup: event.target.checked })} />拖选结束后显示操作栏</label>
           <label className="checkbox"><input type="checkbox" checked={preferences.showOriginal} onChange={event => onPreferences({ ...preferences, showOriginal: event.target.checked })} />译文中默认展开原文</label>
           <label className="checkbox"><input type="checkbox" checked={preferences.showMetadata} onChange={event => onPreferences({ ...preferences, showMetadata: event.target.checked })} />直接显示模型、耗时与用量</label>
+          <fieldset className="appearance-picker settings-workspace-group"><legend>工作区</legend>
+            <label className="checkbox"><input type="checkbox" checked={preferences.folderFollowActiveDocument}
+              onChange={event => onPreferences({ ...preferences, folderFollowActiveDocument: event.target.checked })} />文件夹面板跟随当前文档</label>
+            <label className="checkbox"><input type="checkbox" checked={!preferences.showLineNumbers}
+              onChange={event => onPreferences({ ...preferences, showLineNumbers: !event.target.checked })} />隐藏编辑器行数条</label>
+          </fieldset>
         </section>}
         <div hidden={!isTranslationGroup(section)}>
           <div className="settings-subnav" role="group" aria-label="翻译设置分类">

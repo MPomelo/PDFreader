@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useDeferredValue, useState } from 'react';
 import { Compartment, EditorState, Transaction, type ChangeSpec } from '@codemirror/state';
-import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
+import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { markdown } from '@codemirror/lang-markdown';
@@ -20,6 +20,7 @@ export interface TextEditor {
   history(): { undo: boolean; redo: boolean };
   insert(text: string, position?: number): void;
   apply(changes: ChangeSpec[]): void;
+  replaceDoc(text: string): void;
   atCoordinates(x: number, y: number): number | undefined;
   track(position: number): () => number;
 }
@@ -35,7 +36,8 @@ const theme = EditorView.theme({
   '.cm-scroller': { fontFamily: 'Consolas, "Microsoft YaHei", monospace', lineHeight: '1.65' },
   '.cm-content': { padding: '12px 0', caretColor: 'var(--text)' },
   '.cm-line': { padding: '0 10px' },
-  '.cm-gutters,.cm-panels': { backgroundColor: 'var(--surface)', color: 'var(--muted)', borderColor: 'var(--border)' },
+  '.cm-gutters': { backgroundColor: 'var(--panel)', color: 'var(--muted)', borderInlineEnd: '1px solid var(--border)' },
+  '.cm-panels': { backgroundColor: 'var(--surface)', color: 'var(--muted)', borderColor: 'var(--border)' },
   '.cm-activeLine,.cm-activeLineGutter': { backgroundColor: 'var(--hover)' },
   '.cm-selectionBackground,.cm-content ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent) !important' },
   '.cm-cursor,.cm-dropCursor': { borderLeftColor: 'var(--text)' },
@@ -81,10 +83,11 @@ function PreviewImage({ alt, src, title, path, staged }: { alt: string; src: str
   return <span className="image-placeholder" title={src}>图片不可用 · {relative || src || alt}</span>;
 }
 
-export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages, onCopy, onError }: {
+export function TextPane({ tab, active, busy, showLineNumbers = true, register, onEdit, onMode, onImages, onCopy, onError }: {
   tab: TextTab;
   active: boolean;
   busy: boolean;
+  showLineNumbers?: boolean;
   register: (id: string, editor: TextEditor | null) => void;
   onEdit: (id: string, source: string | undefined, position: TextTab['position']) => void;
   onMode: (id: string, mode: TextTab['mode']) => void;
@@ -94,9 +97,13 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
 }) {
   const editorHost = useRef<HTMLDivElement>(null);
   const controller = useRef<EditorView | null>(null);
-  const wrap = useRef(new Compartment()).current, readOnly = useRef(new Compartment()).current;
-  const callbacks = useRef({ onEdit, onMode, onImages, busy });
-  callbacks.current = { onEdit, onMode, onImages, busy };
+  const wrap = useRef(new Compartment()).current;
+  const readOnly = useRef(new Compartment()).current;
+  const gutter = useRef(new Compartment()).current;
+  const isReadonlyPreview = !!tab.readonlyPreview;
+  const isReadOnly = busy || isReadonlyPreview;
+  const callbacks = useRef({ onEdit, onMode, onImages, busy, isReadOnly, isReadonlyPreview });
+  callbacks.current = { onEdit, onMode, onImages, busy, isReadOnly, isReadonlyPreview };
   const deferredSource = useDeferredValue(tab.source);
   const Image = useMemo(() => ({ alt, src, title }: { alt: string; src: string; title?: string }) =>
     <PreviewImage key={src} alt={alt} src={src} title={title} path={attachmentSource(tab)} staged={tab.staged} />,
@@ -109,11 +116,16 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
       state: EditorState.create({
         doc: tab.source,
         extensions: [
-          lineNumbers(), highlightActiveLine(), drawSelection(), history(), search({ top: true }), phrases, theme,
+          gutter.of(showLineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
+          highlightActiveLine(), drawSelection(), history(), search({ top: true }), phrases, theme,
           keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
-          wrap.of(tab.wrap ? EditorView.lineWrapping : []), readOnly.of(EditorState.readOnly.of(busy)),
+          wrap.of(tab.wrap ? EditorView.lineWrapping : []), readOnly.of(EditorState.readOnly.of(isReadOnly)),
           ...(tab.kind === 'markdown' ? [markdown(), syntaxHighlighting(defaultHighlightStyle)] : []),
-          EditorView.contentAttributes.of({ 'aria-label': tab.kind === 'txt' ? 'TXT 编辑器' : 'Markdown 编辑器', spellcheck: 'false' }),
+          EditorView.contentAttributes.of({
+            'aria-label': isReadonlyPreview ? '纯文本只读预览' : tab.kind === 'txt' ? 'TXT 编辑器' : 'Markdown 编辑器',
+            'aria-readonly': isReadonlyPreview ? 'true' : 'false',
+            spellcheck: 'false',
+          }),
           EditorView.updateListener.of(update => {
             if (update.docChanged) for (const marker of tracked) marker.position = update.changes.mapPos(marker.position, 1);
             if (!update.docChanged && !update.selectionSet) return;
@@ -154,10 +166,13 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
         if (editorHost.current?.parentElement?.dataset.mode === 'preview') callbacks.current.onMode(tab.id, 'split');
         requestAnimationFrame(() => openSearchPanel(view));
       },
-      undo: () => { undo(view); },
-      redo: () => { redo(view); },
-      history: () => ({ undo: undoDepth(view.state) > 0, redo: redoDepth(view.state) > 0 }),
+      undo: () => { if (!callbacks.current.isReadonlyPreview) undo(view); },
+      redo: () => { if (!callbacks.current.isReadonlyPreview) redo(view); },
+      history: () => callbacks.current.isReadonlyPreview
+        ? { undo: false, redo: false }
+        : { undo: undoDepth(view.state) > 0, redo: redoDepth(view.state) > 0 },
       insert(text, position) {
+        if (callbacks.current.isReadonlyPreview) return;
         const selection = view.state.selection.main;
         const from = position ?? selection.from, to = position ?? selection.to;
         view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true });
@@ -165,6 +180,15 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
       },
       apply(changes) {
         if (changes.length) view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+      },
+      replaceDoc(text) {
+        view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(false)) });
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: text },
+          selection: { anchor: 0 },
+          annotations: Transaction.addToHistory.of(false),
+        });
+        view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(callbacks.current.isReadOnly)) });
       },
       atCoordinates(x, y) {
         const element = document.elementFromPoint(x, y);
@@ -183,8 +207,11 @@ export function TextPane({ tab, active, busy, register, onEdit, onMode, onImages
     controller.current?.dispatch({ effects: wrap.reconfigure(tab.wrap ? EditorView.lineWrapping : []) });
   }, [tab.wrap, wrap]);
   useEffect(() => {
-    controller.current?.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(busy)) });
-  }, [busy, readOnly]);
+    controller.current?.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(isReadOnly)) });
+  }, [isReadOnly, readOnly]);
+  useEffect(() => {
+    controller.current?.dispatch({ effects: gutter.reconfigure(showLineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []) });
+  }, [showLineNumbers, gutter]);
   useEffect(() => { if (active && tab.mode !== 'preview') controller.current?.requestMeasure(); }, [active, tab.mode]);
 
   const copied = useCallback((text: string, message: string) => {

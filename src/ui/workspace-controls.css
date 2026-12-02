@@ -148,9 +148,17 @@
 
 .tab-overflow-popup input { margin: 2px 0; width: 100%; min-width: 0; font: inherit; }
 .document-tab small { font-size: inherit; color: var(--muted); }
+.doc-kind-icon { flex: none; width: 16px; height: 16px; }
+.doc-kind-pdf { color: light-dark(#a34d43, #eb9a8f); }
+.doc-kind-markdown { color: var(--accent); }
+.doc-kind-txt { color: light-dark(#52606d, #9fb0bf); }
+.doc-kind-textPreview { color: light-dark(#7a5c2e, #d4b483); }
+.doc-kind-other { color: var(--muted); opacity: 0.78; }
 .document-tab[data-kind="pdf"] > [role="tab"] svg { color: light-dark(#a34d43, #eb9a8f); }
 .document-tab[data-kind="markdown"] > [role="tab"] svg,
 .document-tab[data-kind="translation"] > [role="tab"] svg { color: var(--accent); }
+.document-tab[data-kind="txt"] > [role="tab"] svg.doc-kind-txt { color: light-dark(#52606d, #9fb0bf); }
+.document-tab[data-kind="txt"] > [role="tab"] svg.doc-kind-textPreview { color: light-dark(#7a5c2e, #d4b483); }
 .document-tab[data-kind="chat"] > [role="tab"] svg { color: light-dark(#72509a, #cdb4ef); }
 
 .workspace .pdf-toolbar { position: relative; }

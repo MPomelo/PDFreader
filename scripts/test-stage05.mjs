@@ -48,6 +48,28 @@ test('dedicated translation caches track protocol, languages and region, and pla
  assert.ok(notesMarkdown(reopened.snapshot.notes).includes('\n````text\n' + plain + '\n````\n'));
  assert.equal((await reopened.cached(fingerprint, first)).outputFormat, 'plain');
 });
+test('Qwen-MT cache varies by effective endpoint, model and language pair', async () => {
+ const specialized = { protocol: 'qwen-mt', sourceLanguage: 'auto', targetLanguage: 'zh' };
+ const service = { ...profile, baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-mt-plus', specialized };
+ const key = (item, preferences = config) => cacheKey(fingerprint, 'source', [], preferences, item);
+ const first = await key(service);
+ assert.equal(await key({ ...service, baseUrl: 'https://DASHSCOPE.ALIYUNCS.COM/compatible-mode/v1/' }), first);
+ assert.equal(await key(service, { ...config, prompt: 'unused', glossary: 'unused', maxTokens: 8192, streaming: false }), first);
+ for (const item of [
+   { ...service, specialized: undefined },
+   { ...service, model: 'qwen-mt-lite' },
+   { ...service, baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
+   { ...service, specialized: { ...specialized, sourceLanguage: 'en' } },
+   { ...service, specialized: { ...specialized, targetLanguage: 'zh_tw' } },
+ ]) assert.notEqual(await key(item), first);
+});
+test('a confirmed Bailian chat model uses the streaming cache in either preference mode', async () => {
+ const service = { ...profile, model: 'qwen3.5-27b', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/' };
+ const key = (item, streaming) => cacheKey(fingerprint, 'source', [], { ...config, streaming }, item);
+ assert.equal(await key(service, true), await key(service, false));
+ const proxy = { ...service, baseUrl: 'https://gateway.com/v1' };
+ assert.notEqual(await key(proxy, true), await key(proxy, false));
+});
 test('cache capacity, recents capacity, content identity and moved path mapping are bounded',async()=>{
  const db=backend(),repo=new LocalRepository(db);await repo.init();
  for(let i=0;i<44;i++)await repo.cache(fingerprint,i.toString(16).padStart(64,'0'),response);

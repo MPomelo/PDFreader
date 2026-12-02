@@ -1,12 +1,13 @@
 import { isTauri } from '@tauri-apps/api/core';
 import {
-  ArrowRedo16Regular, ArrowUndo16Regular, FolderOpen16Regular, Navigation16Regular,
+  ArrowRedo16Regular, ArrowUndo16Regular, Folder16Regular, FolderOpen16Regular, Navigation16Regular,
   PanelLeft20Regular, Print16Regular, SaveArrowRight20Regular, Save16Regular,
 } from '@fluentui/react-icons';
 import { useState, type ReactNode } from 'react';
 import type { Recent } from '../local/repository';
 import { WindowControls } from './WindowControls';
 import { CommandMenu } from './CommandMenu';
+import { DocumentKindIcon } from './DocumentKindIcon';
 import { displayPath } from './display-path';
 
 type Props = {
@@ -18,7 +19,10 @@ type Props = {
   redo: boolean;
   recents: Recent[];
   layoutMenu: ReactNode;
+  canOpenCurrentFolder?: boolean;
   onOpen: () => void;
+  onOpenFolder?: () => void;
+  onOpenCurrentFolder?: () => void;
   onNew: (kind: 'markdown' | 'txt') => void;
   onRecent: (recent: Recent) => void;
   onClearRecents: () => void;
@@ -35,7 +39,7 @@ type Props = {
 
 export function TitleBar({
   busy, navigationPressed, kind, ready, undo, redo, recents, layoutMenu,
-  onOpen, onNew, onRecent, onClearRecents, onSave, onPrint, onUndoRedo, onProperties,
+  canOpenCurrentFolder, onOpen, onOpenFolder, onOpenCurrentFolder, onNew, onRecent, onClearRecents, onSave, onPrint, onUndoRedo, onProperties,
   onCitation, onToggleNavigation, onOpenSettings, onCloseWindow, onError,
 }: Props) {
   const [clearRecents, setClearRecents] = useState(false);
@@ -47,8 +51,12 @@ export function TitleBar({
       disabled={busy} trigger={<><Navigation16Regular /><span>文件</span></>}>
       <section aria-label="新建与打开">
         <button onClick={() => onOpen()}><FolderOpen16Regular />打开文档<kbd>Ctrl+O</kbd></button>
-        <button onClick={() => onNew('markdown')}>新建 Markdown</button>
-        <button onClick={() => onNew('txt')}>新建 TXT</button>
+        {onOpenFolder && <button onClick={onOpenFolder}><Folder16Regular />打开文件夹…</button>}
+        {onOpenCurrentFolder && <button disabled={!canOpenCurrentFolder}
+          title={canOpenCurrentFolder ? '打开当前文档所在的文件夹' : '当前标签没有本地磁盘路径'}
+          onClick={onOpenCurrentFolder}>打开当前文件所在文件夹</button>}
+        <button onClick={() => onNew('markdown')}><DocumentKindIcon kind="markdown" />新建 Markdown</button>
+        <button onClick={() => onNew('txt')}><DocumentKindIcon kind="txt" />新建 TXT</button>
         <CommandMenu label="最近打开的文件" popupClassName="command-menu recent-file-popup" keepOpen
           trigger={<span>最近打开的文件</span>}>
           {recents.length ? recents.map(recent => <button key={recent.fingerprint} title={displayPath(recent.path)}

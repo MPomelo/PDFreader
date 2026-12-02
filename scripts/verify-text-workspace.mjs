@@ -34,6 +34,7 @@ try {
   await context.addInitScript(({ source, png }) => {
     const callbacks = new Map(), events = new Map(), disk = new Map(), images = new Map();
     const saved = [];
+    const workspaceWrites = [];
     let next = 0;
     const markdown = 'C:/samples/例子.markdown';
     const legacy = 'C:/samples/旧文本.txt';
@@ -41,7 +42,29 @@ try {
     disk.set(markdown, { name: '例子.markdown', path: markdown, revision: 'source', encoding: 'UTF-8', bom: false, content: source, assetsDir: '例子.assets' });
     disk.set(draftPath, { name: '恢复测试.txt', path: draftPath, revision: sessionStorage.getItem('fixture-disk-revision') ?? 'original', encoding: 'UTF-8', bom: true,
       content: sessionStorage.getItem('fixture-disk-content') ?? '磁盘原稿\r\n第二行', assetsDir: '恢复测试.assets' });
-    window.fixture = { disk, nextOpen: [markdown], nextSave: '', saved, emit: (event, payload) => events.get(event)?.({ payload }) };
+    disk.set('C:/samples/existing.txt', { name: 'existing.txt', path: 'C:/samples/existing.txt', revision: 'keep-1', encoding: 'UTF-8', bom: false, content: '原有内容不可覆盖', assetsDir: 'existing.assets' });
+
+    const explorerState = {
+      sessionId: '',
+      sessionSeq: 0,
+      rootPath: 'C:/samples',
+      dirs: new Map([
+        ['', [
+          { name: 'existing.txt', relativePath: 'existing.txt', kind: 'file', capability: 'document', documentKind: 'txt', size: 24 },
+          { name: 'fake-png.log', relativePath: 'fake-png.log', kind: 'file', capability: 'textPreview', documentKind: null, size: 64 },
+          { name: 'huge.log', relativePath: 'huge.log', kind: 'file', capability: 'textPreview', documentKind: null, size: 9 * 1024 * 1024 },
+          { name: 'legacy.log', relativePath: 'legacy.log', kind: 'file', capability: 'textPreview', documentKind: null, size: 42 },
+          { name: 'page.html', relativePath: 'page.html', kind: 'file', capability: 'textPreview', documentKind: null, size: 58 },
+          { name: 'photo.png', relativePath: 'photo.png', kind: 'file', capability: 'unsupported', documentKind: null, size: 1024 },
+        ]],
+      ]),
+    };
+    const sortEntries = list => [...list].sort((a, b) => {
+      if ((a.kind === 'directory') !== (b.kind === 'directory')) return a.kind === 'directory' ? -1 : 1;
+      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' });
+    });
+
+    window.fixture = { disk, nextOpen: [markdown], nextSave: '', saved, workspaceWrites, explorerState, emit: (event, payload) => events.get(event)?.({ payload }) };
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' } },
@@ -51,8 +74,136 @@ try {
           case 'plugin:event|listen': events.set(args.event, callbacks.get(args.handler)); return args.handler;
           case 'plugin:window|is_maximized': return false;
           case 'local_read': return { version: 1, revision: 0, data: null };
-          case 'local_write': return { version: 1, revision: 1, data: args.data };
+          case 'local_write':
+            if (args.kind === 'workspace') workspaceWrites.push(args.data);
+            return { version: 1, revision: 1, data: args.data };
           case 'startup_pdfs': return { paths: [], errors: [] };
+          case 'choose_workspace_folder': {
+            explorerState.sessionId = `exp-session-${++explorerState.sessionSeq}`;
+            return {
+              sessionId: explorerState.sessionId,
+              name: 'samples',
+              path: explorerState.rootPath,
+              canonicalPath: explorerState.rootPath,
+              reusedRoot: false,
+            };
+          }
+          case 'close_workspace_folder': {
+            explorerState.sessionId = '';
+            return true;
+          }
+          case 'list_workspace_folder': {
+            if (!explorerState.sessionId || args.sessionId !== explorerState.sessionId) {
+              throw { code: 'stale_session', message: '目录会话已过期' };
+            }
+            const rel = args.relativePath ?? '';
+            const entries = sortEntries(explorerState.dirs.get(rel) ?? []);
+            return {
+              sessionId: explorerState.sessionId,
+              relativePath: rel,
+              entries,
+              total: entries.length,
+              nextCursor: null,
+              hasMore: false,
+            };
+          }
+          case 'open_workspace_file': {
+            if (!explorerState.sessionId || args.sessionId !== explorerState.sessionId) {
+              throw { code: 'stale_session', message: '目录会话已过期' };
+            }
+            const rel = args.relativePath;
+            const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+            const entry = (explorerState.dirs.get(parent) ?? []).find(item => item.relativePath === rel);
+            if (!entry) throw { code: 'not_found', message: '文件不存在' };
+            const fullPath = `${explorerState.rootPath}/${rel}`;
+            return {
+              capability: entry.capability,
+              documentKind: entry.documentKind,
+              name: entry.name,
+              relativePath: rel,
+              path: entry.capability === 'document' ? fullPath : null,
+              displayPath: entry.capability === 'document' ? fullPath : null,
+              size: entry.size ?? 0,
+            };
+          }
+          case 'create_workspace_entry': {
+            if (!explorerState.sessionId || args.sessionId !== explorerState.sessionId) {
+              throw { code: 'stale_session', message: '目录会话已过期' };
+            }
+            const parent = args.parentRelativePath ?? '';
+            const list = explorerState.dirs.get(parent) ?? [];
+            let name = args.name;
+            if (!name || !name.trim() || /[\\/:*?"<>|]/.test(name) || name.endsWith('.') || name.endsWith(' ')) {
+              throw { code: 'invalid_path', message: '名称包含非法字符或格式无效。' };
+            }
+            if (args.kind === 'file') {
+              const dot = name.lastIndexOf('.');
+              if (dot <= 0) name = `${name}.txt`;
+              const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+              if (!['txt', 'md', 'markdown'].includes(ext)) {
+                throw { code: 'invalid_path', message: '新建文件仅支持 .txt、.md 和 .markdown 格式。' };
+              }
+            }
+            if (list.some(item => item.name.toLowerCase() === name.toLowerCase())) {
+              throw { code: 'already_exists', message: '同名文件或文件夹已存在，请改名后重试。' };
+            }
+            const relativePath = parent ? `${parent}/${name}` : name;
+            if (args.kind === 'directory') {
+              const entry = { name, relativePath, kind: 'directory', capability: 'none', documentKind: null, size: null };
+              explorerState.dirs.set(parent, [...list, entry]);
+              explorerState.dirs.set(relativePath, []);
+              return { entry, path: null, displayPath: null };
+            }
+            const docKind = name.toLowerCase().endsWith('.txt') ? 'txt' : 'markdown';
+            const entry = { name, relativePath, kind: 'file', capability: 'document', documentKind: docKind, size: 0 };
+            explorerState.dirs.set(parent, [...list, entry]);
+            const fullPath = `${explorerState.rootPath}/${relativePath}`;
+            disk.set(fullPath, {
+              name,
+              path: fullPath,
+              revision: `created-${++next}`,
+              encoding: 'UTF-8',
+              bom: false,
+              content: '',
+              assetsDir: name.replace(/\.[^.]+$/, '') + '.assets',
+            });
+            return { entry, path: fullPath, displayPath: fullPath };
+          }
+          case 'read_workspace_text_preview': {
+            if (!explorerState.sessionId || args.sessionId !== explorerState.sessionId) {
+              throw { code: 'stale_session', message: '当前目录会话已失效，请重新打开文件夹。' };
+            }
+            const rel = args.relativePath;
+            if (rel === 'fake-png.log') {
+              throw { code: 'binary_file', message: '文件内容包含二进制数据，无法以纯文本打开。' };
+            }
+            if (rel === 'huge.log') {
+              throw { code: 'too_large', message: '文件超过 8 MiB 纯文本预览上限，暂无法打开。' };
+            }
+            if (rel === 'page.html') {
+              return {
+                name: 'page.html',
+                relativePath: rel,
+                encoding: args.encoding ?? 'UTF-8',
+                bom: false,
+                content: '<div class="raw"><script>alert(1)</script></div>\n第二行源码',
+                size: 58,
+              };
+            }
+            if (rel === 'legacy.log') {
+              if (!args.encoding) {
+                return { name: 'legacy.log', relativePath: rel, encoding: null, bom: false, content: null, size: 42 };
+              }
+              if (args.encoding === 'UTF-8') {
+                throw { code: 'invalid_encoding', message: '无法用所选编码读取此文件，请选择其他编码。' };
+              }
+              if (args.encoding === 'Big5') {
+                return { name: 'legacy.log', relativePath: rel, encoding: 'Big5', bom: false, content: 'Big5 重读内容\n第二行', size: 42 };
+              }
+              return { name: 'legacy.log', relativePath: rel, encoding: args.encoding, bom: false, content: '中文 GB18030 日志\r\n第二行', size: 42 };
+            }
+            throw { code: 'not_found', message: '文件不存在' };
+          }
           case 'text_draft_list': return { drafts: Object.values(JSON.parse(sessionStorage.getItem('fixture-drafts') ?? '{}')).map(draft => draft.meta), unreadable: 0 };
           case 'pdf_draft_list': return { drafts: [], unreadable: 0 };
           case 'text_draft_read': return JSON.parse(sessionStorage.getItem('fixture-drafts'))[args.id];
@@ -281,8 +432,163 @@ try {
   await md.press('Control+s');
   await expect(md).toContainText('恢复笔记.assets/恢复图片.png');
   await expect.poll(async () => (await pendingDrafts()).length).toBe(0);
+
+  // Batch 5 回归：文件夹面板行内新建与纯文本只读预览
+  await page.setViewportSize({ width: 1360, height: 860 });
+  await page.locator('#activity-folder').click();
+  const folderPanel = page.getByRole('complementary', { name: '文件夹面板' });
+  await expect(folderPanel).toBeVisible();
+  await folderPanel.getByRole('button', { name: '打开文件夹…', exact: true }).click();
+  await expect(folderPanel.locator('[data-tree-id="existing.txt"]')).toBeVisible();
+
+  // 1) 无扩展名行内新建 -> 实时预览 .txt 并直接以编辑模式打开
+  await folderPanel.getByRole('button', { name: '新建文件', exact: true }).click();
+  await expect(folderPanel.locator('.folder-create-location')).toContainText('位置：根目录');
+  const createFileInput = folderPanel.getByRole('textbox', { name: '新建文件名称', exact: true });
+  await createFileInput.fill('随手记');
+  await expect(folderPanel.locator('.folder-create-preview')).toContainText('将创建为：随手记.txt');
+  await createFileInput.press('Enter');
+  await expect(folderPanel.locator('[data-tree-id="随手记.txt"]')).toBeVisible();
+  await expect(tab('随手记.txt')).toHaveAttribute('aria-selected', 'true');
+  await expect(editor('TXT')).toBeVisible();
+
+  // 2) 新建单级文件夹，随后在其下新建 .md 并直接进入 Markdown 编辑模式
+  await folderPanel.locator('[data-tree-id=""]').click();
+  await folderPanel.locator('[data-tree-id=""]').click(); // 重新展开根目录并选中根
+  await folderPanel.getByRole('button', { name: '新建文件夹', exact: true }).click();
+  const createDirInput = folderPanel.getByRole('textbox', { name: '新建文件夹名称', exact: true });
+  await createDirInput.fill('新目录');
+  await createDirInput.press('Enter');
+  await expect(folderPanel.locator('[data-tree-id="新目录"]')).toHaveAttribute('aria-selected', 'true');
+
+  await folderPanel.getByRole('button', { name: '新建文件', exact: true }).click();
+  await expect(folderPanel.locator('.folder-create-location')).toContainText('位置：新目录/');
+  await folderPanel.getByRole('textbox', { name: '新建文件名称', exact: true }).fill('outline.md');
+  await folderPanel.getByRole('textbox', { name: '新建文件名称', exact: true }).press('Enter');
+  await expect(folderPanel.locator('[data-tree-id="新目录/outline.md"]')).toBeVisible();
+  await expect(tab('outline.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.workspace-slot:not([hidden]) .text-pane')).toHaveAttribute('data-mode', 'edit');
+  await expect(editor('Markdown')).toBeVisible();
+
+  // 3) 重名不覆盖且原位保留输入，Esc 取消行内输入不收起面板
+  await folderPanel.locator('[data-tree-id="existing.txt"]').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '在所在目录新建文件', exact: true }).click();
+  const dupInput = folderPanel.getByRole('textbox', { name: '新建文件名称', exact: true });
+  await dupInput.fill('existing');
+  await dupInput.press('Enter');
+  await expect(folderPanel.locator('.folder-create-error')).toContainText('已存在');
+  await expect(dupInput).toHaveValue('existing');
+  assert.equal(await page.evaluate(() => window.fixture.disk.get('C:/samples/existing.txt').content), '原有内容不可覆盖');
+  await dupInput.press('Escape');
+  await expect(folderPanel.locator('.folder-create-card')).toHaveCount(0);
+  await expect(folderPanel).toBeVisible();
+
+  // 4) 纯文本候选确认提示与只读预览保护（HTML 按源码展示、不可编辑、不触发保存与草稿）
+  const savesBeforePreview = await page.evaluate(() => window.fixture.saved.length);
+  await folderPanel.locator('[data-tree-id="page.html"]').click();
+  await expect(folderPanel.locator('.folder-preview-prompt')).toContainText('此格式无法直接预览');
+  await folderPanel.getByRole('button', { name: '以纯文本打开', exact: true }).click();
+  await expect(tab('page.html')).toHaveAttribute('aria-selected', 'true');
+  const readonlyToolbar = page.getByRole('toolbar', { name: '纯文本只读工具栏' });
+  await expect(readonlyToolbar).toContainText('纯文本 · 只读');
+  await expect(readonlyToolbar.getByRole('button', { name: '保存' })).toHaveCount(0);
+  await expect(readonlyToolbar.getByRole('button', { name: '另存为' })).toHaveCount(0);
+  const readonlyEditor = page.getByRole('textbox', { name: '纯文本只读预览', exact: true });
+  await expect(readonlyEditor).toContainText('<div class="raw"><script>alert(1)</script></div>');
+  await readonlyEditor.click();
+  await page.keyboard.type('试图写入');
+  await readonlyEditor.press('Control+s');
+  await expect(readonlyEditor).not.toContainText('试图写入');
+  assert.equal(await page.evaluate(() => window.fixture.saved.length), savesBeforePreview);
+  await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('纯文本 · 只读');
+  await readonlyToolbar.getByRole('button', { name: '查找', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: '查找', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '全部替换', exact: true })).toHaveCount(0);
+  await button('关闭查找').click();
+
+  // 5) 非 UTF-8 纯文本编码选择、取消保留状态、更换编码重试与刷新内容
+  await folderPanel.locator('[data-tree-id="legacy.log"]').click();
+  await folderPanel.getByRole('button', { name: '以纯文本打开', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '选择文件编码' })).toBeVisible();
+  await page.getByRole('dialog', { name: '选择文件编码' }).getByRole('button', { name: '取消', exact: true }).click();
+  await expect(tab('legacy.log')).toHaveCount(0);
+  await expect(folderPanel.locator('.folder-preview-prompt')).toContainText('legacy.log');
+
+  await folderPanel.getByRole('button', { name: '以纯文本打开', exact: true }).click();
+  await page.getByRole('dialog', { name: '选择文件编码' }).getByRole('button', { name: '打开', exact: true }).click();
+  await expect(tab('legacy.log')).toHaveAttribute('aria-selected', 'true');
+  await expect(readonlyEditor).toContainText('中文 GB18030 日志');
+  await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('GB18030 · CRLF');
+
+  await readonlyToolbar.getByRole('button', { name: '更换编码', exact: true }).click();
+  const encodingDialog = page.getByRole('dialog', { name: '选择文件编码' });
+  await encodingDialog.getByLabel('文件编码').selectOption('UTF-8');
+  await encodingDialog.getByRole('button', { name: '打开', exact: true }).click();
+  await expect(encodingDialog.getByRole('alert')).toContainText('无法用所选编码读取此文件');
+  await encodingDialog.getByLabel('文件编码').selectOption('Big5');
+  await encodingDialog.getByRole('button', { name: '打开', exact: true }).click();
+  await expect(readonlyEditor).toContainText('Big5 重读内容');
+  await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('Big5 · LF');
+
+  // 6) 伪装二进制、超 8 MiB 与不支持格式提示
+  await folderPanel.locator('[data-tree-id="fake-png.log"]').click();
+  await folderPanel.getByRole('button', { name: '以纯文本打开', exact: true }).click();
+  await expect(folderPanel.locator('.folder-feedback-error')).toContainText('二进制');
+  await expect(tab('fake-png.log')).toHaveCount(0);
+
+  await folderPanel.locator('[data-tree-id="huge.log"]').click();
+  await folderPanel.getByRole('button', { name: '以纯文本打开', exact: true }).click();
+  await expect(folderPanel.locator('.folder-feedback-error')).toContainText('8 MiB');
+  await expect(tab('huge.log')).toHaveCount(0);
+
+  await folderPanel.locator('[data-tree-id="photo.png"]').click();
+  await expect(folderPanel.locator('.folder-feedback-info')).toContainText('暂不支持打开此文件类型');
+
+  // 7) 关闭文件夹保留已读取的纯文本快照，工作区持久化与草稿均不包含只读预览
+  await folderPanel.getByRole('button', { name: '更多文件夹操作', exact: true }).click();
+  await page.getByRole('button', { name: '关闭文件夹', exact: true }).click();
+  await expect(folderPanel).toHaveCount(0);
+  await expect(tab('legacy.log')).toBeVisible();
+  await expect(readonlyEditor).toContainText('Big5 重读内容');
+
+  // 8) 行数条背景与编辑区一致、选中行高亮贯穿行数区、保留细竖线，且支持在设置中隐藏/显示行数条
+  const gutterMetrics = await page.locator('.workspace-slot:not([hidden]) .cm-editor').evaluate(el => {
+    const gutter = el.querySelector('.cm-gutters');
+    const activeLine = el.querySelector('.cm-activeLine');
+    const activeGutter = el.querySelector('.cm-activeLineGutter');
+    return {
+      editorBg: getComputedStyle(el).backgroundColor,
+      gutterBg: gutter ? getComputedStyle(gutter).backgroundColor : null,
+      gutterBorderRight: gutter ? getComputedStyle(gutter).borderRightWidth : null,
+      activeLineBg: activeLine ? getComputedStyle(activeLine).backgroundColor : null,
+      activeGutterBg: activeGutter ? getComputedStyle(activeGutter).backgroundColor : null,
+    };
+  });
+  assert.equal(gutterMetrics.gutterBg, gutterMetrics.editorBg);
+  assert.equal(gutterMetrics.gutterBorderRight, '1px');
+  assert.equal(gutterMetrics.activeGutterBg, gutterMetrics.activeLineBg);
+
+  await page.keyboard.press('Control+,');
+  const hideLineNumbers = page.getByRole('checkbox', { name: '隐藏编辑器行数条' });
+  await expect(hideLineNumbers).not.toBeChecked();
+  await hideLineNumbers.check();
+  await button('关闭设置').click();
+  await expect(page.locator('.workspace-slot:not([hidden]) .cm-gutters')).toHaveCount(0);
+  await page.keyboard.press('Control+,');
+  await hideLineNumbers.uncheck();
+  await button('关闭设置').click();
+  await expect(page.locator('.workspace-slot:not([hidden]) .cm-gutters')).toBeVisible();
+  await page.waitForTimeout(700);
+  const persistedNames = await page.evaluate(() => {
+    const last = window.fixture.workspaceWrites.at(-1);
+    return (last?.resources ?? []).map(item => item.name);
+  });
+  assert.ok(!persistedNames.includes('page.html'), 'readonly preview page.html must not persist in workspace');
+  assert.ok(!persistedNames.includes('legacy.log'), 'readonly preview legacy.log must not persist in workspace');
+  assert.equal((await pendingDrafts()).length, 0);
+
   assert.deepEqual(errors, []);
-  console.log('Text workspace browser checks passed (mocked native file IPC, real CodeMirror, Markdown and PDF.js).');
+  console.log('Text workspace browser checks passed (including Batch 5 inline create & readonly plain-text preview).');
 } finally {
   await browser?.close();
   server.kill();

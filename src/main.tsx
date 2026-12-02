@@ -8,7 +8,7 @@ import { useDocumentLifecycle } from './reader/useDocumentLifecycle';
 import { LibraryPanel, type LibraryView } from './local/LibraryPanel';
 import { repository, DEFAULT_READER_PREFERENCES, type Layout, type ReaderPreferences, type ScrollbarMode } from './local/repository';
 import { ResizeHandle } from './ui/ResizeHandle';
-import { DEFAULT_WIDTHS, WIDTHS_KEY, panelLayout, parseWidths } from './ui/panel-widths';
+import { DEFAULT_FOLDER_WIDTH, DEFAULT_WIDTHS, FOLDER_WIDTH_KEY, MIN_FOLDER_WIDTH, MIN_LEFT_WIDTH, WIDTHS_KEY, panelLayout, parseFolderWidth, parseWidths } from './ui/panel-widths';
 import { SettingsDialog, type SettingsSection } from './ui/SettingsDialog';
 import { DocumentToolbar } from './ui/DocumentToolbar';
 import { TextBoxToolbar } from './ui/TextBoxToolbar';
@@ -17,6 +17,9 @@ import { displayPath } from './ui/display-path';
 import { AnnotationPanel } from './ui/AnnotationPanel';
 import { TitleBar } from './ui/TitleBar';
 import { LayoutMenu, WorkspaceRail, type LayoutPreset, type NavigationView } from './ui/WorkspaceRail';
+import { FolderPanel } from './explorer/FolderPanel';
+import { parseExplorerError, readWorkspaceTextPreview } from './explorer/ipc';
+import { useFolderExplorer, type PlainTextPreviewOutcome, type PlainTextPreviewRequest } from './explorer/useFolderExplorer';
 import { PageThumbnails } from './reader/PageThumbnails';
 import { ConfirmDialogs, type TranslationConflict } from './ui/ConfirmDialogs';
 import { useGlobalShortcuts } from './ui/useGlobalShortcuts';
@@ -73,7 +76,9 @@ function App() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [left, setLeft] = useState(false);
-  const [drawer, setDrawer] = useState<'left' | 'right' | null>('right');
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [drawer, setDrawer] = useState<'left' | 'right' | 'folder' | null>('right');
+  const folderScrollTop = useRef(0);
   const lastViewport = useRef(window.innerWidth);
   const [collapsedTools, setCollapsedTools] = useState<Partial<Record<Column, boolean>>>({});
   const [reading, setReading] = useState(false);
@@ -109,6 +114,9 @@ function App() {
   const [viewport, setViewport] = useState(window.innerWidth);
   const [preferredWidths, setPreferredWidths] = useState(() => {
     try { return parseWidths(localStorage.getItem(WIDTHS_KEY)); } catch { return DEFAULT_WIDTHS; }
+  });
+  const [preferredFolderWidth, setPreferredFolderWidth] = useState(() => {
+    try { return parseFolderWidth(localStorage.getItem(FOLDER_WIDTH_KEY)); } catch { return DEFAULT_FOLDER_WIDTH; }
   });
   const pickerColumn = useRef<Column>('upper');
 
@@ -154,7 +162,7 @@ function App() {
     });
   }
   function showAnnotations(id: string) {
-    setNavigationId(id); setAnnotationTab(id); setReading(false); setDrawer('left');
+    setNavigationId(id); setAnnotationTab(id); setReading(false); setFolderOpen(false); setDrawer('left');
     if (!leftDrawer) setLeft(true);
     void panes.current.get(id)?.action('hide-navigation').catch(() => {});
   }
@@ -163,12 +171,13 @@ function App() {
     setAccent(value.accent ?? DEFAULT_ACCENT);
     setPalette(value.palette ?? DEFAULT_PALETTE);
     setDensity(value.density ?? DEFAULT_DENSITY);
-    setPreferredWidths({ left: value.leftWidth, right: value.rightWidth });
+    setPreferredWidths(previous => ({ ...previous, left: value.leftWidth, right: value.rightWidth }));
   }
 
   const {
-    operation, missing, prompt, answerLeave, encodingFile, encodingError, answerEncoding,
-    runOperation, queueOpen, scheduleProgress, reportRestoreRender, openData, fileOpen, choose, openRecent, relocate, locateNote,
+    operation, missing, prompt, answerLeave, encodingFile, encodingPrompt, encodingError, answerEncoding,
+    runOperation, queueOpen, scheduleProgress, reportRestoreRender, openData, openReadonlyPreview, changeReadonlyPreviewEncoding,
+    openPath, fileOpen, choose, openRecent, relocate, locateNote,
     exportTab, saveTab, closeTab, closeWindow, relocateWorkspace, openCitationPath,
     recoverableDrafts, trackTextDraft, recoverTextDraft, discardTextDraft,
     trackPdfDraft, recoverablePdfs, recoverPdfDraft, discardPdfDraft,
@@ -235,15 +244,28 @@ function App() {
   const navigationReader = navigationPdf?.state ?? null;
   const navigationTabId = navigationPdf?.id ?? '';
   const activeNavigation: NavigationView = annotationPdf ? 'annotations' : libraryView;
-  const rightDrawer = !reading && viewport < 900 && horizontalSplit;
-  const shownLeft = !reading && (leftDrawer ? drawer === 'left' : left);
-  const widths = panelLayout(preferredWidths, viewport - (narrow ? 0 : 40), shownLeft, false,
-    leftDrawer ? 360 : 560 + (horizontalSplit ? 320 + SPLITTER_TRACK_SIZE : 0));
-  const shownRight = !rightDrawer || drawer === 'right';
   const readingColumn = reading ? [workspace.focus, ...openColumns].find(column =>
     openColumns.includes(column) && pdfs.some(pdf => pdf.id === workspace.selected[column])) : undefined;
+  const folderEnabled = isTauri();
+  const leftRailWidth = narrow ? 0 : 40;
+  const rightDrawer = !reading && viewport < 900 && horizontalSplit;
+  const minWorkspaceForFolder = 560 + (horizontalSplit && !rightDrawer ? 320 + SPLITTER_TRACK_SIZE : 0);
+  const folderAvailable = viewport - leftRailWidth - minWorkspaceForFolder;
+  const folderDrawer = viewport < 1000 || folderAvailable < MIN_FOLDER_WIDTH;
+  const folderMax = Math.max(MIN_FOLDER_WIDTH, Math.min(380, folderDrawer ? viewport - leftRailWidth - 40 : folderAvailable));
+  const folderWidth = Math.max(MIN_FOLDER_WIDTH, Math.min(folderMax, preferredFolderWidth));
+  const shownFolder = folderEnabled && !readingColumn && (folderDrawer ? drawer === 'folder' : folderOpen);
+  const shownLeft = !reading && !shownFolder && (leftDrawer ? drawer === 'left' : left);
+  const widths = panelLayout(preferredWidths, viewport - leftRailWidth, shownLeft, false,
+    leftDrawer ? 360 : 560 + (horizontalSplit ? 320 + SPLITTER_TRACK_SIZE : 0));
+  const lastFolderDrawer = useRef(folderDrawer);
+  const shownRight = !rightDrawer || drawer === 'right';
   const visibleColumns = readingColumn ? [readingColumn] : openColumns.filter(column => column !== 'right' || shownRight);
   const leftColumn = openColumns.includes('upper') ? 'upper' : 'lower';
+  const activeDiskDocument = active?.path && !(active.kind !== 'pdf' && active.readonlyPreview)
+    ? { id: active.id, name: active.name, path: active.path }
+    : null;
+  const localDocumentCount = tabs.filter(tab => !!tab.path && !(tab.kind !== 'pdf' && tab.readonlyPreview)).length;
   const rightWidth = workspace.rightShare === DEFAULT_RIGHT_SHARE ? preferredWidths.right + 'px' : workspace.rightShare * 100 + '%';
   const displayedGrid: CSSProperties = readingColumn ? {
     gridTemplateAreas: '"' + readingColumn + '"', gridTemplateRows: 'minmax(0, 1fr)', gridTemplateColumns: 'minmax(0, 1fr)',
@@ -260,14 +282,138 @@ function App() {
   modalRef.current = modalOpen;
   const workspaceBusy = !layoutReady || !!operation || modalOpen;
 
-  function chooseDocument(column?: Column) {
-    if (workspaceBusy || exclusive.current || splitterMoving()) return;
+  function targetDocumentColumn(): Column {
     const current = workspaceRef.current;
     const visible = columns.filter(item => !current.collapsed[item] && (!maximizedRef.current || maximizedRef.current === item));
     const selected = current.selected[current.focus];
     const focusedDocument = visible.includes(current.focus) && (!selected || tabsRef.current.some(tab => tab.id === selected));
     const fallback = visible.includes('upper') ? 'upper' : visible[0] ?? 'upper';
-    void choose(column ?? (focusedDocument ? current.focus : fallback));
+    return focusedDocument ? current.focus : fallback;
+  }
+
+  async function openDocumentFromExplorer(path: string): Promise<boolean> {
+    if (workspaceBusy || exclusive.current || splitterMoving()) return false;
+    const targetColumn = targetDocumentColumn();
+    const openedId = await runOperation('opening', () => openPath(path, '', undefined, targetColumn));
+    if (!openedId) return false;
+    const target = columnOf(workspaceRef.current, openedId);
+    if (target === 'right' && rightDrawer) setDrawer('right');
+    else if (folderDrawer && drawer === 'folder') setDrawer(null);
+    return true;
+  }
+
+  async function openCreatedDocumentFromExplorer(path: string): Promise<boolean> {
+    if (workspaceBusy || exclusive.current || splitterMoving()) return false;
+    const targetColumn = targetDocumentColumn();
+    let openedId = '';
+    await runOperation('opening', async () => {
+      try {
+        openedId = await openPath(path, '', undefined, targetColumn, undefined, 'edit');
+      } catch {
+        openedId = '';
+      }
+    });
+    if (!openedId) return false;
+    const target = columnOf(workspaceRef.current, openedId);
+    if (target === 'right' && rightDrawer) setDrawer('right');
+    else if (folderDrawer && drawer === 'folder') setDrawer(null);
+    return true;
+  }
+
+  async function openTextPreviewFromExplorer(request: PlainTextPreviewRequest): Promise<PlainTextPreviewOutcome> {
+    if (workspaceBusy || exclusive.current || splitterMoving()) return { status: 'cancelled' };
+    const targetColumn = targetDocumentColumn();
+    let outcome: PlainTextPreviewOutcome = { status: 'cancelled' };
+    await runOperation('opening', async () => {
+      try {
+        const openedId = await openReadonlyPreview(
+          encoding => readWorkspaceTextPreview(request.sessionId, request.relativePath, encoding),
+          { sessionId: request.sessionId, relativePath: request.relativePath, key: request.key },
+          targetColumn,
+        );
+        if (!openedId) {
+          outcome = { status: 'cancelled' };
+          return;
+        }
+        const target = columnOf(workspaceRef.current, openedId);
+        if (target === 'right' && rightDrawer) setDrawer('right');
+        else if (folderDrawer && drawer === 'folder') setDrawer(null);
+        outcome = { status: 'opened' };
+      } catch (error) {
+        outcome = { status: 'error', error: parseExplorerError(error) };
+      }
+    });
+    return outcome;
+  }
+
+  async function reencodeReadonlyTab(tab: TextTab) {
+    const preview = tab.readonlyPreview;
+    if (!preview || workspaceBusy || exclusive.current || splitterMoving()) return;
+    await runOperation('opening', () =>
+      changeReadonlyPreviewEncoding(tab.id, encoding =>
+        readWorkspaceTextPreview(preview.sessionId, preview.relativePath, encoding),
+      ),
+    );
+  }
+
+  const explorer = useFolderExplorer({
+    panelVisible: shownFolder,
+    followActiveDocument: preferences.folderFollowActiveDocument,
+    localDocumentCount,
+    activeDocument: activeDiskDocument,
+    busy: workspaceBusy,
+    onOpenDocument: openDocumentFromExplorer,
+    onOpenCreatedDocument: openCreatedDocumentFromExplorer,
+    onOpenTextPreview: openTextPreviewFromExplorer,
+  });
+
+  function hideFolderPanel() {
+    if (!folderDrawer) setFolderOpen(false);
+    if (drawer === 'folder') setDrawer(null);
+    requestAnimationFrame(() => {
+      const target = document.getElementById('activity-folder')
+        ?? document.querySelector<HTMLElement>('.workspace-file-menu > .command-trigger');
+      target?.focus();
+    });
+  }
+
+  function showFolderPanel() {
+    setReading(false);
+    setLeft(false);
+    if (folderDrawer) setDrawer('folder');
+    else {
+      if (drawer === 'left') setDrawer(null);
+      setFolderOpen(true);
+    }
+  }
+
+  function toggleFolderPanel() {
+    if (shownFolder) { hideFolderPanel(); return; }
+    showFolderPanel();
+    if (!explorer.session && activeDiskDocument) {
+      void explorer.openParentOfDocument(activeDiskDocument, { showOpeningMessage: true });
+    }
+  }
+
+  async function openFolderFromMenu() {
+    if (workspaceBusy || exclusive.current || splitterMoving()) return;
+    const opened = await explorer.chooseFolder();
+    if (opened) showFolderPanel();
+  }
+
+  function openCurrentFolderFromMenu() {
+    if (workspaceBusy || exclusive.current || splitterMoving() || !activeDiskDocument) return;
+    showFolderPanel();
+    void explorer.openParentOfDocument(activeDiskDocument, { showOpeningMessage: !explorer.session });
+  }
+
+  function resizeFolder(value: number) {
+    setPreferredFolderWidth(Math.max(MIN_FOLDER_WIDTH, Math.min(folderMax, value)));
+  }
+
+  function chooseDocument(column?: Column) {
+    if (workspaceBusy || exclusive.current || splitterMoving()) return;
+    void choose(column ?? targetDocumentColumn());
   }
 
   function hideNavigation() {
@@ -278,6 +424,7 @@ function App() {
 
   function showNavigation(view: NavigationView, toggle = false) {
     if (toggle && shownLeft && activeNavigation === view) { hideNavigation(); return; }
+    setFolderOpen(false);
     if (view === 'annotations' && !navigationTabId) {
       setAnnotationTab('');
       setLibraryView('annotations');
@@ -348,6 +495,8 @@ function App() {
   }
 
   function undoRedo(command: 'undo' | 'redo') {
+    const current = tabsRef.current.find(item => item.id === activeRef.current);
+    if (current && current.kind !== 'pdf' && current.readonlyPreview) return;
     const editor = editors.current.get(activeRef.current);
     if (editor) editor[command]();
     else void action(command);
@@ -355,6 +504,7 @@ function App() {
 
   function closeDrawer() {
     if (drawer === 'left' && shownLeft && leftDrawer) hideNavigation();
+    else if (drawer === 'folder' && shownFolder && folderDrawer) hideFolderPanel();
     else if (drawer === 'right' && rightDrawer) {
       setDrawer(null);
       const column = workspaceRef.current.focus;
@@ -399,7 +549,11 @@ function App() {
   }
   function editText(id: string, source: string | undefined, position: TextTab['position']) {
     cursorStore.set(id, position);
-    if (source !== undefined) patchText(id, { source });
+    if (source !== undefined) {
+      const current = tabsRef.current.find(item => item.id === id);
+      if (current && current.kind !== 'pdf' && current.readonlyPreview) return;
+      patchText(id, { source });
+    }
   }
   function openSettings(section: SettingsSection = 'general') {
     dismissToolbarMenus();
@@ -414,7 +568,7 @@ function App() {
     setCitationId(id);
   }
   function resizeNavigation(value: number) {
-    setPreferredWidths(previous => ({ ...previous, left: Math.max(160, Math.min(widths.leftMax, value)) }));
+    setPreferredWidths(previous => ({ ...previous, left: Math.max(MIN_LEFT_WIDTH, Math.min(widths.leftMax, value)) }));
   }
   async function changePreferences(value: ReaderPreferences) {
     setPreferences(value); prefsRef.current = value;
@@ -509,7 +663,7 @@ function App() {
     } else if (event.type === 'file-open-requested') {
       void fileOpen([new File([new Uint8Array(event.bytes)], event.filename, { type: 'application/pdf' })]);
     } else if (event.type === 'focus') {
-      if (drawer && ((drawer === 'left' && leftDrawer) || (drawer === 'right' && rightDrawer)) &&
+      if (drawer && ((drawer === 'left' && leftDrawer) || (drawer === 'right' && rightDrawer) || (drawer === 'folder' && folderDrawer)) &&
         columnOf(workspaceRef.current, id) !== 'right') closeDrawer();
       const column = columnOf(workspaceRef.current, id);
       if (column && workspaceRef.current.selected[column] === id && workspaceRef.current.focus !== column) focusColumn(column);
@@ -542,7 +696,7 @@ function App() {
         void action('select', id); return true;
       }
       if (reading) { setReading(false); return true; }
-      if (rightDrawer && drawer === 'right' || leftDrawer && drawer === 'left' && shownLeft) { closeDrawer(); return true; }
+      if (folderDrawer && drawer === 'folder' && shownFolder || rightDrawer && drawer === 'right' || leftDrawer && drawer === 'left' && shownLeft) { closeDrawer(); return true; }
       return false;
     },
     onSettings: () => openSettings(),
@@ -551,7 +705,11 @@ function App() {
     onCycleColumns: reverse => cycleColumns(reverse, visibleColumns),
     onRequestTranslation: requestTranslation,
     onChoose: chooseDocument,
-    onSaveTab: (id, saveAs) => { void runOperation('saving', () => saveTab(id, saveAs)); },
+    onSaveTab: (id, saveAs) => {
+      const target = tabsRef.current.find(item => item.id === id);
+      if (target && target.kind !== 'pdf' && target.readonlyPreview) return;
+      void runOperation('saving', () => saveTab(id, saveAs));
+    },
     onCloseTab: id => { void closeTab(id); },
     onReaderUndoRedo: command => { void action(command); },
     onActivateTab: id => {
@@ -573,8 +731,17 @@ function App() {
     lastViewport.current = viewport;
     if (!localReady) return;
     if (previous >= 1150 && leftDrawer && left) setDrawer('left');
-    else if (previous >= 900 && viewport < 900 && horizontalSplit) setDrawer(current => current === 'left' && leftDrawer ? current : 'right');
+    else if (previous >= 900 && viewport < 900 && horizontalSplit) {
+      setDrawer(current => (current === 'left' && leftDrawer) || (current === 'folder' && folderDrawer) ? current : 'right');
+    }
   }, [viewport, localReady, leftDrawer, horizontalSplit, left]);
+  useEffect(() => {
+    const previous = lastFolderDrawer.current;
+    lastFolderDrawer.current = folderDrawer;
+    if (!localReady) return;
+    if (!previous && folderDrawer && folderOpen) setDrawer(current => current === 'left' && leftDrawer ? current : 'folder');
+    else if (previous && !folderDrawer && drawer === 'folder') { setFolderOpen(true); setDrawer(null); }
+  }, [folderDrawer, localReady, folderOpen, drawer, leftDrawer]);
   useEffect(() => {
     const change = () => setSystemTheme(systemColorScheme.matches ? 'dark' : 'light');
     systemColorScheme.addEventListener('change', change);
@@ -597,6 +764,7 @@ function App() {
   }, [preferences.uiFontSize, preferences.translationFontSize]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => { try { localStorage.setItem(WIDTHS_KEY, JSON.stringify(preferredWidths)); } catch {} }, [preferredWidths]);
+  useEffect(() => { try { localStorage.setItem(FOLDER_WIDTH_KEY, String(preferredFolderWidth)); } catch {} }, [preferredFolderWidth]);
   useEffect(() => {
     if (!localReady) return;
     const timer = setTimeout(() => { void repository.saveLayout(layoutRef.current).catch(() => {}); }, 400);
@@ -621,7 +789,8 @@ function App() {
       onFind={() => editors.current.get(id)?.find()} onUndo={() => editors.current.get(id)?.undo()}
       onRedo={() => editors.current.get(id)?.redo()} onWrap={() => patchText(id, { wrap: !tab.wrap })}
       onMode={mode => patchText(id, { mode })} onImage={() => { imageTarget.current = id; imageInput.current?.click(); }}
-      onUtf8={() => patchText(id, { encoding: 'UTF-8', bom: false })} />;
+      onUtf8={() => patchText(id, { encoding: 'UTF-8', bom: false })}
+      onChangeEncoding={tab.readonlyPreview ? () => { void reencodeReadonlyTab(tab); } : undefined} />;
     const translationColumn = translation && columnOf(workspace, translation.id);
     return <DocumentToolbar reader={tab.state} fontSize={preferences.uiFontSize} findAdapter={panes.current.get(id)} density={density}
       keyboardActive={column === (readingColumn ?? workspace.focus)} busy={workspaceBusy}
@@ -648,7 +817,7 @@ function App() {
   function renderTabs(column: Column) {
     const items = workspace.order[column].flatMap<HeaderTab>(id => {
       const tab = tabs.find(item => item.id === id);
-      if (tab) return [{ ...tab, dirty: isTabDirty(tab) || !!pendingNote(id) }];
+      if (tab) return [{ ...tab, dirty: isTabDirty(tab) || !!pendingNote(id), readonly: tab.kind !== 'pdf' && !!tab.readonlyPreview }];
       const extra = extras.find(item => item.id === id);
       return extra ? [{ ...extra, dirty: false }] : [];
     });
@@ -689,6 +858,7 @@ function App() {
   async function makeMaterial(id: string, mode: 'selection' | 'page' | 'document'): Promise<Material> {
     const tab = tabsRef.current.find(item => item.id === id);
     if (!tab) throw Error('请先打开材料所在的文档。');
+    if (tab.kind !== 'pdf' && tab.readonlyPreview) throw Error('临时只读纯文本预览不支持作为 AI 引用资料。');
     if (tab.kind === 'pdf') {
       const state = tab.state;
       const pane = panes.current.get(id);
@@ -731,7 +901,7 @@ function App() {
     },
     onReset: resetWorkspace, onRestore: () => setMaximized(null), onReading: toggleReading, onScrollbar: setScrollbarMode,
   };
-  const activeReady = active?.kind === 'pdf' ? !!active.state : !!active;
+  const activeReady = active?.kind === 'pdf' ? !!active.state : !!active && !active.readonlyPreview;
   const history = active?.kind === 'pdf' ? active.state?.annotationHistory : editors.current.get(activeId)?.history();
   return <div className={'app workspace' + (readingColumn ? ' reading-mode' : '')}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { if (!isTauri()) setDragging(true); event.preventDefault(); } }}
@@ -745,7 +915,11 @@ function App() {
     <TitleBar busy={workspaceBusy} navigationPressed={shownLeft} kind={active?.kind} ready={activeReady}
       undo={!!history?.undo} redo={!!history?.redo} recents={library.book.recents}
       layoutMenu={<LayoutMenu {...layoutMenuProps} nested />}
-      onOpen={chooseDocument} onNew={createText}
+      canOpenCurrentFolder={!!activeDiskDocument}
+      onOpen={chooseDocument}
+      onOpenFolder={folderEnabled ? () => { void openFolderFromMenu(); } : undefined}
+      onOpenCurrentFolder={folderEnabled ? openCurrentFolderFromMenu : undefined}
+      onNew={createText}
       onRecent={recent => { void openRecent(recent); }} onClearRecents={() => { void repository.clearRecents().catch(error => setError(String(error))); }}
       onSave={asCopy => { void runOperation(asCopy ? 'saving' : active?.kind === 'pdf' ? 'exporting' : 'saving', () => saveTab(activeId, asCopy)); }}
       onPrint={() => { void action('print'); }} onUndoRedo={undoRedo}
@@ -778,9 +952,49 @@ function App() {
       <button onClick={() => { void repository.recover(problem).then(setNotice).catch(error => setError(String(error))); }}>备份并恢复</button>
     </div>)}
     <main>
-      {!readingColumn && <WorkspaceRail selected={shownLeft ? activeNavigation : null} busy={workspaceBusy}
+      {!readingColumn && <WorkspaceRail selected={shownLeft ? activeNavigation : null}
+        folderActive={shownFolder} onToggleFolder={folderEnabled ? toggleFolderPanel : undefined}
+        busy={workspaceBusy}
         pending={!!(navigationReader?.dirty || pendingNote(navigationTabId))} updateAvailable={updateAvailable} onView={view => showNavigation(view, true)}
         layoutMenu={<LayoutMenu {...layoutMenuProps} />} onSettings={() => openSettings()} />}
+      {shownFolder && <div id="folder-panel" className={'panel-shell folder-shell' + (folderDrawer ? ' folder-drawer' : '')} style={{ width: folderWidth }}>
+        {!folderDrawer && <ResizeHandle side="left" width={folderWidth} min={MIN_FOLDER_WIDTH} max={folderMax} defaultWidth={DEFAULT_FOLDER_WIDTH}
+          label="调整文件夹面板宽度" controlsId="folder-panel" onResize={resizeFolder} disabled={workspaceBusy} />}
+        <FolderPanel
+          session={explorer.session}
+          branches={explorer.branches}
+          expanded={explorer.expanded}
+          selectedPath={explorer.selectedPath}
+          focusedPath={explorer.focusedPath}
+          activeRelativePath={explorer.activeRelativePath}
+          locateSignal={explorer.locateSignal}
+          openingNotice={explorer.openingNotice}
+          feedback={explorer.feedback}
+          pendingPreview={explorer.pendingPreview}
+          openingPreview={explorer.openingPreview}
+          hasExpandedSubdirs={explorer.hasExpandedSubdirs}
+          activeDocument={activeDiskDocument}
+          busy={workspaceBusy}
+          savedScrollTop={folderScrollTop.current}
+          onScrollChange={top => { folderScrollTop.current = top; }}
+          onSelectPath={explorer.setSelectedPath}
+          onFocusPath={explorer.setFocusedPath}
+          onChooseFolder={() => { void explorer.chooseFolder(); }}
+          onOpenCurrentFolder={openCurrentFolderFromMenu}
+          onCloseFolder={() => { void explorer.closeFolder(); hideFolderPanel(); }}
+          onToggleDirectory={path => { void explorer.toggleDirectory(path); }}
+          onEnsureDirectoryExpanded={explorer.ensureDirectoryExpanded}
+          onOpenEntry={entry => { void explorer.openEntry(entry); }}
+          onOpenPreviewAsPlainText={entry => { void explorer.openPreviewAsPlainText(entry); }}
+          onDismissPendingPreview={() => explorer.setPendingPreview(null)}
+          onCreateEntry={explorer.createEntry}
+          onLoadMore={path => { void explorer.loadMore(path); }}
+          onRefresh={path => { void explorer.refresh(path); }}
+          onCollapseAll={explorer.collapseAll}
+          onDismissFeedback={() => explorer.setFeedback(null)}
+          onClosePanel={hideFolderPanel}
+        />
+      </div>}
       {shownLeft && <div id="left-panel" className={'panel-shell navigation-shell' + (leftDrawer ? ' navigation-drawer' : '')} style={{ width: widths.left }}>
         {!leftDrawer && <ResizeHandle side="left" width={widths.left} max={widths.leftMax} onResize={resizeNavigation} disabled={workspaceBusy} />}
         {navigationReader && annotationTab === navigationTabId
@@ -801,7 +1015,7 @@ function App() {
       </div>}
       <section className="reader workspace-grid" data-split-lower={verticalSplit && !readingColumn} data-multi={visibleColumns.length > 1}
         data-right-drawer={rightDrawer} aria-label="文档内容" style={displayedGrid}>
-        {!reading && (shownLeft && leftDrawer || rightDrawer && shownRight) && <button type="button" className="drawer-dismiss"
+        {!reading && (shownLeft && leftDrawer || rightDrawer && shownRight || folderDrawer && shownFolder) && <button type="button" className="drawer-dismiss"
           aria-label="收起覆盖式侧栏" onClick={() => { if (shownLeft && leftDrawer) hideNavigation(); else closeDrawer(); }} />}
         {visibleColumns.map(column => <div key={column} id={`workspace-column-${column}`} className="workspace-column" data-column={column} data-focused={column === workspace.focus} style={{ gridArea: column }}
           onPointerDownCapture={event => { if (workspaceRef.current.focus !== column && !(event.target as Element).closest('.new-document')) focusColumn(column); }}
@@ -869,7 +1083,7 @@ function App() {
             onFocusCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}>
             {tab.kind === 'pdf'
               ? <DocumentPane tab={tab} active={visible} linkPreviewActive={visible && !modalRef.current && !operation} theme={colorScheme} accent={accent} palette={palette} density={density} uiFontSize={preferences.uiFontSize} scrollbarMode={preferences.scrollbarMode} selectionToolbar={preferences.selectionPopup} register={register} onEvent={readerEvent} onOpened={opened} onClose={() => { void closeTab(tab.id); }} />
-              : <TextPane tab={tab} active={visible} busy={!!operation} register={registerText} onEdit={editText}
+              : <TextPane tab={tab} active={visible} busy={!!operation} showLineNumbers={preferences.showLineNumbers} register={registerText} onEdit={editText}
                 onMode={(id, mode) => patchText(id, { mode })} onImages={(id, files, position) => { void insertImages(id, files, position); }}
                 onCopy={setNotice} onError={setError} />}
           </div>;
@@ -892,7 +1106,7 @@ function App() {
                   ? <ChatPane id={tab.id} visible={visible} incoming={chatMaterials[tab.id]} onReceive={() => setChatMaterials(previous => {
                     const next = { ...previous }; delete next[tab.id]; return next;
                   })} onTemporary={temporary => setTemporaryChat(tab.id, temporary)}
-                    documents={tabs.map(item => ({ id: item.id, name: item.name, kind: item.kind }))}
+                    documents={tabs.filter(item => !(item.kind !== 'pdf' && item.readonlyPreview)).map(item => ({ id: item.id, name: item.name, kind: item.kind }))}
                     getMaterial={makeMaterial} onLocate={locateMaterial} onOpenHistory={openConversation} onDeleteHistory={id => clearChatHistory([id])}
                     onNew={() => addFeature('chat', column ?? workspaceRef.current.focus)}
                     onSettings={provider => openSettings(provider === 'chatgpt' ? 'chatgpt' : provider === 'compatible' ? 'chat-api' : 'chat')}
@@ -917,7 +1131,8 @@ function App() {
     {citationTab && citationAdapter && <CitationDialog key={citationTab.id} documentName={citationTab.name} adapter={citationAdapter} onClose={() => setCitationId('')} />}
     {missingSource && <MaterialSourceDialog material={missingSource.material} reason={missingSource.reason}
       onChoose={chooseCitationSource} onClose={closeMissingSource} />}
-    {encodingFile && <EncodingDialog name={encodingFile} error={encodingError} onAnswer={answerEncoding} />}
+    {encodingPrompt && <EncodingDialog name={encodingPrompt.name} initialEncoding={encodingPrompt.initialEncoding}
+      reason={encodingPrompt.reason} error={encodingError} onAnswer={answerEncoding} />}
     {recoveryOpen && <DraftRecoveryDialog drafts={recoverableDrafts} onRestore={recoverTextDraft}
       onDiscard={discardTextDraft} onClose={() => setRecoveryOpen(false)} />}
     {pdfRecoveryOpen && <PdfRecoveryDialog drafts={recoverablePdfs} onRestore={recoverPdfDraft}

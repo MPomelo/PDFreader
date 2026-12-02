@@ -1,12 +1,51 @@
 use crate::{http, openai_compat, secrets::Secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashSet, sync::atomic::AtomicBool, time::Duration};
+use std::{collections::HashSet, sync::{OnceLock, atomic::AtomicBool}, time::Duration};
 use url::Url;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Protocol { GoogleCloud, Azure, Deepl, Libretranslate, Anthropic }
+pub enum Protocol { GoogleCloud, Azure, Deepl, Libretranslate, Anthropic, QwenMt }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BailianCatalog {
+    models: Vec<String>, languages: Vec<QwenMtLanguage>, english_target_sample: String,
+    shared_hosts: Vec<String>, workspace_regions: Vec<String>, stream_only_chat_models: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QwenMtLanguage { code: String, name: String, lite_name: Option<String> }
+
+// Model Studio publishes a smaller language set for qwen-mt-lite.
+fn bailian_catalog() -> &'static BailianCatalog {
+    static CATALOG: OnceLock<BailianCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| serde_json::from_str(include_str!("../../src/translation/bailian.json"))
+        .expect("bundled Bailian catalog"))
+}
+
+fn bailian_workspace(host: &str) -> bool {
+    let Some((workspace, region)) = host.strip_suffix(".maas.aliyuncs.com").and_then(|domain| domain.split_once('.')) else { return false; };
+    !workspace.is_empty() && workspace != "token-plan" && workspace.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') &&
+        bailian_catalog().workspace_regions.iter().any(|name| name == region)
+}
+
+fn bailian_compatible(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    url.scheme() == "https" && url.port().is_none() && url.path() == "/compatible-mode/v1" &&
+        (bailian_catalog().shared_hosts.iter().any(|name| name == host) || bailian_workspace(host))
+}
+
+pub fn bailian_requires_stream(url: &Url, model: &str) -> bool {
+    bailian_catalog().stream_only_chat_models.iter().any(|name| name == model.trim()) && bailian_compatible(url)
+}
+
+pub fn recognizes_qwen_mt_model(model: &str) -> bool {
+    let model = model.trim();
+    model.eq_ignore_ascii_case("qwen-mt") || bailian_catalog().models.iter().any(|name| name.eq_ignore_ascii_case(model))
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -24,14 +63,18 @@ impl Protocol {
     pub fn id(self) -> &'static str {
         match self {
             Self::GoogleCloud => "google-cloud", Self::Azure => "azure", Self::Deepl => "deepl",
-            Self::Libretranslate => "libretranslate", Self::Anthropic => "anthropic",
+            Self::Libretranslate => "libretranslate", Self::Anthropic => "anthropic", Self::QwenMt => "qwen-mt",
         }
     }
 
-    pub fn machine(self) -> bool { self != Self::Anthropic }
+    pub fn requires_model(self) -> bool { matches!(self, Self::Anthropic | Self::QwenMt) }
+
+    pub fn uses_service_languages(self) -> bool { self != Self::Anthropic }
+
+    pub fn supports_stream(self) -> bool { self == Self::Anthropic }
 
     pub fn for_preset(id: &str) -> Option<Self> {
-        [Self::GoogleCloud, Self::Azure, Self::Deepl, Self::Libretranslate, Self::Anthropic].into_iter()
+        [Self::GoogleCloud, Self::Azure, Self::Deepl, Self::Libretranslate, Self::Anthropic, Self::QwenMt].into_iter()
             .find(|protocol| protocol.id() == id || *protocol == Self::Deepl && id == "deepl-pro")
     }
 
@@ -40,6 +83,7 @@ impl Protocol {
             Self::GoogleCloud => auth == "google-key", Self::Azure => auth == "azure-key",
             Self::Deepl => auth == "deepl-key", Self::Anthropic => auth == "anthropic",
             Self::Libretranslate => matches!(auth, "none" | "libre-key"),
+            Self::QwenMt => auth == "bearer",
         }
     }
 
@@ -57,6 +101,7 @@ impl Protocol {
             Self::Deepl => official && matches!(host, "api-free.deepl.com" | "api.deepl.com") && path == "/",
             Self::Libretranslate => !["/translate", "/languages", "/detect"].iter().any(|suffix| path.ends_with(suffix)),
             Self::Anthropic => official && host == "api.anthropic.com" && path == "/",
+            Self::QwenMt => bailian_compatible(&url),
         };
         if !valid { return Err("此协议的 Base URL 无效，请使用所选服务的基础地址。".into()); }
         if azure_custom && self == Self::Azure { url.set_path("/"); }
@@ -75,7 +120,7 @@ impl Settings {
             !self.region.trim().bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err("请填写有效的 Azure 资源区域，例如 eastasia。".into());
         }
-        if self.protocol.machine() {
+        if self.protocol.uses_service_languages() {
             if !self.target_language.trim().is_empty() { self.pair()?; }
             else if !self.source_language.trim().is_empty() && !self.source_language.trim().eq_ignore_ascii_case("auto") {
                 language_code(self.protocol, self.source_language.trim(), false)?;
@@ -97,12 +142,26 @@ impl Settings {
         Ok((source, target))
     }
 
+    pub fn qwen_mt_pair(&self, model: &str) -> Result<(Option<&'static str>, &'static str), String> {
+        let catalog = bailian_catalog();
+        if !catalog.models.iter().any(|name| name == model) { return Err("请选择支持的 Qwen-MT 模型。".into()); }
+        let (source, target) = self.pair()?;
+        let name = |code: &str| catalog.languages.iter().find(|language| language.code == code)
+            .and_then(|language| if model == "qwen-mt-lite" { language.lite_name.as_deref() } else { Some(language.name.as_str()) })
+            .ok_or_else(|| "所选 Qwen-MT 模型不支持该语言。".to_string());
+        Ok((source.as_deref().map(name).transpose()?, name(&target)?))
+    }
+
+    pub fn qwen_mt_sample(&self) -> &'static str {
+        if self.target_language == "en" { &bailian_catalog().english_target_sample } else { "The sky is blue." }
+    }
+
     pub fn request(&self, base: &Url, kind: &str, text: &str, auth: &str, secret: Option<&Secret>) -> Result<Request, String> {
         let protocol = self.protocol;
         if kind == "languages" && protocol == Protocol::Libretranslate {
             return Ok(Request { url: openai_compat::endpoint_url(base, "languages")?, auth: "none", region: None, body: None });
         }
-        if !protocol.machine() || !matches!(kind, "test" | "translate") {
+        if protocol.requires_model() || !matches!(kind, "test" | "translate") {
             return Err("此翻译协议不支持所选操作。".into());
         }
         let (source, target) = if kind == "test" {
@@ -119,7 +178,7 @@ impl Settings {
             }
             Protocol::Deepl => ("v2/translate", "deepl-key", json!({"text":[text],"target_lang":target,"show_billed_characters":true})),
             Protocol::Libretranslate => ("translate", "none", json!({"q":text,"source":source.as_deref().unwrap_or("auto"),"target":target,"format":"text"})),
-            Protocol::Anthropic => unreachable!(),
+            Protocol::Anthropic | Protocol::QwenMt => unreachable!(),
         };
         let mut url = openai_compat::endpoint_url(base, endpoint)?;
         match protocol {
@@ -170,6 +229,10 @@ fn valid_code(value: &str) -> bool {
 }
 
 fn language_code(protocol: Protocol, raw: &str, target: bool) -> Result<String, String> {
+    if protocol == Protocol::QwenMt {
+        return bailian_catalog().languages.iter().find(|language| language.code == raw)
+            .map(|language| language.code.clone()).ok_or_else(|| "请选择 Qwen-MT 支持的语言。".into());
+    }
     let code = match raw {
         "简体中文" | "中文" => "zh-hans".into(),
         "繁體中文" | "繁体中文" => "zh-hant".into(),
@@ -242,7 +305,7 @@ pub fn check_status(protocol: Protocol, response: &http::Response) -> Result<(),
         (Protocol::Azure, 401 | 403) => Err(format!("{}：Azure 鉴权失败，请核对资源密钥、区域和资源端点。", response.status)),
         (Protocol::Deepl, 456) => Err("456：DeepL 翻译额度已用完，请检查账户用量。".into()),
         (Protocol::Anthropic, 529) => Err("529：Anthropic 服务过载，可稍后手动重试。".into()),
-        (protocol, 400 | 422) if protocol.machine() => Err(format!("{}：翻译服务拒绝请求，请核对语言组合与单次文本长度。", response.status)),
+        (protocol, 400 | 422) if protocol.uses_service_languages() => Err(format!("{}：翻译服务拒绝请求，请核对语言组合与单次文本长度。", response.status)),
         (_, 413 | 414) => Err(format!("{}：请求长度超出服务限制，请缩短选区。", response.status)),
         _ => openai_compat::check_http_status(response.status),
     }
@@ -262,7 +325,7 @@ pub fn machine_response(protocol: Protocol, response: http::Response) -> Result<
             (&row["text"], &row["detected_source_language"], row["billed_characters"].as_u64())
         }
         Protocol::Libretranslate => (&value["translatedText"], &value["detectedLanguage"]["language"], None),
-        Protocol::Anthropic => return Err("服务返回了不支持的译文格式。".into()),
+        Protocol::Anthropic | Protocol::QwenMt => return Err("服务返回了不支持的译文格式。".into()),
     };
     let text = text.as_str().filter(|text| !text.trim().is_empty()).ok_or("服务没有返回完整译文。")?;
     let detected = detected.as_str().filter(|code| valid_code(code)).map(str::to_owned);
@@ -304,6 +367,21 @@ mod tests {
     }
 
     #[test]
+    fn qwen_mt_limits_base_urls_to_official_compatible_endpoints() {
+        let protocol = Protocol::QwenMt;
+        for host in ["dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "cn-hongkong.dashscope.aliyuncs.com",
+            "dashscope-us.aliyuncs.com", "workspace.cn-beijing.maas.aliyuncs.com"] {
+            assert!(protocol.normalize_base(&format!("https://{host}/compatible-mode/v1/")).is_ok());
+        }
+        for url in ["https://example.com/v1", "https://dashscope.aliyuncs.com.example.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com:8443/compatible-mode/v1", "https://dashscope.aliyuncs.com/v1",
+            "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+            "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"] {
+            assert!(protocol.normalize_base(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
     fn machine_requests_keep_long_scientific_text_and_use_documented_routes_and_credentials() {
         let excerpt = "左栏 [12] $x<y$\n| a | b |\n\nRight column & <i> and `code`.\n".repeat(560);
         assert!(excerpt.len() > 30_000 && excerpt.len() < 40_000);
@@ -338,7 +416,7 @@ mod tests {
                 }
                 Protocol::Deepl => assert_eq!(body, json!({"text":[excerpt], "source_lang":"EN", "target_lang":translated_code,"show_billed_characters":true})),
                 Protocol::Libretranslate => assert_eq!(body, json!({"q":excerpt,"source":"en","target":translated_code,"format":"text","api_key":"dummy-fixture"})),
-                Protocol::Anthropic => unreachable!(),
+                Protocol::Anthropic | Protocol::QwenMt => unreachable!(),
             }
             let test = settings.request(&base, "test", "The sky is blue.", auth, Some(&secret)).unwrap();
             let test_body: Value = serde_json::from_slice(&test.body.unwrap()).unwrap();
