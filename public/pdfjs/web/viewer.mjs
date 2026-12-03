@@ -27,9 +27,9 @@
 ;// ./web/ui_utils.js
 const DEFAULT_SCALE_VALUE = "auto";
 const DEFAULT_SCALE = 1.0;
-const DEFAULT_SCALE_DELTA = 1.1;
+const ZOOM_STEP_PERCENT = 10;
 const MIN_SCALE = 0.1;
-const MAX_SCALE = 25.0;
+const MAX_SCALE = 2;
 const UNKNOWN_SCALE = 0;
 const MAX_AUTO_SCALE = 1.25;
 const SCROLLBAR_PADDING = 40;
@@ -15620,20 +15620,24 @@ class PDFViewer {
     origin = null,
     pan = null
   }) {
-    this._currentScaleValue = newValue.toString();
+    newScale = MathClamp(newScale, MIN_SCALE, MAX_SCALE);
+    const scaleValue = (preset ? newValue : newScale).toString();
+    const modeChanged = this._currentScaleValue !== scaleValue;
+    this._currentScaleValue = scaleValue;
     if (this.#isSameScale(newScale)) {
       if (pan && !noScroll) {
         this.panBy(pan[0], pan[1]);
       }
-      if (preset) {
+      if (preset || modeChanged) {
         this.eventBus.dispatch("scalechanging", {
           source: this,
           scale: newScale,
-          presetValue: newValue
+          presetValue: preset ? newValue : undefined
         });
       }
       return;
     }
+    this.eventBus.dispatch("pdfreaderbeforescalechange", { source: this });
     this.clearSelection();
     this.viewer.style.setProperty("--scale-factor", newScale * PixelsPerInch.PDF_TO_CSS_UNITS);
     const postponeDrawing = drawingDelay >= 0 && drawingDelay < 1000;
@@ -16341,14 +16345,10 @@ class PDFViewer {
     if (scaleFactor > 0 && scaleFactor !== 1) {
       newScale = Math.round(newScale * scaleFactor * 100) / 100;
     } else if (steps) {
-      const delta = steps > 0 ? (/* inlined export .DEFAULT_SCALE_DELTA */1.1) : 1 / (/* inlined export .DEFAULT_SCALE_DELTA */1.1);
-      const round = steps > 0 ? Math.ceil : Math.floor;
-      steps = Math.abs(steps);
-      do {
-        newScale = round((newScale * delta).toFixed(2) * 10) / 10;
-      } while (--steps > 0);
+      newScale = (Math.round(newScale * 100) + steps * ZOOM_STEP_PERCENT) / 100;
+      // The numeric setter treats a nonpositive value as a preset name.
+      newScale = Math.max(MIN_SCALE, newScale);
     }
-    newScale = MathClamp(newScale, (/* inlined export .MIN_SCALE */0.1), (/* inlined export .MAX_SCALE */25));
     this.#setScale(newScale, {
       noScroll: false,
       drawingDelay,
@@ -18491,8 +18491,8 @@ class Toolbar {
     }
     opts.previous.disabled = pageNumber <= 1;
     opts.next.disabled = pageNumber >= pagesCount;
-    opts.zoomOut.disabled = pageScale <= (/* inlined export .MIN_SCALE */0.1);
-    opts.zoomIn.disabled = pageScale >= (/* inlined export .MAX_SCALE */25);
+    opts.zoomOut.disabled = pageScale <= MIN_SCALE;
+    opts.zoomIn.disabled = pageScale >= MAX_SCALE;
     let predefinedValueFound = false;
     for (const option of opts.scaleSelect.options) {
       if (option.value !== pageScaleValue) {
@@ -20570,7 +20570,7 @@ const PDFViewerApplication = {
     if (factor === 1) {
       return 1;
     }
-    const target = MathClamp(previousScale * factor * this[prop], (/* inlined export .MIN_SCALE */0.1), (/* inlined export .MAX_SCALE */25));
+    const target = MathClamp(previousScale * factor * this[prop], MIN_SCALE, MAX_SCALE);
     const newScale = Math.round(target * 100) / 100;
     this[prop] = target / newScale;
     return newScale / previousScale;
@@ -21490,3 +21490,5 @@ export { PDFViewerApplication, AppConstants as PDFViewerApplicationConstants, Ap
 
 //# sourceMappingURL=viewer.mjs.map
 // PDFreader annotation workspace patch
+
+// PDFreader zoom patch

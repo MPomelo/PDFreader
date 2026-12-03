@@ -21,6 +21,7 @@ export type GlobalShortcutsOptions = {
   onChoose: () => void;
   onSaveTab: (id: string, saveAs: boolean) => void;
   onCloseTab: (id: string) => void;
+  onReaderZoom: (command: 'zoom-in' | 'zoom-out' | 'zoom-reset', id: string) => void;
   onReaderUndoRedo: (command: 'undo' | 'redo') => void;
   onActivateTab: (id: string) => void;
   hasUnsavedChanges: () => boolean;
@@ -35,6 +36,7 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
       const api = latest.current;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
+        if (event.target instanceof Element && event.target.matches('.pdf-zoom-input[data-editing="true"]')) return;
         if (dismissTopCommandMenu()) {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -78,6 +80,9 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
       } else if (value === 'p' && api.hasPdfPane(activeId)) {
         event.preventDefault();
         api.onPrint(activeId);
+      } else if (!event.altKey && api.hasPdfPane(activeId) && ['+', '=', '-', '0'].includes(value)) {
+        event.preventDefault();
+        api.onReaderZoom(value === '0' ? 'zoom-reset' : value === '-' ? 'zoom-out' : 'zoom-in', activeId);
       } else if (value === 's' && api.hasDocumentTab(activeId)) {
         event.preventDefault();
         api.onSaveTab(activeId, event.shiftKey);

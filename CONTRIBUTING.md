@@ -154,12 +154,12 @@ NSIS, and the in-app `semver` updater agree:
 
 The pinned generic viewer is vendored under `public/pdfjs`. Host integration
 lives in `bridge.mjs`, viewer preferences/styles, and the annotation patches.
-For the matching upstream version, apply `scripts/patch-pdfjs-notes.mjs` followed
-by `scripts/patch-pdfjs-text-markup.mjs`, `scripts/patch-pdfjs-annotation-workspace.mjs`
-and `scripts/patch-pdfjs-textbox-toolbar.mjs` in that order. Rerun annotation
-and export checks after upgrading PDF.js.
+For the matching upstream version, apply `scripts/patch-pdfjs-notes.mjs`,
+`scripts/patch-pdfjs-text-markup.mjs`, `scripts/patch-pdfjs-annotation-workspace.mjs`,
+`scripts/patch-pdfjs-textbox-toolbar.mjs`, and `scripts/patch-pdfjs-zoom.mjs` in that
+order. Rerun annotation and export checks after upgrading PDF.js.
 Run `npm run test:pdfjs-replay` to check the SHA-256 of the pinned official
-distribution, replay all four patches and compare the three patched modules
+distribution, replay all five patches and compare the three patched modules
 byte for byte. The check repeats the replay to verify idempotence. It also
 accepts a previously downloaded archive via `npm run test:pdfjs-replay -- <zip>`.
 Keep upstream notices and regenerate both runtime license inventories before

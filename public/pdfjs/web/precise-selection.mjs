@@ -437,7 +437,22 @@ export function createPreciseSelection(viewer, { enabled, requestNativeLayout, o
     pageRendered(page) {
       // A new text layer with the same size may contain different search-highlight DOM.
       models.delete(page);
-      if (current) paint();
+      const group = current?.groups.find(item => item.page === page);
+      if (group && !drag) {
+        const model = modelFor(page);
+        if (model) {
+          const runs = new Map(model.lines.flatMap(line => line.items.map(run => [run.index, run])));
+          const boxes = group.anchors.map(([index, start, end]) => {
+            const run = runs.get(index);
+            return run && clipRun(run, start, end);
+          });
+          if (boxes.every(Boolean)) {
+            group.boxes = boxes.flat();
+            onChange();
+          }
+        }
+      }
+      if (group) paint();
       prepareNearby(page);
     },
     clientRects(selection = current) {

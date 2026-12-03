@@ -1,6 +1,6 @@
 {
   "name": "pdfreader",
-  "version": "2.2.7",
+  "version": "2.3.0-rc01",
   "private": true,
   "overrides": {
     "katex": "0.19.1"
@@ -27,6 +27,7 @@
     "test:text-browser": "node scripts/verify-text-workspace.mjs",
     "test:link-preview": "node scripts/verify-link-preview.mjs",
     "test:annotation-workspace": "node scripts/verify-annotation-workspace.mjs",
+    "test:zoom": "node scripts/verify-pdf-zoom.mjs",
     "test:pdfjs-replay": "node scripts/verify-pdfjs-patches.mjs",
     "bench:pdf": "node scripts/benchmark-pdf.mjs",
     "test:windows-upgrade": "node scripts/verify-windows-upgrade.mjs",

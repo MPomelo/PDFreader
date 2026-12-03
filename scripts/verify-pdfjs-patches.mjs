@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 const version = '6.5.438';
 const archiveName = `pdfjs-${version}-dist.zip`;
 const sha256 = 'fcbe9ba21d9911843e3502adc178a7f549a524a4055f887bedc942e5490c6ba1';
-const patches = ['notes', 'text-markup', 'annotation-workspace', 'textbox-toolbar'].map(name => resolve(`scripts/patch-pdfjs-${name}.mjs`));
+const patches = ['notes', 'text-markup', 'annotation-workspace', 'textbox-toolbar', 'zoom'].map(name => resolve(`scripts/patch-pdfjs-${name}.mjs`));
 const expected = ['build/pdf.mjs', 'build/pdf.worker.mjs', 'web/viewer.mjs'];
 const localArchive = process.argv[2];
 
@@ -42,5 +42,5 @@ try {
   await verify();
   replay();
   await verify();
-  console.log(`Verified the PDF.js ${version} archive, all four local patches and idempotent replay.`);
+  console.log(`Verified the PDF.js ${version} archive, all ${patches.length} local patches and idempotent replay.`);
 } finally { await rm(root, { recursive: true, force: true }); }

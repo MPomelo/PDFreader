@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   ArrowRotateClockwise16Regular, ArrowRotateCounterclockwiseRegular, ArrowUndo16Regular, ArrowRedo16Regular,
   BookOpen16Regular, ChevronDown16Regular, ChevronLeft16Regular, ChevronRight16Regular, ChevronUp16Regular,
@@ -7,7 +7,7 @@ import {
   ScanText20Regular, TextQuote20Regular, TextStrikethrough20Regular, TextT20Regular, TextUnderline20Regular,
   Translate20Regular, ZoomIn16Regular, ZoomOut16Regular,
 } from '@fluentui/react-icons';
-import type { ReaderAction, ReaderAdapter, ReaderState } from '../reader/ReaderAdapter';
+import type { ReaderAction, ReaderAdapter, ReaderState, ZoomChange } from '../reader/ReaderAdapter';
 import type { Density } from './appearance';
 import type { ScrollbarMode } from '../local/repository';
 import { DocumentFind } from './DocumentFind';
@@ -17,6 +17,13 @@ import { useToolbarWidth } from './useToolbarWidth';
 
 const zoomOptions = [['auto', '自动'], ['page-width', '适合页宽'], ['page-fit', '适合页面'], ['page-actual', '实际大小'],
   ['1', '100%'], ['1.25', '125%'], ['1.5', '150%'], ['2', '200%']];
+const minZoom = 10, maxZoom = 200;
+
+function parseZoomPercent(value: string) {
+  const match = /^(\d+)\s*%?$/.exec(value.trim());
+  const percent = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(percent) ? percent : null;
+}
 const highlightColors = [
   ['暖黄', '#FDE047'], ['薄荷绿', '#86EFAC'], ['晴空蓝', '#93C5FD'], ['樱花粉', '#F9A8D4'], ['淡紫', '#D8B4FE'],
 ];
@@ -27,30 +34,37 @@ const moreView: ReadonlyArray<[ReaderAction, string]> = [
 
 export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize, density, busy, right, reading,
   collapsed, scrollbarMode, onCollapse, onExport, onRight, onReading, onCitation, onAsk, onAction,
-  onPosition, onComment, onComments, onOcr, onScrollbar, onHighlightColor }: {
+  onPosition, onZoom, onComment, onComments, onOcr, onScrollbar, onHighlightColor }: {
   reader: ReaderState | null; findAdapter?: ReaderAdapter; keyboardActive: boolean; fontSize: number; density: Density;
   busy: boolean; right: boolean; reading: boolean; collapsed: boolean; scrollbarMode: ScrollbarMode;
   onCollapse: () => void; onExport: () => void; onRight: () => void; onReading: () => void;
   onCitation: () => void; onAsk: () => void; onAction: (action: ReaderAction) => void;
-  onPosition: (page: number, zoom?: string) => void; onComment: () => void; onComments: () => void;
+  onPosition: (page: number) => void; onZoom: (change: ZoomChange) => void; onComment: () => void; onComments: () => void;
   onOcr?: () => void; onScrollbar: (mode: ScrollbarMode) => void; onHighlightColor: (color: string) => void;
 }) {
   const [page, setPage] = useState('');
   const [pageError, setPageError] = useState('');
+  const [zoomDraft, setZoomDraft] = useState<string | null>(null);
+  const [zoomError, setZoomError] = useState(false);
+  const zoomErrorId = useId();
   const [toolbar, width] = useToolbarWidth();
   useEffect(() => { setPage(reader ? String(reader.page) : ''); setPageError(''); }, [reader?.page, reader?.documentId]);
+  useEffect(() => { setZoomDraft(null); setZoomError(false); }, [reader?.documentId]);
   const available = width - (fontSize - 12) * 15;
   const wide = available >= 820 && density === 'standard' && !reading;
   const inlineZoom = available >= 430 || reading;
   const inlineCursor = available >= 520 && !reading;
-  const inlineZoomButtons = wide || available >= 600 && !reading;
+  const inlineZoomButtons = available >= 600 || reading;
   const inlineResearch = wide || available >= 900 && !reading;
   const labelled = available >= 620 && !reading;
   const disabled = !reader || busy;
   const isHighlight = reader?.annotationMode === 'highlight';
   const ink = reader?.highlightColor ?? highlightColors[0][1];
   const zoom = reader?.zoom || 'auto';
-  const zoomTo = (value: string) => { if (reader) onPosition(reader.page, value); };
+  const zoomPercent = reader?.zoomPercent ?? 100;
+  const zoomTo = (value: string) => onZoom({ value });
+  const zoomToPercent = (value: number) => zoomTo(String(Math.max(minZoom, Math.min(maxZoom, value)) / 100));
+  const resetZoomInput = () => { setZoomDraft(null); setZoomError(false); };
   const commit = () => {
     const value = Number(page);
     if (!reader) return;
@@ -68,10 +82,40 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
     <button type="button" aria-label="手形拖动" title="手形拖动" aria-pressed={reader?.cursor === 'hand'} disabled={disabled}
       onClick={() => onAction('cursor-hand')}><HandLeft16Regular />{wide && <span>手形</span>}</button>
   </div>;
-  const zoomSelect = <select className="pdf-zoom-select" aria-label="缩放" disabled={disabled} value={zoom} onChange={event => zoomTo(event.target.value)}>
-    {zoomOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    {!zoomOptions.some(([value]) => value === zoom) && <option value={zoom}>{Math.round(Number(zoom) * 100)}%</option>}
-  </select>;
+  const zoomControl = <div className="pdf-zoom-control">
+    <input className="pdf-zoom-input" aria-label="缩放百分比" inputMode="numeric" disabled={disabled}
+      data-editing={zoomDraft !== null || undefined}
+      aria-invalid={zoomError || undefined} aria-describedby={zoomError ? zoomErrorId : undefined}
+      value={zoomDraft ?? (reader ? `${zoomPercent}%` : '')}
+      onFocus={event => event.currentTarget.select()}
+      onBlur={resetZoomInput}
+      onChange={event => { setZoomDraft(event.target.value); setZoomError(false); }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Escape') {
+          event.preventDefault(); event.stopPropagation();
+          resetZoomInput();
+        } else if (event.key === 'Enter' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault();
+          const percent = zoomDraft === null ? null : parseZoomPercent(zoomDraft);
+          if (zoomDraft !== null && percent === null) { setZoomError(true); return; }
+          if (event.key === 'Enter') {
+            if (percent !== null) zoomToPercent(percent);
+          } else {
+            const step = event.key === 'ArrowUp' ? 1 : -1;
+            if (percent === null) onZoom({ step });
+            else zoomToPercent(percent + step);
+          }
+          resetZoomInput();
+        }
+      }} />
+    <select className="pdf-zoom-select" aria-label="缩放" title="缩放预设" disabled={disabled} value={zoom}
+      onChange={event => zoomTo(event.target.value)}>
+      {zoomOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      {!zoomOptions.some(([value]) => value === zoom) && <option value={zoom}>自定义</option>}
+    </select>
+    {zoomError && <span className="page-error" id={zoomErrorId} role="status">请输入整数百分比</span>}
+  </div>;
   const pageView = <div className="pdf-view-pair" role="group" aria-label="页面布局">
     <button aria-label="单页" title="单页" aria-pressed={!reader?.spreadMode} disabled={disabled} onClick={() => onAction('spread-none')}><Document16Regular /><span>单页</span></button>
     <button aria-label="双页" title="双页" aria-pressed={!!reader?.spreadMode} disabled={disabled} onClick={() => onAction('spread-odd')}><BookOpen16Regular /><span>双页</span></button>
@@ -129,9 +173,9 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
     </div>
     {inlineZoom && <div className="toolbar-group pdf-zoom-group">
       <div className="zoom-group">
-        {inlineZoomButtons && <button aria-label="缩小" title="缩小" disabled={disabled} onClick={() => onAction('zoom-out')}><ZoomOut16Regular /></button>}
-        {zoomSelect}
-        {inlineZoomButtons && <button aria-label="放大" title="放大" disabled={disabled} onClick={() => onAction('zoom-in')}><ZoomIn16Regular /></button>}
+        {inlineZoomButtons && <button aria-label="缩小" title="缩小 10 个百分点" disabled={disabled || zoomPercent <= minZoom} onClick={() => onAction('zoom-out')}><ZoomOut16Regular /></button>}
+        {zoomControl}
+        {inlineZoomButtons && <button aria-label="放大" title="放大 10 个百分点" disabled={disabled || zoomPercent >= maxZoom} onClick={() => onAction('zoom-in')}><ZoomIn16Regular /></button>}
       </div>
       {wide && presets}
     </div>}
@@ -156,13 +200,13 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
     <div className="toolbar-group utilities-group">
       {reading ? <button type="button" title="退出专注阅读 (Esc)" onClick={onReading}>退出专注阅读</button> : <>
         <CommandMenu label="更多 PDF 工具" disabled={busy} preserveSelection trigger={<MoreHorizontal20Regular />}>
-          {(!inlineCursor || !inlineZoom) && <div className="compact-tools">{!inlineCursor && cursor}{!inlineZoom && zoomSelect}</div>}
+          {(!inlineCursor || !inlineZoom) && <div className="compact-tools">{!inlineCursor && cursor}{!inlineZoom && zoomControl}</div>}
           {!wide && <section aria-label="页面视图"><p>页面视图</p>{presets}{pageView}
             <button disabled={disabled} aria-pressed={reader?.scrollMode === 0}
               onClick={() => onAction(reader?.scrollMode === 0 ? 'scroll-page' : 'scroll-vertical')}>连续滚动</button>
             {!inlineZoomButtons && <>
-              <button disabled={disabled} onClick={() => onAction('zoom-out')}><ZoomOut16Regular />缩小</button>
-              <button disabled={disabled} onClick={() => onAction('zoom-in')}><ZoomIn16Regular />放大</button>
+              <button disabled={disabled || zoomPercent <= minZoom} onClick={() => onAction('zoom-out')}><ZoomOut16Regular />缩小</button>
+              <button disabled={disabled || zoomPercent >= maxZoom} onClick={() => onAction('zoom-in')}><ZoomIn16Regular />放大</button>
             </>}
           </section>}
           <section aria-label="文档"><p>文档</p>

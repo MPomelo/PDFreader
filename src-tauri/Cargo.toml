@@ -1,6 +1,6 @@
 [package]
 name = "pdfreader"
-version = "2.2.7"
+version = "2.3.0-rc01"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/MPomelo/PDFreader"

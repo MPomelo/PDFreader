@@ -3,7 +3,8 @@ import type { Accent, ColorScheme, Density, Palette } from '../ui/appearance';
 import type { ScrollbarMode } from '../local/repository';
 
 export type SelectionRect = { page: number; x: number; y: number; width: number; height: number };
-export type ReaderAction = 'previous' | 'next' | 'zoom-in' | 'zoom-out' | 'rotate' | 'print' | 'highlight' | 'underline' | 'strikeout' | 'text' | 'ink' | 'select' | 'thumbnails' | 'hide-navigation'
+export type ZoomChange = { value: string } | { step: 1 | -1 };
+export type ReaderAction = 'previous' | 'next' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'rotate' | 'print' | 'highlight' | 'underline' | 'strikeout' | 'text' | 'ink' | 'select' | 'thumbnails' | 'hide-navigation'
   | 'first-page' | 'last-page' | 'rotate-left' | 'cursor-select' | 'cursor-hand' | 'scroll-page' | 'scroll-vertical' | 'scroll-horizontal' | 'scroll-wrapped' | 'spread-none' | 'spread-odd' | 'spread-even' | 'document-properties' | 'undo' | 'redo' | 'finish-text-box' | 'toggle-highlight';
 export type InkStyle = { color: string; width: number; opacity: number };
 export type AnnotationEntry = {
@@ -32,7 +33,7 @@ export type ReaderState = {
   spreadMode?: number;
   scrollMode?: number;
   annotationHistory?: { undo: boolean; redo: boolean };
-  zoom?: string; selectionAnchor?: string;
+  zoom?: string; zoomPercent?: number; selectionAnchor?: string;
   find?: { requestId: string; status: 'pending' | 'found' | 'not-found' | 'wrapped'; current: number; total: number; previous: boolean } | null;
 };
 export type FindOptions = { highlightAll: boolean; caseSensitive: boolean; entireWord: boolean; matchDiacritics: boolean };
@@ -138,6 +139,7 @@ export class ReaderAdapter {
   dismissSelectionMenu() { this.send('dismiss-selection-menu'); }
   dismissLinkPreview() { this.send('dismiss-link-preview'); }
   navigate(index: number) { this.send('outline', { index }); }
+  zoom(change: ZoomChange) { return this.request<ReaderState>('zoom', change); }
   restore(page: number, zoom = 'auto') { return this.request<ReaderState>('restore', { page, zoom }); }
   setAppearance(theme: ColorScheme, accent: Accent, palette: Palette, density: Density, uiFontSize: number, scrollbarMode: ScrollbarMode) {
     void this.ready.then(() => {

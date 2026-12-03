@@ -223,11 +223,36 @@
   text-overflow: ellipsis;
 }
 
+.pdf-zoom-control {
+  display: flex;
+  align-items: center;
+  flex: none;
+  position: relative;
+}
+
+.pdf-zoom-input {
+  inline-size: 6ch;
+  block-size: var(--tool-button-height);
+  padding: 0 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pdf-zoom-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .pdf-zoom-select {
   flex: none;
-  inline-size: max(100px, calc(4em + 34px));
+  inline-size: calc(4em + 24px);
   block-size: var(--tool-button-height);
-  padding: 0 5px;
+  padding: 0 2px;
   border: 1px solid transparent;
   border-radius: 5px;
   background: var(--panel);

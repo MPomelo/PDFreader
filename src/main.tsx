@@ -620,10 +620,10 @@ function App() {
     if (value === 'thumbnails') { showNavigation('thumbnails'); return; }
     try { await pane?.action(value); } catch (error) { setError(String(error)); }
   }
-  async function position(id: string, page: number, zoom?: string) {
+  async function position(id: string, page: number) {
     const tab = tabsRef.current.find(item => item.id === id);
     if (tab?.kind !== 'pdf' || !tab.state) return;
-    try { await panes.current.get(tab.id)?.restore(page, zoom || tab.state.zoom); } catch (error) { setError(String(error)); }
+    try { await panes.current.get(tab.id)?.restore(page, tab.state.zoom); } catch (error) { setError(String(error)); }
   }
   function register(id: string, pane: ReaderAdapter | null) {
     if (pane) panes.current.set(id, pane); else panes.current.delete(id);
@@ -711,6 +711,7 @@ function App() {
       void runOperation('saving', () => saveTab(id, saveAs));
     },
     onCloseTab: id => { void closeTab(id); },
+    onReaderZoom: (command, id) => { void action(command, id); },
     onReaderUndoRedo: command => { void action(command); },
     onActivateTab: id => {
       if (columnOf(workspaceRef.current, id) === 'right') setDrawer('right');
@@ -809,7 +810,8 @@ function App() {
         if (existing) activate(existing.id); else addFeature('chat', 'right');
       }}
       onCitation={() => openCitation(id)} onAction={value => { void action(value, id); }}
-      onPosition={(page, zoom) => { void position(id, page, zoom); }}
+      onPosition={page => { void position(id, page); }}
+      onZoom={change => { void panes.current.get(id)?.zoom(change).catch(error => setError(String(error))); }}
       onOcr={isTauri() ? () => openOcr(id) : undefined}
       onComment={() => { void panes.current.get(id)?.commentSelection().catch(error => setError(String(error))); }}
       onComments={() => { void panes.current.get(id)?.showComments().catch(error => setError(String(error))); }} />;

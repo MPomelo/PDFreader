@@ -23571,11 +23571,11 @@ class DrawingEditor extends AnnotationEditor {
       });
     }
   }
-  onScaleChanging() {
+  onScaleChanging(keepPageBounds = false) {
     if (!this.parent) {
       return;
     }
-    const bbox = this._drawOutlines.updateParentDimensions(this.parentDimensions, this.parent.scale);
+    const bbox = this._drawOutlines.updateParentDimensions(this.parentDimensions, this.parent.scale, keepPageBounds);
     if (bbox) {
       this.#updateBbox(bbox);
     }
@@ -25894,11 +25894,17 @@ class InkDrawOutline extends Outline {
     bbox[3] += 2 * diffMarginY;
     return bbox;
   }
-  updateParentDimensions([width, height], scale) {
+  updateParentDimensions([width, height], scale, keepPageBounds = false) {
     const [oldMarginX, oldMarginY] = this.#getMarginComponents();
+    if (keepPageBounds) {
+      this.#innerMargin *= scale / this.#parentScale;
+    }
     this.#parentWidth = width;
     this.#parentHeight = height;
     this.#parentScale = scale;
+    if (keepPageBounds) {
+      return null;
+    }
     const [newMarginX, newMarginY] = this.#getMarginComponents();
     const diffMarginX = newMarginX - oldMarginX;
     const diffMarginY = newMarginY - oldMarginY;
@@ -26263,7 +26269,7 @@ class InkEditor extends DrawingEditor {
     if (!this.parent) {
       return;
     }
-    super.onScaleChanging();
+    super.onScaleChanging(true);
     const {
       _drawId,
       _drawingOptions,
@@ -29624,3 +29630,5 @@ export { AbortException, AnnotationEditorLayer, AnnotationEditorParamsType, Anno
 // PDFreader annotation workspace patch
 
 // PDFreader contextual text box patch
+
+// PDFreader zoom patch

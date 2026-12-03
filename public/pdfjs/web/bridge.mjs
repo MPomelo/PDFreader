@@ -13,6 +13,7 @@ import { createAnnotationWorkspace } from './annotation-workspace.mjs';
 options.set('enableScripting', false);
 await app.initializedPromise;
 let documentId = '', activeDocument = null, selection = '', selectionRaw = '', selectionRects = [], selectionAnchor = '';
+let zoomSelection = null;
 let outline = [], destinations = [], pageHasText = null, ledger = new ExportState();
 let queue = Promise.resolve(), scanSequence = 0, exporting = false;
 let pendingEdit = false;
@@ -148,6 +149,7 @@ function state() {
   const page = app.pdfViewer.currentPageNumber;
   return { documentId, page: app.pdfViewer.currentPageNumber, pages: activeDocument.numPages,
     selection, selectionRaw, selectionRects, selectionAnchor, pageHasText, outline, zoom: String(app.pdfViewer.currentScaleValue || 'auto'),
+    zoomPercent: Math.round(app.pdfViewer.currentScale * 100),
     outlineIndex: outline.reduce((current, item) => item.page && item.page <= page && item.page >= (current?.page ?? 0) ? item : current, null)?.index,
     find: findResult, textBox: textBoxStyle(), annotationMode, highlightColor, inkStyle,
     cursor: app.pdfCursorTools?.activeTool === 1 ? 'hand' : 'select', scrollMode: app.pdfViewer.scrollMode, spreadMode: app.pdfViewer.spreadMode,
@@ -205,7 +207,20 @@ app.eventBus.on('pagerendered', ({ pageNumber, cssTransform, error }) => {
     post({ type: 'first-page-rendered' });
   }
 });
-app.eventBus.on('textlayerrendered', ({ pageNumber, error }) => { if (!error) precise.pageRendered(pageNumber); });
+app.eventBus.on('pdfreaderbeforescalechange', () => {
+  if (!activeDocument || activeDocument !== app.pdfDocument) return;
+  selectionMenu.close();
+  const current = document.getSelection();
+  if (!hasTextSelection(current, viewer)) return;
+  const start = nativeTextBoundary(current.anchorNode, current.anchorOffset);
+  const end = nativeTextBoundary(current.focusNode, current.focusOffset);
+  zoomSelection = start && end ? [start, end] : null;
+});
+app.eventBus.on('textlayerrendered', ({ pageNumber, error }) => {
+  if (error) return;
+  precise.pageRendered(pageNumber);
+  if (zoomSelection?.some(([page]) => page === pageNumber)) restoreZoomSelection();
+});
 app.eventBus.on('scalechanging', publish);
 const findStatuses = ['found', 'not-found', 'wrapped', 'pending'];
 function updateFind({ source, state, previous, matchesCount }) {
@@ -271,6 +286,37 @@ document.addEventListener('change', event => {
   if (file) void requestFile(file).catch(error => post({ type: 'error', message: String(error) }));
 }, true);
 
+function nativeTextBoundary(node, offset) {
+  const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  const page = Number(element?.closest('.textLayer')?.closest('.page')?.dataset.pageNumber);
+  if (!page) return null;
+  const textDivs = app.pdfViewer.getPageView(page - 1).textLayer?.highlighter?.textDivs;
+  const index = textDivs?.findIndex(div => div.contains(node)) ?? -1;
+  if (index === -1) return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(textDivs[index]);
+  prefix.setEnd(node, offset);
+  return [page, index, prefix.toString().length];
+}
+
+function restoreZoomSelection() {
+  const layers = zoomSelection.map(([page]) => app.pdfViewer.getPageView(page - 1).textLayer);
+  if (layers.some(layer => !layer?.div.isConnected || layer.div.hidden)) return;
+  const points = zoomSelection.map(([, index, offset], i) => {
+    const div = layers[i].highlighter?.textDivs?.[index];
+    if (!div?.isConnected) return null;
+    const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (offset <= node.length) return [node, offset];
+      offset -= node.length;
+    }
+    return null;
+  });
+  zoomSelection = null;
+  if (points.every(Boolean)) document.getSelection().setBaseAndExtent(...points.flat());
+  updateSelection();
+}
+
 function updateSelection(selected = precise.current) {
   const current = window.getSelection();
   selectionRaw = ''; selection = ''; selectionRects = []; selectionAnchor = '';
@@ -282,17 +328,12 @@ function updateSelection(selected = precise.current) {
   } else if (current?.anchorNode && viewer.contains(current.anchorNode) && !current.isCollapsed) {
     selectionRaw = current.toString();
     selection = normalizeSelectionText(selectionRaw);
-    // Text item and character offsets survive page fit/zoom and sidebar resize.
-    // Normalized DOM rectangles alone drift with font rounding at new scales.
-    function boundary(node, offset) {
-      const element = node.nodeType === 1 ? node : node.parentElement;
-      const span = element?.closest('.textLayer span');
-      const layer = span?.closest('.textLayer'), page = span?.closest('.page');
-      if (!span || !layer || !page) return null;
-      const prefix = document.createRange(); prefix.selectNodeContents(span); prefix.setEnd(node, offset);
-      return [Number(page.dataset.pageNumber), [...layer.querySelectorAll('span')].indexOf(span), prefix.toString().length];
+    if (current.rangeCount === 1) {
+      const range = current.getRangeAt(0);
+      const start = nativeTextBoundary(range.startContainer, range.startOffset);
+      const end = nativeTextBoundary(range.endContainer, range.endOffset);
+      if (start && end) selectionAnchor = JSON.stringify([start, end]);
     }
-    if (current.rangeCount === 1) { const range = current.getRangeAt(0); const start = boundary(range.startContainer,range.startOffset), end = boundary(range.endContainer,range.endOffset); if (start && end) selectionAnchor = JSON.stringify([start,end]); }
     const pages = [...viewer.querySelectorAll('.page')].map(element => ({ page: Number(element.dataset.pageNumber), box: element.getBoundingClientRect() }));
     for (let i = 0; i < current.rangeCount; i++) {
       for (const rect of current.getRangeAt(i).getClientRects()) {
@@ -312,9 +353,24 @@ function updateSelection(selected = precise.current) {
 }
 document.addEventListener('selectionchange', () => {
   if (precise.tracking) return;
-  if (precise.current && hasTextSelection(window.getSelection(), viewer)) precise.clear();
+  const hasSelection = hasTextSelection(document.getSelection(), viewer);
+  if (zoomSelection && !hasSelection) return;
+  zoomSelection = null;
+  if (precise.current && hasSelection) precise.clear();
   else updateSelection();
 });
+viewer?.addEventListener('pointerdown', () => {
+  if (!zoomSelection) return;
+  zoomSelection = null;
+  updateSelection();
+}, true);
+
+function setZoom(value) {
+  if (typeof value !== 'string' || !(['auto', 'page-fit', 'page-width', 'page-actual'].includes(value) ||
+      /^\d+(\.\d+)?$/.test(value) && Number(value) > 0)) return false;
+  app.pdfViewer.currentScaleValue = value;
+  return true;
+}
 
 window.addEventListener('copy', event => {
   if (!precise.current || !event.clipboardData || event.target instanceof Element &&
@@ -365,7 +421,7 @@ window.addEventListener('message', event => {
     documentId = message.documentId;
     firstPageRendered = false;
     nativeLayoutRequested = message.nativeLayout === true;
-    activeDocument = null; selection = ''; selectionRaw = ''; selectionRects = []; selectionAnchor = '';
+    activeDocument = null; selection = ''; selectionRaw = ''; selectionRects = []; selectionAnchor = ''; zoomSelection = null;
     outline = []; destinations = []; pageHasText = null; findResult = null; citationMetadata = null; ++scanSequence;
     snapshots.clear(); ledger = new ExportState(); pendingEdit = false; annotations.reset();
   } else if (message.documentId !== documentId) return;
@@ -518,6 +574,7 @@ window.addEventListener('message', event => {
           else if (action === 'next') app.pdfViewer.currentPageNumber = Math.min(activeDocument.numPages, app.pdfViewer.currentPageNumber + 1);
           else if (action === 'zoom-in') app.zoomIn();
           else if (action === 'zoom-out') app.zoomOut();
+          else if (action === 'zoom-reset') app.zoomReset();
           else if (action === 'rotate') app.rotatePages(90);
           else if (action === 'print') app.triggerPrinting();
           else if (action === 'toggle-highlight') {
@@ -555,6 +612,12 @@ window.addEventListener('message', event => {
             control.click();
           }
           publish(); reply(state());
+        } else if (message.type === 'zoom') {
+          if (message.step === 1 || message.step === -1) {
+            const percent = Math.round(app.pdfViewer.currentScale * 100);
+            app.pdfViewer.currentScaleValue = (percent + message.step) / 100;
+          } else if (!setZoom(message.value)) throw Error('缩放比例无效');
+          publish(); reply(state());
         } else if (message.type === 'restore') {
           await app.pdfViewer.firstPagePromise;
           if (!app.isInitialViewSet) await new Promise((resolve, reject) => {
@@ -565,8 +628,7 @@ window.addEventListener('message', event => {
           if (message.documentId !== documentId) return;
           const page = Number(message.page);
           if (!Number.isSafeInteger(page) || page < 1 || page > activeDocument.numPages) throw Error('恢复页码无效');
-          const zoom = String(message.zoom);
-          if (['auto','page-fit','page-width','page-actual'].includes(zoom) || /^\d+(\.\d+)?$/.test(zoom) && Number(zoom) >= 0.1 && Number(zoom) <= 10) app.pdfViewer.currentScaleValue = zoom;
+          setZoom(message.zoom);
           app.pdfViewer.currentPageNumber = page; publish(); reply(state());
         } else if (message.type === 'comment-selection') {
           commentSelection('pdfreader_toolbar');
