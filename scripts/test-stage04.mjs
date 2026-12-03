@@ -11,9 +11,9 @@ import { StreamAccumulator, RequestGate } from '../src/translation/client.ts';
 import { panelLayout, parseWidths } from '../src/ui/panel-widths.ts';
 
 mkdirSync('.local', { recursive: true });
-await build({ entryPoints: ['src/translation/MarkdownRenderer.tsx'], outfile: '.local/stage04-renderer.mjs', bundle: true, format: 'esm', platform: 'node', packages: 'external', jsx: 'automatic',
+await build({ entryPoints: ['src/translation/MarkdownView.tsx'], outfile: '.local/stage04-renderer.mjs', bundle: true, format: 'esm', platform: 'node', packages: 'external', jsx: 'automatic',
   plugins: [{ name: 'test-css', setup(plugin) { plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'test-css' })); plugin.onLoad({ filter: /.*/, namespace: 'test-css' }, () => ({ contents: '', loader: 'js' })); } }] });
-const { MarkdownRenderer } = await import(pathToFileURL(resolve('.local/stage04-renderer.mjs')).href);
+const { default: MarkdownRenderer } = await import(pathToFileURL(resolve('.local/stage04-renderer.mjs')).href);
 const render = source => renderToStaticMarkup(React.createElement(MarkdownRenderer, { source }));
 
 test('math, GFM tables, lists, fractions, matrices, aligned equations and code share one renderer', () => {

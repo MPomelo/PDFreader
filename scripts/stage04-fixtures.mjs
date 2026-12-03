@@ -62,7 +62,7 @@ await import('/src/main.tsx');
 writeFileSync('test-results/stage04/renderer.html', '<!doctype html><html lang="zh"><meta charset="utf-8"><div id="root"></div><script type="module" src="/test-results/stage04/renderer.tsx"></script></html>');
 writeFileSync('test-results/stage04/renderer.tsx', `
 import React from 'react'; import {createRoot} from 'react-dom/client';
-import {MarkdownRenderer} from '/src/translation/MarkdownRenderer.tsx';
+import MarkdownRenderer from '/src/translation/MarkdownView.tsx';
 import '/src/ui/styles.css';
 const source=${JSON.stringify(answer + '\n\n局部坏公式 $\\frac{1}{$，其他内容继续显示。')};
 createRoot(document.getElementById('root')).render(<main style={{display:'block',width:580,margin:'24px auto',padding:24,background:'white'}}><MarkdownRenderer source={source}/></main>);

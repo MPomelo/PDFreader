@@ -9,7 +9,6 @@ import { MarkdownRenderer } from '../translation/MarkdownRenderer';
 import { isImage, loadImage, relativePath } from './attachments';
 import { attachmentSource, copyText, supportsNativeAttachments, type TextTab } from './document';
 import { StatusBar } from '../ui/StatusBar';
-import './text.css';
 
 export interface TextEditor {
   selection(): { text: string; line: number; from: number };

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { isTauri } from '@tauri-apps/api/core';
 import { ArrowUpload20Regular, Dismiss16Regular, Dismiss20Regular, DocumentAdd20Regular, FolderOpen20Regular, ScanText20Regular } from '@fluentui/react-icons';
@@ -26,7 +26,9 @@ import { useGlobalShortcuts } from './ui/useGlobalShortcuts';
 import { dismissToolbarMenus } from './ui/CommandMenu';
 import { DEFAULT_ACCENT, DEFAULT_DENSITY, DEFAULT_PALETTE, type Accent, type ColorScheme, type Density, type Palette, type ThemeMode } from './ui/appearance';
 import { CitationDialog } from './citation/CitationDialog';
-import { TextPane, type TextEditor } from './text/TextPane';
+import type { TextEditor } from './text/TextPane';
+// Loaded eagerly at TextPane's former import position to keep the stylesheet order.
+import './text/text.css';
 import { TextToolbar } from './text/TextToolbar';
 import { EncodingDialog } from './text/EncodingDialog';
 import { DraftRecoveryDialog } from './text/DraftRecoveryDialog';
@@ -53,6 +55,8 @@ import './ui/workspace.css';
 import './ui/workspace-controls.css';
 import './ui/annotations.css';
 
+// CodeMirror loads with the first text tab instead of at startup.
+const TextPane = lazy(() => import('./text/TextPane').then(module => ({ default: module.TextPane })));
 const systemColorScheme = window.matchMedia('(prefers-color-scheme: dark)');
 const splitterMoving = () => document.documentElement.classList.contains('resizing-panels');
 const scrollbarScript = document.createElement('script');
@@ -67,6 +71,7 @@ function App() {
   const [chatRevisions, setChatRevisions] = useState<Record<string, number>>({});
   const panes = useRef(new Map<string, ReaderAdapter>());
   const editors = useRef(new Map<string, TextEditor>());
+  const [editorRevision, setEditorRevision] = useState(0);
   const imageInput = useRef<HTMLInputElement>(null);
   const imageTarget = useRef('');
   const [translationConflict, setTranslationConflict] = useState<TranslationConflict | null>(null);
@@ -236,7 +241,7 @@ function App() {
     onNotice: setNotice,
   });
   const { locateMaterial, missingSource, chooseCitationSource, closeMissingSource } = useMaterialLocation({
-    tabs, tabsRef, workspaceRef, exclusiveRef: exclusive, panes, editors, activate, moveTab, patchText, runOperation, openCitationPath,
+    tabs, tabsRef, workspaceRef, exclusiveRef: exclusive, panes, editors, editorRevision, activate, moveTab, patchText, runOperation, openCitationPath,
   });
 
   const annotationPdf = pdfs.find(tab => tab.id === annotationTab);
@@ -542,6 +547,7 @@ function App() {
   function registerText(id: string, editor: TextEditor | null) {
     if (editor) editors.current.set(id, editor);
     else editors.current.delete(id);
+    setEditorRevision(revision => revision + 1);
   }
   function patchText(id: string, patch: Partial<TextTab>) {
     updateText(id, patch);
@@ -1083,9 +1089,11 @@ function App() {
             onFocusCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}>
             {tab.kind === 'pdf'
               ? <DocumentPane tab={tab} active={visible} linkPreviewActive={visible && !modalRef.current && !operation} theme={colorScheme} accent={accent} palette={palette} density={density} uiFontSize={preferences.uiFontSize} scrollbarMode={preferences.scrollbarMode} selectionToolbar={preferences.selectionPopup} register={register} onEvent={readerEvent} onOpened={opened} onClose={() => { void closeTab(tab.id); }} />
-              : <TextPane tab={tab} active={visible} busy={!!operation} showLineNumbers={preferences.showLineNumbers} register={registerText} onEdit={editText}
-                onMode={(id, mode) => patchText(id, { mode })} onImages={(id, files, position) => { void insertImages(id, files, position); }}
-                onCopy={setNotice} onError={setError} />}
+              : <Suspense fallback={null}>
+                <TextPane tab={tab} active={visible} busy={!!operation} showLineNumbers={preferences.showLineNumbers} register={registerText} onEdit={editText}
+                  onMode={(id, mode) => patchText(id, { mode })} onImages={(id, files, position) => { void insertImages(id, files, position); }}
+                  onCopy={setNotice} onError={setError} />
+              </Suspense>}
           </div>;
         })}
         {extras.map(tab => {
