@@ -1,5 +1,16 @@
 # Release notes
 
+## PDFreader 2.3.0-rc02
+
+适用于 Windows 10/11 x64 的预发行版。
+
+- **多格式文档一等支持与 6 类视觉识别**：除 PDF、Markdown、TXT 外，新增 **图片**（PNG/JPG/WebP/GIF/BMP/ICO/SVG/AVIF 及经 Windows WIC 解码的 TIFF/HEIC，只读查看，支持缩放/旋转/像素清晰模式/多页 TIFF/离线 OCR）、**表格**（`.xlsx`/`.xlsm`/`.xls`/`.ods`/`.csv`/`.tsv` 虚拟滚动网格，支持多 Sheet、公式提示、合并单元格、单元格与行列编辑、撤销重做、查找、复制为 Markdown/CSV；`.xlsx` 增量写回保留原样式与多工作表，`.csv`/`.tsv` 自动识别 UTF-8/BOM/GB18030，`.xls`/`.ods`/`.xlsm` 受保护只读并支持另存为 `.xlsx`/`.csv`）与 **Word**（`.docx` 高保真只读，支持图片、外链安全跳转、文内书签、OMML 原生 MathML 公式及 Windows GDI+ 转码 MathType WMF/EMF 预览图；支持 `.odt`/`.rtf` 清洗安全 HTML 只读、旧版 `.doc` 优先 LibreOffice 静默转换或 OLE2 文本降级、零 DOM 破坏 `Ctrl+F` 高亮查找与 AI `@` 引用）。6 类文档在标签栏与文件夹树采用双主题独立配色图标，完整兼容上/下/右三栏布局。
+- **紧凑顶栏、全文档撤销重做与统一浮动操作按钮**：顶栏「打开」合并文档与文件夹入口、「保存」合并保存与另存为并按文档能力矩阵精准控制启用态，撤销/重做通过统一命令桥接实时同步全部可编辑文档。仅 PDF 保留栏内顶部工具栏；TXT、Markdown、图片、表格、Word 均取消栏内顶部工具栏，改为所属栏位右下角统一风格悬停浮动按钮并自动避让底部状态栏与 Sheet 栏。
+- **Markdown 预览双击贴边弹窗与多标签内存治理**：Markdown 预览/分栏模式下双击已加载图片可弹出四边紧贴、无多余留白的放大查看弹窗；后台非激活大图、表格与高内存 Word 标签自动休眠释放资源，切回时透明恢复滚屏位置与视图状态。
+- **启动性能优化（合入 PR #1）**：CodeMirror 编辑器、Markdown/KaTeX 渲染器、表格视图与 Word 渲染引擎均改为首次使用时按需动态加载，大幅降低冷启动 JS 体积与内存占用。
+
+可在「设置 → 关于与更新」勾选「包括预发行版」，或从发布页下载安装包。安装包未签名，可用同页的 `SHA256SUMS.txt` 核对。[2.3.0-rc02 下载](https://github.com/MPomelo/PDFreader/releases/tag/v2.3.0-rc02)
+
 ## PDFreader 2.3.0-rc01
 
 适用于 Windows 10/11 x64 的预发行版。

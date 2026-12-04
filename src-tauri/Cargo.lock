@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "pdfreader"
-version = "2.3.0-rc01"
+version = "2.3.0-rc02"
 dependencies = [
  "base64 0.22.1",
  "calamine",
