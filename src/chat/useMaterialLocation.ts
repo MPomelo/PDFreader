@@ -20,6 +20,8 @@ type Options = {
   exclusiveRef: RefObject<boolean>;
   panes: RefObject<Map<string, ReaderAdapter>>;
   editors: RefObject<Map<string, TextEditor>>;
+  /** Changes whenever a text editor registers or unregisters; text panes mount asynchronously. */
+  editorRevision: number;
   activate: (id: string) => void;
   moveTab: (id: string, column: Column) => void;
   patchText: (id: string, patch: Partial<TextTab>) => void;
@@ -105,7 +107,7 @@ export function useMaterialLocation(options: Options) {
     dispatched.current = target;
     editor.locate(range.from, range.to);
     finish(sourceFor(tab, range.from));
-  }, [options.tabs, target]);
+  }, [options.tabs, options.editorRevision, target]);
 
   async function locateMaterial(conversationId: string, material: Material, remember: Citation['remember']) {
     if (opts.current.exclusiveRef.current) throw Error('请等待当前文档操作完成后重试。');

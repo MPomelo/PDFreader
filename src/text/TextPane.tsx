@@ -17,7 +17,6 @@ import { FloatingActionDock } from '../ui/FloatingActionDock';
 import { scrollbarOptions } from '../ui/WorkspaceRail';
 import type { ScrollbarMode } from '../local/repository';
 import { EMPTY_HISTORY, type HistoryState } from '../workspace/document-commands';
-import './text.css';
 
 const markdownModes = [
   ['edit', '编辑', Edit16Regular],
