@@ -8,7 +8,7 @@ use std::{
     sync::Mutex,
 };
 
-use crate::{allow, document_extension, text, AllowedFiles};
+use crate::{allow, document_extension, document_kind_for_path, text, AllowedFiles};
 
 pub const DEFAULT_PAGE_SIZE: usize = 200;
 const MAX_PAGE_SIZE: usize = 500;
@@ -18,7 +18,7 @@ const MAX_NAME_CHARS: usize = 200;
 const MAX_DISPLAY_PATH_CHARS: usize = 248;
 
 const TEXT_PREVIEW_EXTENSIONS: &[&str] = &[
-    "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "ini", "conf", "xml", "html", "css",
+    "log", "json", "jsonl", "yaml", "yml", "toml", "ini", "conf", "xml", "html", "css",
 ];
 const TEXT_PREVIEW_NAMES: &[&str] = &["README", "LICENSE"];
 const RESERVED_WINDOWS_NAMES: &[&str] = &[
@@ -110,6 +110,9 @@ pub enum DocumentKind {
     Pdf,
     Markdown,
     Txt,
+    Image,
+    Sheet,
+    Word,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -484,12 +487,7 @@ fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
 
 pub fn classify_file_name(name: &str) -> (EntryCapability, Option<DocumentKind>) {
     let path = Path::new(name);
-    if let Some(ext) = document_extension(path) {
-        let doc_kind = match ext {
-            "pdf" => DocumentKind::Pdf,
-            "txt" => DocumentKind::Txt,
-            _ => DocumentKind::Markdown,
-        };
+    if let Some(doc_kind) = document_kind_for_path(path) {
         return (EntryCapability::Document, Some(doc_kind));
     }
     if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
@@ -1478,6 +1476,7 @@ mod tests {
         fs::write(tree.0.join("sub").join("论文.pdf"), b"%PDF-1.7\nbody").unwrap();
         fs::write(tree.0.join("sub").join("app.log"), b"log line").unwrap();
         fs::write(tree.0.join("sub").join("photo.png"), b"\x89PNG").unwrap();
+        fs::write(tree.0.join("sub").join("archive.bin"), b"\x00\x01\x02").unwrap();
 
         let explorer = WorkspaceExplorer::default();
         let allowed = AllowedFiles::default();
@@ -1489,14 +1488,19 @@ mod tests {
         let pdf_path = opened_pdf.path.as_deref().unwrap();
         assert!(crate::authorized_pdf_path(pdf_path, &allowed).is_ok());
 
+        let opened_img = open_file_internal(&explorer, &allowed, &session.session_id, "sub/photo.png").unwrap();
+        assert_eq!(opened_img.capability, EntryCapability::Document);
+        assert_eq!(opened_img.document_kind, Some(DocumentKind::Image));
+        assert!(opened_img.path.is_some());
+
         let preview = open_file_internal(&explorer, &allowed, &session.session_id, "sub/app.log").unwrap();
         assert_eq!(preview.capability, EntryCapability::TextPreview);
         assert!(preview.path.is_none());
 
-        let unsupported = open_file_internal(&explorer, &allowed, &session.session_id, "sub/photo.png").unwrap();
+        let unsupported = open_file_internal(&explorer, &allowed, &session.session_id, "sub/archive.bin").unwrap();
         assert_eq!(unsupported.capability, EntryCapability::Unsupported);
         assert!(unsupported.path.is_none());
-        assert_eq!(allowed.0.lock().unwrap().len(), 1);
+        assert_eq!(allowed.0.lock().unwrap().len(), 2);
 
         // 关闭目录会话后，已明确打开的普通文档仍保留 AllowedFiles 授权
         assert!(explorer.close_session(Some(&session.session_id), None).unwrap());
@@ -1843,7 +1847,7 @@ mod tests {
         assert_eq!(p3.entries.last().unwrap().name, "doc-520.txt");
 
         for preview_name in [
-            "a.log", "a.CSV", "a.tsv", "a.json", "a.jsonl", "a.yaml", "a.yml",
+            "a.log", "a.json", "a.jsonl", "a.yaml", "a.yml",
             "a.toml", "a.ini", "a.conf", "a.xml", "a.html", "a.css", "README", "license",
         ] {
             assert_eq!(classify_file_name(preview_name), (EntryCapability::TextPreview, None), "{preview_name}");
@@ -1851,6 +1855,15 @@ mod tests {
         assert_eq!(classify_file_name("README.bin"), (EntryCapability::Unsupported, None));
         assert_eq!(classify_file_name("README.md"), (EntryCapability::Document, Some(DocumentKind::Markdown)));
         assert_eq!(classify_file_name("LICENSE.TXT"), (EntryCapability::Document, Some(DocumentKind::Txt)));
+        for image_name in ["photo.png", "scan.JPG", "fig.webp", "anim.gif", "raw.tif", "multi.TIFF", "ios.heic", "icon.svg", "next.avif"] {
+            assert_eq!(classify_file_name(image_name), (EntryCapability::Document, Some(DocumentKind::Image)), "{image_name}");
+        }
+        for sheet_name in ["data.xlsx", "macro.xlsm", "legacy.xls", "calc.ods", "a.CSV", "a.tsv"] {
+            assert_eq!(classify_file_name(sheet_name), (EntryCapability::Document, Some(DocumentKind::Sheet)), "{sheet_name}");
+        }
+        for word_name in ["paper.docx", "old.DOC", "notes.rtf", "libre.odt"] {
+            assert_eq!(classify_file_name(word_name), (EntryCapability::Document, Some(DocumentKind::Word)), "{word_name}");
+        }
     }
 
     #[test]

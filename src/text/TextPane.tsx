@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useDeferredValue, useState } from 'react';
+import {
+  Edit16Regular, Eye16Regular, ImageAdd20Regular, LayoutColumnTwo16Regular, Search20Regular,
+} from '@fluentui/react-icons';
 import { Compartment, EditorState, Transaction, type ChangeSpec } from '@codemirror/state';
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
@@ -9,7 +12,18 @@ import { MarkdownRenderer } from '../translation/MarkdownRenderer';
 import { isImage, loadImage, relativePath } from './attachments';
 import { attachmentSource, copyText, supportsNativeAttachments, type TextTab } from './document';
 import { StatusBar } from '../ui/StatusBar';
+import { CommandMenu } from '../ui/CommandMenu';
+import { FloatingActionDock } from '../ui/FloatingActionDock';
+import { scrollbarOptions } from '../ui/WorkspaceRail';
+import type { ScrollbarMode } from '../local/repository';
+import { EMPTY_HISTORY, type HistoryState } from '../workspace/document-commands';
 import './text.css';
+
+const markdownModes = [
+  ['edit', '编辑', Edit16Regular],
+  ['split', '左右分栏', LayoutColumnTwo16Regular],
+  ['preview', '预览', Eye16Regular],
+] as const;
 
 export interface TextEditor {
   selection(): { text: string; line: number; from: number };
@@ -67,7 +81,14 @@ function useImageSource(file: File | undefined, path: string, relative: string |
   return result.file === file && result.path === path && result.relative === relative ? result : null;
 }
 
-function PreviewImage({ alt, src, title, path, staged }: { alt: string; src: string; title?: string; path: string; staged: TextTab['staged'] }) {
+function PreviewImage({ alt, src, title, path, staged, onZoom }: {
+  alt: string;
+  src: string;
+  title?: string;
+  path: string;
+  staged: TextTab['staged'];
+  onZoom?: (image: { src: string; alt?: string; title?: string }) => void;
+}) {
   const remote = /^https?:\/\//i.test(src);
   const [loaded, setLoaded] = useState('');
   const [failed, setFailed] = useState('');
@@ -76,21 +97,44 @@ function PreviewImage({ alt, src, title, path, staged }: { alt: string; src: str
   const local = useImageSource(file, remote ? '' : path, relative);
   const url = remote && loaded === src ? src : local?.source;
   if (url && failed !== src) {
-    return <img alt={alt} src={url} title={title} referrerPolicy="no-referrer" onError={() => setFailed(src)} />;
+    return <img
+      className={onZoom ? 'preview-zoomable' : undefined}
+      alt={alt}
+      src={url}
+      title={onZoom ? (title ? `${title}（双击放大查看）` : '双击放大查看') : title}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(src)}
+      onDoubleClick={onZoom ? event => {
+        event.preventDefault();
+        onZoom({ src: url, alt, title });
+      } : undefined}
+    />;
   }
   if (remote && loaded !== src) return <button className="network-image" title={src} onClick={() => setLoaded(src)}>加载网络图片{alt ? ` · ${alt}` : ''}</button>;
   if (!remote && (file || path && relative) && !local && !url) return <span className="image-placeholder">正在读取图片 {alt || relative}</span>;
   return <span className="image-placeholder" title={src}>图片不可用 · {relative || src || alt}</span>;
 }
 
-export function TextPane({ tab, active, busy, showLineNumbers = true, register, onEdit, onMode, onImages, onCopy, onError }: {
+export function TextPane({
+  tab, active, busy, showLineNumbers = true, attachments, scrollbarMode, register,
+  onEdit, onHistoryChange, onMode, onWrap, onImage, onPreviewImage, onUtf8, onChangeEncoding, onScrollbar, onImages, onCopy, onError,
+}: {
   tab: TextTab;
   active: boolean;
   busy: boolean;
   showLineNumbers?: boolean;
+  attachments: boolean;
+  scrollbarMode: ScrollbarMode;
   register: (id: string, editor: TextEditor | null) => void;
   onEdit: (id: string, source: string | undefined, position: TextTab['position']) => void;
+  onHistoryChange: (id: string, state: HistoryState) => void;
   onMode: (id: string, mode: TextTab['mode']) => void;
+  onWrap: () => void;
+  onImage: () => void;
+  onPreviewImage?: (image: { src: string; alt?: string; title?: string }) => void;
+  onUtf8: () => void;
+  onChangeEncoding?: () => void;
+  onScrollbar: (mode: ScrollbarMode) => void;
   onImages: (id: string, files: File[], position?: number) => void;
   onCopy: (message: string) => void;
   onError: (message: string) => void;
@@ -102,15 +146,33 @@ export function TextPane({ tab, active, busy, showLineNumbers = true, register, 
   const gutter = useRef(new Compartment()).current;
   const isReadonlyPreview = !!tab.readonlyPreview;
   const isReadOnly = busy || isReadonlyPreview;
-  const callbacks = useRef({ onEdit, onMode, onImages, busy, isReadOnly, isReadonlyPreview });
-  callbacks.current = { onEdit, onMode, onImages, busy, isReadOnly, isReadonlyPreview };
+  const lastHistory = useRef<HistoryState>(EMPTY_HISTORY);
+  const callbacks = useRef({ onEdit, onHistoryChange, onMode, onImages, onPreviewImage, busy, isReadOnly, isReadonlyPreview });
+  callbacks.current = { onEdit, onHistoryChange, onMode, onImages, onPreviewImage, busy, isReadOnly, isReadonlyPreview };
   const deferredSource = useDeferredValue(tab.source);
   const Image = useMemo(() => ({ alt, src, title }: { alt: string; src: string; title?: string }) =>
-    <PreviewImage key={src} alt={alt} src={src} title={title} path={attachmentSource(tab)} staged={tab.staged} />,
+    <PreviewImage key={src} alt={alt} src={src} title={title} path={attachmentSource(tab)} staged={tab.staged}
+      onZoom={image => callbacks.current.onPreviewImage?.(image)} />,
     [tab.path, tab.recoveryCopy, tab.staged]);
+
+  const openFind = useCallback(() => {
+    const view = controller.current;
+    if (!view) return;
+    if (editorHost.current?.parentElement?.dataset.mode === 'preview') callbacks.current.onMode(tab.id, 'split');
+    requestAnimationFrame(() => openSearchPanel(view));
+  }, [tab.id]);
 
   useEffect(() => {
     const tracked = new Set<{ position: number }>();
+    const emitHistory = (state: EditorState) => {
+      const next: HistoryState = callbacks.current.isReadonlyPreview
+        ? EMPTY_HISTORY
+        : { undo: undoDepth(state) > 0, redo: redoDepth(state) > 0 };
+      if (next.undo !== lastHistory.current.undo || next.redo !== lastHistory.current.redo) {
+        lastHistory.current = next;
+        callbacks.current.onHistoryChange(tab.id, next);
+      }
+    };
     const view = new EditorView({
       parent: editorHost.current!,
       state: EditorState.create({
@@ -128,6 +190,7 @@ export function TextPane({ tab, active, busy, showLineNumbers = true, register, 
           }),
           EditorView.updateListener.of(update => {
             if (update.docChanged) for (const marker of tracked) marker.position = update.changes.mapPos(marker.position, 1);
+            if (update.docChanged || update.transactions.length > 0) emitHistory(update.state);
             if (!update.docChanged && !update.selectionSet) return;
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
@@ -153,6 +216,7 @@ export function TextPane({ tab, active, busy, showLineNumbers = true, register, 
       }),
     });
     controller.current = view;
+    callbacks.current.onHistoryChange(tab.id, EMPTY_HISTORY);
     register(tab.id, {
       selection() {
         const range = view.state.selection.main;
@@ -169,7 +233,7 @@ export function TextPane({ tab, active, busy, showLineNumbers = true, register, 
       undo: () => { if (!callbacks.current.isReadonlyPreview) undo(view); },
       redo: () => { if (!callbacks.current.isReadonlyPreview) redo(view); },
       history: () => callbacks.current.isReadonlyPreview
-        ? { undo: false, redo: false }
+        ? EMPTY_HISTORY
         : { undo: undoDepth(view.state) > 0, redo: redoDepth(view.state) > 0 },
       insert(text, position) {
         if (callbacks.current.isReadonlyPreview) return;
@@ -219,6 +283,9 @@ export function TextPane({ tab, active, busy, showLineNumbers = true, register, 
   }, [onCopy, onError]);
   const copyMath = useCallback((text: string) => copied(text, '已复制公式'), [copied]);
   const copyCode = useCallback((text: string) => copied(text, '已复制代码'), [copied]);
+  const hasStatusBar = tab.mode !== 'preview';
+  const showUtf8Convert = !isReadonlyPreview && (tab.encoding !== 'UTF-8' || tab.bom);
+  const showInsertImage = !isReadonlyPreview && tab.kind === 'markdown' && attachments;
 
   return <div id={'document-pane-' + tab.id} className="document-pane text-pane" data-active={active}
     data-mode={tab.mode} role="tabpanel" aria-labelledby={'document-tab-' + tab.id} aria-hidden={!active} inert={!active}>
@@ -228,6 +295,37 @@ export function TextPane({ tab, active, busy, showLineNumbers = true, register, 
         <MarkdownRenderer source={deferredSource} image={Image} onCopy={copyMath} onCopyCode={copyCode} />
       </article>}
     </div>
-    {tab.mode !== 'preview' && <StatusBar text={tab} />}
+    {hasStatusBar && <StatusBar text={tab} />}
+    <FloatingActionDock
+      label={isReadonlyPreview ? '纯文本只读操作' : '更多文本操作'}
+      disabled={busy}
+      footerOffset={hasStatusBar ? 26 : 0}
+      badge={isReadonlyPreview ? <span className="readonly-badge" role="status">纯文本 · 只读</span> : undefined}
+    >
+      {!isReadonlyPreview && tab.kind === 'markdown' && <div className="floating-dock-modes" role="group" aria-label="Markdown 显示模式">
+        {markdownModes.map(([value, label, Icon]) =>
+          <button type="button" key={value} disabled={busy} aria-label={label} title={label} aria-pressed={tab.mode === value}
+            onClick={() => onMode(tab.id, value)}>
+            <Icon /><span>{label}</span>
+          </button>)}
+      </div>}
+      <button type="button" disabled={busy} onClick={openFind}>
+        <Search20Regular /><span>{isReadonlyPreview ? '查找' : '查找替换'}</span><kbd>Ctrl+F</kbd>
+      </button>
+      {isReadonlyPreview && onChangeEncoding && <button type="button" disabled={busy} onClick={onChangeEncoding}>
+        <span>更换编码</span><kbd>{tab.encoding}</kbd>
+      </button>}
+      {showInsertImage && <button type="button" disabled={busy} onClick={onImage}>
+        <ImageAdd20Regular /><span>插入图片</span>
+      </button>}
+      <section aria-label="文本视图选项">
+        <button type="button" disabled={busy} aria-pressed={tab.wrap} onClick={onWrap}>自动换行</button>
+        {showUtf8Convert && <button type="button" disabled={busy} onClick={onUtf8}>转换为 UTF-8</button>}
+        <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
+          {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={mode === scrollbarMode}
+            onClick={() => onScrollbar(mode)}>{label}</button>)}
+        </CommandMenu>
+      </section>
+    </FloatingActionDock>
   </div>;
 }

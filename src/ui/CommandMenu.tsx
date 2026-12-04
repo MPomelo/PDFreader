@@ -2,9 +2,24 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 const openPopover = '[data-command-popup]:popover-open';
 
+type FloatingDockController = {
+  isOpen: () => boolean;
+  close: (restoreFocus: boolean) => void;
+};
+
+const floatingDocks = new Set<FloatingDockController>();
+
+export function registerFloatingDock(controller: FloatingDockController) {
+  floatingDocks.add(controller);
+  return () => { floatingDocks.delete(controller); };
+}
+
 export function dismissToolbarMenus() {
   document.querySelectorAll<HTMLElement>(openPopover).forEach(popup => {
     if (popup.matches(openPopover)) popup.hidePopover();
+  });
+  floatingDocks.forEach(dock => {
+    if (dock.isOpen()) dock.close(false);
   });
 }
 
@@ -17,9 +32,16 @@ function closePopup(popup: HTMLElement, restoreFocus: boolean) {
 
 export function dismissTopCommandMenu() {
   const popup = Array.from(document.querySelectorAll<HTMLElement>(openPopover)).at(-1);
-  if (!popup) return false;
-  closePopup(popup, true);
-  return true;
+  if (popup) {
+    closePopup(popup, true);
+    return true;
+  }
+  const openDock = Array.from(floatingDocks).reverse().find(dock => dock.isOpen());
+  if (openDock) {
+    openDock.close(true);
+    return true;
+  }
+  return false;
 }
 
 function menuButtons(popup: HTMLElement) {

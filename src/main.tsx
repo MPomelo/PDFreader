@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { isTauri } from '@tauri-apps/api/core';
 import { ArrowUpload20Regular, Dismiss16Regular, Dismiss20Regular, DocumentAdd20Regular, FolderOpen20Regular, ScanText20Regular } from '@fluentui/react-icons';
@@ -27,7 +27,12 @@ import { dismissToolbarMenus } from './ui/CommandMenu';
 import { DEFAULT_ACCENT, DEFAULT_DENSITY, DEFAULT_PALETTE, type Accent, type ColorScheme, type Density, type Palette, type ThemeMode } from './ui/appearance';
 import { CitationDialog } from './citation/CitationDialog';
 import { TextPane, type TextEditor } from './text/TextPane';
-import { TextToolbar } from './text/TextToolbar';
+import { ImagePane, type ImageOcrTarget } from './image/ImagePane';
+import { ImageLightbox, type LightboxImage } from './image/ImageLightbox';
+import type { WordDocumentHandle } from './word/word';
+
+const SheetPane = lazy(() => import('./sheet/SheetPane'));
+const WordPane = lazy(() => import('./word/WordPane'));
 import { EncodingDialog } from './text/EncodingDialog';
 import { DraftRecoveryDialog } from './text/DraftRecoveryDialog';
 import { PdfRecoveryDialog } from './reader/PdfRecoveryDialog';
@@ -42,6 +47,8 @@ import { TranslationSource } from './workspace/TranslationSource';
 import { WorkspaceTranslation } from './workspace/WorkspaceTranslation';
 import type { TranslationExcerpt } from './translation/TranslationView';
 import { isTabDirty, useWorkspaceStore } from './workspace/useWorkspaceStore';
+import { EMPTY_HISTORY, type DocumentCommandHandle, type HistoryState } from './workspace/document-commands';
+import { isImageTab, isPdfTab, isReadonlyTextPreviewTab, isSheetTab, isTextTab, isWordTab } from './workspace/document-kind';
 import { ChatPane, type Material, type StopChat } from './chat/ChatPane';
 import { chatHistory } from './chat/history';
 import { MaterialSourceDialog } from './chat/MaterialSourceDialog';
@@ -67,6 +74,9 @@ function App() {
   const [chatRevisions, setChatRevisions] = useState<Record<string, number>>({});
   const panes = useRef(new Map<string, ReaderAdapter>());
   const editors = useRef(new Map<string, TextEditor>());
+  const wordHandles = useRef(new Map<string, WordDocumentHandle>());
+  const documentCommands = useRef(new Map<string, DocumentCommandHandle>());
+  const [historyStates, setHistoryStates] = useState<Record<string, HistoryState>>({});
   const imageInput = useRef<HTMLInputElement>(null);
   const imageTarget = useRef('');
   const [translationConflict, setTranslationConflict] = useState<TranslationConflict | null>(null);
@@ -108,7 +118,12 @@ function App() {
   const [pdfRecoveryOpen, setPdfRecoveryOpen] = useState(false);
   const [dismissedDraftBanner, setDismissedDraftBanner] = useState(false);
   const [dismissedPdfBanner, setDismissedPdfBanner] = useState(false);
-  const [ocr, setOcr] = useState<{ tab: PdfTab; page: number; pane: ReaderAdapter } | null>(null);
+  const [ocr, setOcr] = useState<
+    | { kind: 'pdf'; tab: PdfTab; page: number; pane: ReaderAdapter }
+    | { kind: 'image'; tabId: string; target: ImageOcrTarget }
+    | null
+  >(null);
+  const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
   const [scanHint, setScanHint] = useState<{ id: string; page: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [viewport, setViewport] = useState(window.innerWidth);
@@ -131,7 +146,7 @@ function App() {
     maximized, maximizedRef, setMaximized, layoutReady, setLayoutReady, preserveLayout, temporaryChats,
     active, translation, pdfs, reader, text, openColumns, verticalSplit, horizontalSplit, gridLayout,
     updateTabs, updateWorkspace, updateExtras, focusColumn, moveTab, collapseColumn, resetWorkspace, resizeWorkspace,
-    resolveTranslationSource, setTranslationSource, addFeature, addDocument, patchText: updateText, activate,
+    resolveTranslationSource, setTranslationSource, addFeature, addDocument, patchText: updateText, patchSheet, activate,
     revealTranslation, openConversation, setTemporaryChat, removeFromWorkspace, workspaceSnapshot, cycleColumns,
   } = useWorkspaceStore({
     isExclusive: () => exclusive.current || splitterMoving(),
@@ -176,8 +191,8 @@ function App() {
 
   const {
     operation, missing, prompt, answerLeave, encodingFile, encodingPrompt, encodingError, answerEncoding,
-    runOperation, queueOpen, scheduleProgress, reportRestoreRender, openData, openReadonlyPreview, changeReadonlyPreviewEncoding,
-    openPath, fileOpen, choose, openRecent, relocate, locateNote,
+    runOperation, queueOpen, scheduleProgress, reportRestoreRender, openData, openReadonlyPreview, changeReadonlyPreviewEncoding, changeSheetEncoding,
+    openPath, openPaths, fileOpen, choose, openRecent, relocate, locateNote,
     exportTab, saveTab, closeTab, closeWindow, relocateWorkspace, openCitationPath,
     recoverableDrafts, trackTextDraft, recoverTextDraft, discardTextDraft,
     trackPdfDraft, recoverablePdfs, recoverPdfDraft, discardPdfDraft,
@@ -196,6 +211,7 @@ function App() {
     addFeature,
     addDocument,
     patchText,
+    patchSheet,
     activate,
     removeFromWorkspace,
     workspaceSnapshot,
@@ -211,6 +227,14 @@ function App() {
     finishNote,
     onCleanupPdfTab: id => {
       draftValues.current.delete(id);
+      documentCommands.current.delete(id);
+      wordHandles.current.delete(id);
+      setHistoryStates(previous => {
+        if (!(id in previous)) return previous;
+        const next = { ...previous };
+        delete next[id];
+        return next;
+      });
       setAnnotations(previous => { const next = { ...previous }; delete next[id]; return next; });
       setAnnotationTab(previous => previous === id ? '' : previous);
     },
@@ -219,10 +243,23 @@ function App() {
       setChatMaterials(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
     },
     onImagesDropped: (paths, x, y) => {
-      const id = activeRef.current;
       if (modalRef.current) return;
-      if (tabsRef.current.find(tab => tab.id === id)?.kind !== 'markdown') { setError('请在 Markdown 标签中拖入图片。'); return; }
-      void insertImageBatch(id, () => Promise.all(paths.map(readDroppedImage)), editors.current.get(id)?.atCoordinates(x, y));
+      const canAttachAll = paths.every(path => /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i.test(path));
+      const hitElement = (x > 0 || y > 0) ? document.elementFromPoint(x, y) : null;
+      const hitPane = hitElement?.closest<HTMLElement>('.text-pane');
+      const hitId = hitPane?.id?.startsWith('document-pane-') ? hitPane.id.slice('document-pane-'.length) : '';
+      const markdownTabId = hitId
+        ? (tabsRef.current.some(tab => tab.id === hitId && tab.kind === 'markdown' && tab.mode !== 'preview') ? hitId : '')
+        : (x === 0 && y === 0 && tabsRef.current.some(tab => tab.id === activeRef.current && tab.kind === 'markdown' && tab.mode !== 'preview')
+          ? activeRef.current
+          : '');
+      if (markdownTabId && canAttachAll) {
+        void insertImageBatch(markdownTabId, () => Promise.all(paths.map(readDroppedImage)), editors.current.get(markdownTabId)?.atCoordinates(x, y));
+        return;
+      }
+      const hitColumn = hitElement?.closest<HTMLElement>('[data-column]')?.dataset.column as Column | undefined;
+      const column = hitColumn && columns.includes(hitColumn) ? hitColumn : targetDocumentColumn();
+      void queueOpen(() => openPaths(paths, column));
     },
     onInitLocal: snapshot => {
       applyLayout(snapshot.book.layout);
@@ -262,10 +299,10 @@ function App() {
   const shownRight = !rightDrawer || drawer === 'right';
   const visibleColumns = readingColumn ? [readingColumn] : openColumns.filter(column => column !== 'right' || shownRight);
   const leftColumn = openColumns.includes('upper') ? 'upper' : 'lower';
-  const activeDiskDocument = active?.path && !(active.kind !== 'pdf' && active.readonlyPreview)
+  const activeDiskDocument = active?.path && !isReadonlyTextPreviewTab(active)
     ? { id: active.id, name: active.name, path: active.path }
     : null;
-  const localDocumentCount = tabs.filter(tab => !!tab.path && !(tab.kind !== 'pdf' && tab.readonlyPreview)).length;
+  const localDocumentCount = tabs.filter(tab => !!tab.path && !isReadonlyTextPreviewTab(tab)).length;
   const rightWidth = workspace.rightShare === DEFAULT_RIGHT_SHARE ? preferredWidths.right + 'px' : workspace.rightShare * 100 + '%';
   const displayedGrid: CSSProperties = readingColumn ? {
     gridTemplateAreas: '"' + readingColumn + '"', gridTemplateRows: 'minmax(0, 1fr)', gridTemplateColumns: 'minmax(0, 1fr)',
@@ -278,7 +315,7 @@ function App() {
   } : gridLayout;
   const citationTab = tabs.find(tab => tab.id === citationId);
   const citationAdapter = panes.current.get(citationId);
-  const modalOpen = settingsOpen || recoveryOpen || pdfRecoveryOpen || !!ocr || !!prompt || !!citationTab || !!encodingFile || !!translationConflict || !!missingSource;
+  const modalOpen = settingsOpen || recoveryOpen || pdfRecoveryOpen || !!ocr || !!lightboxImage || !!prompt || !!citationTab || !!encodingFile || !!translationConflict || !!missingSource;
   modalRef.current = modalOpen;
   const workspaceBusy = !layoutReady || !!operation || modalOpen;
 
@@ -491,15 +528,36 @@ function App() {
   function openOcr(id: string) {
     const tab = pdfs.find(item => item.id === id);
     const pane = panes.current.get(id);
-    if (isTauri() && tab?.state && pane) setOcr({ tab, page: tab.state.page, pane });
+    if (isTauri() && tab?.state && pane) setOcr({ kind: 'pdf', tab, page: tab.state.page, pane });
   }
+
+  const registerCommand = useCallback((id: string, handle: DocumentCommandHandle | null) => {
+    if (handle) documentCommands.current.set(id, handle);
+    else documentCommands.current.delete(id);
+  }, []);
+
+  const registerWordHandle = useCallback((id: string, handle: WordDocumentHandle | null) => {
+    if (handle) wordHandles.current.set(id, handle);
+    else wordHandles.current.delete(id);
+  }, []);
+
+  const updateHistoryState = useCallback((id: string, next: HistoryState) => {
+    setHistoryStates(previous => {
+      const current = previous[id];
+      if (current && current.undo === next.undo && current.redo === next.redo) return previous;
+      return { ...previous, [id]: next };
+    });
+  }, []);
 
   function undoRedo(command: 'undo' | 'redo') {
     const current = tabsRef.current.find(item => item.id === activeRef.current);
-    if (current && current.kind !== 'pdf' && current.readonlyPreview) return;
-    const editor = editors.current.get(activeRef.current);
-    if (editor) editor[command]();
-    else void action(command);
+    if (!current || isReadonlyTextPreviewTab(current)) return;
+    const handle = documentCommands.current.get(activeRef.current);
+    if (handle?.[command]) {
+      handle[command]!();
+      return;
+    }
+    if (isPdfTab(current)) void action(command);
   }
 
   function closeDrawer() {
@@ -540,8 +598,18 @@ function App() {
     addDocument(newTextTab(kind, name), column);
   }
   function registerText(id: string, editor: TextEditor | null) {
-    if (editor) editors.current.set(id, editor);
-    else editors.current.delete(id);
+    if (editor) {
+      editors.current.set(id, editor);
+      documentCommands.current.set(id, {
+        undo: () => editor.undo(),
+        redo: () => editor.redo(),
+        history: () => editor.history(),
+        find: () => editor.find(),
+      });
+    } else {
+      editors.current.delete(id);
+      documentCommands.current.delete(id);
+    }
   }
   function patchText(id: string, patch: Partial<TextTab>) {
     updateText(id, patch);
@@ -551,7 +619,7 @@ function App() {
     cursorStore.set(id, position);
     if (source !== undefined) {
       const current = tabsRef.current.find(item => item.id === id);
-      if (current && current.kind !== 'pdf' && current.readonlyPreview) return;
+      if (!isTextTab(current) || current.readonlyPreview) return;
       patchText(id, { source });
     }
   }
@@ -688,7 +756,7 @@ function App() {
     getActiveId: () => activeRef.current,
     hasPdfPane: id => panes.current.has(id),
     hasDocumentTab: id => tabsRef.current.some(tab => tab.id === id),
-    getTextEditor: id => editors.current.get(id),
+    getDocumentCommand: id => documentCommands.current.get(id),
     getTabOrder: () => columns.flatMap(column => workspaceRef.current.order[column]),
     onDismissLinkPreview: id => panes.current.get(id)?.dismissLinkPreview(),
     onEscape: id => {
@@ -707,12 +775,22 @@ function App() {
     onChoose: chooseDocument,
     onSaveTab: (id, saveAs) => {
       const target = tabsRef.current.find(item => item.id === id);
-      if (target && target.kind !== 'pdf' && target.readonlyPreview) return;
-      void runOperation('saving', () => saveTab(id, saveAs));
+      if (!target || isReadonlyTextPreviewTab(target)) return;
+      if (isPdfTab(target)) {
+        if (!saveAs && target.state) void runOperation('exporting', () => saveTab(id, false));
+        return;
+      }
+      if (isTextTab(target)) {
+        void runOperation('saving', () => saveTab(id, saveAs));
+        return;
+      }
+      if (isSheetTab(target)) {
+        if (saveAs || !target.readonly) void runOperation('saving', () => saveTab(id, saveAs));
+      }
     },
     onCloseTab: id => { void closeTab(id); },
     onReaderZoom: (command, id) => { void action(command, id); },
-    onReaderUndoRedo: command => { void action(command); },
+    onUndoRedo: undoRedo,
     onActivateTab: id => {
       if (columnOf(workspaceRef.current, id) === 'right') setDrawer('right');
       activate(id);
@@ -782,16 +860,8 @@ function App() {
 
   function documentTools(column: Column) {
     const tab = tabs.find(item => item.id === workspace.selected[column]);
-    if (!tab) return null;
+    if (!tab || !isPdfTab(tab)) return null;
     const id = tab.id;
-    if (tab.kind !== 'pdf') return <TextToolbar tab={tab} fontSize={preferences.uiFontSize} busy={workspaceBusy} attachments={isTauri()}
-      scrollbarMode={preferences.scrollbarMode} onScrollbar={setScrollbarMode}
-      onSave={saveAs => { void runOperation('saving', () => saveTab(id, saveAs)); }}
-      onFind={() => editors.current.get(id)?.find()} onUndo={() => editors.current.get(id)?.undo()}
-      onRedo={() => editors.current.get(id)?.redo()} onWrap={() => patchText(id, { wrap: !tab.wrap })}
-      onMode={mode => patchText(id, { mode })} onImage={() => { imageTarget.current = id; imageInput.current?.click(); }}
-      onUtf8={() => patchText(id, { encoding: 'UTF-8', bom: false })}
-      onChangeEncoding={tab.readonlyPreview ? () => { void reencodeReadonlyTab(tab); } : undefined} />;
     const translationColumn = translation && columnOf(workspace, translation.id);
     return <DocumentToolbar reader={tab.state} fontSize={preferences.uiFontSize} findAdapter={panes.current.get(id)} density={density}
       keyboardActive={column === (readingColumn ?? workspace.focus)} busy={workspaceBusy}
@@ -819,7 +889,7 @@ function App() {
   function renderTabs(column: Column) {
     const items = workspace.order[column].flatMap<HeaderTab>(id => {
       const tab = tabs.find(item => item.id === id);
-      if (tab) return [{ ...tab, dirty: isTabDirty(tab) || !!pendingNote(id), readonly: tab.kind !== 'pdf' && !!tab.readonlyPreview }];
+      if (tab) return [{ ...tab, dirty: isTabDirty(tab) || !!pendingNote(id), readonly: isReadonlyTextPreviewTab(tab) }];
       const extra = extras.find(item => item.id === id);
       return extra ? [{ ...extra, dirty: false }] : [];
     });
@@ -860,8 +930,8 @@ function App() {
   async function makeMaterial(id: string, mode: 'selection' | 'page' | 'document'): Promise<Material> {
     const tab = tabsRef.current.find(item => item.id === id);
     if (!tab) throw Error('请先打开材料所在的文档。');
-    if (tab.kind !== 'pdf' && tab.readonlyPreview) throw Error('临时只读纯文本预览不支持作为 AI 引用资料。');
-    if (tab.kind === 'pdf') {
+    if (isReadonlyTextPreviewTab(tab)) throw Error('临时只读纯文本预览不支持作为 AI 引用资料。');
+    if (isPdfTab(tab)) {
       const state = tab.state;
       const pane = panes.current.get(id);
       if (!state || !pane) throw Error('PDF 尚未准备好。');
@@ -872,6 +942,18 @@ function App() {
       return { id: crypto.randomUUID(), documentId: id, fingerprint: tab.fingerprint, name: tab.name, page, text,
         position: rectangle ? { x: rectangle.x, y: rectangle.y } : undefined, source: sourceFor(tab) };
     }
+    if (isWordTab(tab)) {
+      const handle = wordHandles.current.get(id);
+      if (mode === 'document') {
+        const text = (handle?.plainText() || tab.plainText || '').trim();
+        if (!text) throw Error('Word 文档没有可用文字。');
+        return { id: crypto.randomUUID(), documentId: id, name: tab.name, text };
+      }
+      const selected = handle?.selection().trim() ?? '';
+      if (!selected) throw Error('请先在 Word 文档中选中文字。');
+      return { id: crypto.randomUUID(), documentId: id, name: tab.name, text: selected };
+    }
+    if (!isTextTab(tab)) throw Error('当前文档类型暂不支持作为 AI 引用资料。');
     if (mode === 'document') {
       if (!tab.source.trim()) throw Error('文档没有可用文字。');
       return { id: crypto.randomUUID(), documentId: id, name: tab.name, line: 1, text: tab.source, source: sourceFor(tab, 0) };
@@ -903,8 +985,22 @@ function App() {
     },
     onReset: resetWorkspace, onRestore: () => setMaximized(null), onReading: toggleReading, onScrollbar: setScrollbarMode,
   };
-  const activeReady = active?.kind === 'pdf' ? !!active.state : !!active && !active.readonlyPreview;
-  const history = active?.kind === 'pdf' ? active.state?.annotationHistory : editors.current.get(activeId)?.history();
+  const canSave = isPdfTab(active)
+    ? !!active.state
+    : isTextTab(active)
+      ? !active.readonlyPreview
+      : isSheetTab(active) && !active.readonly;
+  const canSaveAs = isTextTab(active)
+    ? !active.readonlyPreview
+    : isSheetTab(active);
+  const pdfReady = isPdfTab(active) && !!active.state;
+  const history = isPdfTab(active)
+    ? active.state?.annotationHistory
+    : isTextTab(active)
+      ? (active.readonlyPreview ? EMPTY_HISTORY : (historyStates[activeId] ?? editors.current.get(activeId)?.history()))
+      : isSheetTab(active)
+        ? (historyStates[activeId] ?? documentCommands.current.get(activeId)?.history?.() ?? EMPTY_HISTORY)
+        : EMPTY_HISTORY;
   return <div className={'app workspace' + (readingColumn ? ' reading-mode' : '')}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { if (!isTauri()) setDragging(true); event.preventDefault(); } }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
@@ -914,7 +1010,8 @@ function App() {
       const files = [...event.clipboardData.files].filter(isImage);
       if (files.length) { event.preventDefault(); void insertImages(text.id, files); }
     }}>
-    <TitleBar busy={workspaceBusy} navigationPressed={shownLeft} kind={active?.kind} ready={activeReady}
+    <TitleBar busy={workspaceBusy} navigationPressed={shownLeft} kind={active?.kind}
+      canSave={canSave} canSaveAs={canSaveAs} canPrint={pdfReady} canInspectPdf={pdfReady}
       undo={!!history?.undo} redo={!!history?.redo} recents={library.book.recents}
       layoutMenu={<LayoutMenu {...layoutMenuProps} nested />}
       canOpenCurrentFolder={!!activeDiskDocument}
@@ -1048,7 +1145,7 @@ function App() {
             ? <div className="welcome">
               <div className="welcome-card">
                 <h1>PDFreader</h1>
-                <p>打开或拖入 PDF、Markdown 和 TXT 文件。</p>
+                <p>打开或拖入 PDF、Word、表格、图片、Markdown 和 TXT 文件。</p>
                 <div className="welcome-actions">
                   <button className="primary" disabled={workspaceBusy} onClick={() => chooseDocument('upper')}><FolderOpen20Regular />打开文档</button>
                   <button className="btn-secondary" disabled={!!operation} onClick={() => createText('markdown', 'upper')}><DocumentAdd20Regular />新建 Markdown</button>
@@ -1083,11 +1180,43 @@ function App() {
           return <div className="workspace-slot" key={tab.id} data-column={column} style={{ gridArea: column }} hidden={!visible}
             onPointerDownCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}
             onFocusCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}>
-            {tab.kind === 'pdf'
+            {isPdfTab(tab)
               ? <DocumentPane tab={tab} active={visible} linkPreviewActive={visible && !modalRef.current && !operation} theme={colorScheme} accent={accent} palette={palette} density={density} uiFontSize={preferences.uiFontSize} scrollbarMode={preferences.scrollbarMode} selectionToolbar={preferences.selectionPopup} register={register} onEvent={readerEvent} onOpened={opened} onClose={() => { void closeTab(tab.id); }} />
-              : <TextPane tab={tab} active={visible} busy={!!operation} showLineNumbers={preferences.showLineNumbers} register={registerText} onEdit={editText}
-                onMode={(id, mode) => patchText(id, { mode })} onImages={(id, files, position) => { void insertImages(id, files, position); }}
-                onCopy={setNotice} onError={setError} />}
+              : isTextTab(tab)
+                ? <TextPane tab={tab} active={visible} busy={!!operation} showLineNumbers={preferences.showLineNumbers}
+                  attachments={isTauri()} scrollbarMode={preferences.scrollbarMode}
+                  register={registerText} onEdit={editText} onHistoryChange={updateHistoryState}
+                  onMode={(id, mode) => patchText(id, { mode })}
+                  onWrap={() => patchText(tab.id, { wrap: !tab.wrap })}
+                  onImage={() => { imageTarget.current = tab.id; imageInput.current?.click(); }}
+                  onPreviewImage={setLightboxImage}
+                  onUtf8={() => patchText(tab.id, { encoding: 'UTF-8', bom: false })}
+                  onChangeEncoding={tab.readonlyPreview ? () => { void reencodeReadonlyTab(tab); } : undefined}
+                  onScrollbar={setScrollbarMode}
+                  onImages={(id, files, position) => { void insertImages(id, files, position); }}
+                  onCopy={setNotice} onError={setError} />
+                : isImageTab(tab)
+                  ? <ImagePane tab={tab} active={visible} busy={!!operation} registerCommand={registerCommand}
+                    onDimensions={(id, width, height) => updateTabs(items => items.map(item =>
+                      item.id === id && isImageTab(item) ? { ...item, width, height } : item))}
+                    onOcr={isTauri() ? target => setOcr({ kind: 'image', tabId: tab.id, target }) : undefined}
+                    onCopy={setNotice} onError={setError} onClose={() => { void closeTab(tab.id); }} />
+                  : isSheetTab(tab)
+                    ? <Suspense fallback={<div id={'document-pane-' + tab.id} className="document-pane" data-active={visible}><div className="loading" role="status">正在加载表格视图…</div></div>}>
+                      <SheetPane tab={tab} active={visible} busy={!!operation} scrollbarMode={preferences.scrollbarMode}
+                        registerCommand={registerCommand} onHistoryChange={updateHistoryState}
+                        onPatchTab={patchSheet}
+                        onChangeEncoding={isTauri() && tab.path ? () => { void runOperation('opening', () => changeSheetEncoding(tab.id)); } : undefined}
+                        onScrollbar={setScrollbarMode} onCopy={setNotice} onError={setError} />
+                    </Suspense>
+                      : <Suspense fallback={<div id={'document-pane-' + tab.id} className="document-pane" data-active={visible}><div className="loading" role="status">正在加载 Word 视图…</div></div>}>
+                        <WordPane tab={tab} active={visible} busy={!!operation} scrollbarMode={preferences.scrollbarMode}
+                          registerCommand={registerCommand} registerWordHandle={registerWordHandle}
+                          onScrollbar={setScrollbarMode}
+                          onTranslateSelection={text => requestTranslation(tab.id, { text, page: 1 })}
+                          onAskSelection={text => enqueueMaterial({ id: crypto.randomUUID(), documentId: tab.id, name: tab.name, text })}
+                          onCopy={setNotice} onError={setError} onClose={() => { void closeTab(tab.id); }} />
+                      </Suspense>}
           </div>;
         })}
         {extras.map(tab => {
@@ -1108,7 +1237,7 @@ function App() {
                   ? <ChatPane id={tab.id} visible={visible} incoming={chatMaterials[tab.id]} onReceive={() => setChatMaterials(previous => {
                     const next = { ...previous }; delete next[tab.id]; return next;
                   })} onTemporary={temporary => setTemporaryChat(tab.id, temporary)}
-                    documents={tabs.filter(item => !(item.kind !== 'pdf' && item.readonlyPreview)).map(item => ({ id: item.id, name: item.name, kind: item.kind }))}
+                    documents={tabs.filter(item => isPdfTab(item) || (isTextTab(item) && !item.readonlyPreview) || isWordTab(item)).map(item => ({ id: item.id, name: item.name, kind: item.kind }))}
                     getMaterial={makeMaterial} onLocate={locateMaterial} onOpenHistory={openConversation} onDeleteHistory={id => clearChatHistory([id])}
                     onNew={() => addFeature('chat', column ?? workspaceRef.current.focus)}
                     onSettings={provider => openSettings(provider === 'chatgpt' ? 'chatgpt' : provider === 'compatible' ? 'chat-api' : 'chat')}
@@ -1139,13 +1268,19 @@ function App() {
       onDiscard={discardTextDraft} onClose={() => setRecoveryOpen(false)} />}
     {pdfRecoveryOpen && <PdfRecoveryDialog drafts={recoverablePdfs} onRestore={recoverPdfDraft}
       onDiscard={discardPdfDraft} onClose={() => setPdfRecoveryOpen(false)} />}
-    {ocr && <OcrDialog name={ocr.tab.name} pane={ocr.pane} page={ocr.page} onClose={() => setOcr(null)}
-      onTranslate={text => requestTranslation(ocr.tab.id, { text, page: ocr.page })}
-      onAsk={text => enqueueMaterial({ id: crypto.randomUUID(), documentId: ocr.tab.id, fingerprint: ocr.tab.fingerprint,
-        name: ocr.tab.name, page: ocr.page, text, source: sourceFor(ocr.tab) })} />}
+    {ocr && (ocr.kind === 'pdf'
+      ? <OcrDialog name={ocr.tab.name} pane={ocr.pane} page={ocr.page} onClose={() => setOcr(null)}
+        onTranslate={text => requestTranslation(ocr.tab.id, { text, page: ocr.page })}
+        onAsk={text => enqueueMaterial({ id: crypto.randomUUID(), documentId: ocr.tab.id, fingerprint: ocr.tab.fingerprint,
+          name: ocr.tab.name, page: ocr.page, text, source: sourceFor(ocr.tab) })} />
+      : <OcrDialog name={ocr.target.name} source={{ title: '离线识别图片文字', subtitle: ocr.target.subtitle, raster: ocr.target.raster }}
+        onClose={() => setOcr(null)}
+        onTranslate={text => requestTranslation(ocr.tabId, { text, page: 1 })}
+        onAsk={text => enqueueMaterial({ id: crypto.randomUUID(), documentId: ocr.tabId, name: ocr.target.name, text })} />)}
+    <ImageLightbox image={lightboxImage} onClose={() => setLightboxImage(null)} />
     <ConfirmDialogs workspace={workspace} translationConflict={translationConflict} onAnswerTranslationConflict={answerTranslationConflict}
       prompt={prompt} fallbackIsText={!!text} onAnswerLeave={answerLeave} />
-    {dragging && !isTauri() && <div className="drop-target"><ArrowUpload20Regular />松开以在新标签打开 PDF / Markdown / TXT</div>}
+    {dragging && !isTauri() && <div className="drop-target"><ArrowUpload20Regular />松开以在新标签打开文档或图片</div>}
   </div>;
 }
 

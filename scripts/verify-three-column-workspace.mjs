@@ -647,16 +647,21 @@ try {
   await separator.press('Shift+ArrowRight');
   await separator.press('Shift+ArrowRight');
   await expectAddMenuWithin('right');
-  const textTools = button('更多文本操作', page.locator('.workspace-column[data-column="right"]'));
+  const rightSlot = page.locator('.workspace-slot[data-column="right"]:not([hidden])');
+  const textTools = button('更多文本操作', rightSlot);
+  const triggerBounds = await textTools.boundingBox();
+  const statusBounds = await rightSlot.locator('.text-status').boundingBox();
+  assert.ok(triggerBounds && statusBounds && triggerBounds.y + triggerBounds.height <= statusBounds.y + 1, '浮动按钮不应遮挡底部状态栏');
   await textTools.click();
-  const textPopup = page.getByRole('group', { name: '更多文本操作' });
+  const textPopup = rightSlot.getByRole('group', { name: '更多文本操作' });
   await expect(textPopup).toBeVisible();
   const textBounds = await textPopup.boundingBox();
   assert.ok(textBounds.x >= 0 && textBounds.x + textBounds.width <= 1200 && textBounds.y + textBounds.height <= 875);
-  await button('文本工具', textPopup).click();
-  await expect(button('自动换行')).toBeVisible();
+  await expect(button('自动换行', textPopup)).toBeVisible();
+  await button('滚动条显示', textPopup).click();
+  await expect(button('自动隐藏')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(button('自动换行')).toBeHidden();
+  await expect(button('自动隐藏')).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(textPopup).toBeHidden();
   await separator.dblclick();
@@ -666,7 +671,7 @@ try {
   const geometry = ['.workspace-title-bar', '.window-command', '.workspace-column[data-column=upper] .document-toolbar',
     '.zoom-group select', '.page-control input', '.workspace-column[data-column=upper] .document-tab',
     '.workspace-column[data-column=lower] .column-tabs', '.workspace-column[data-column=right] .column-tabs',
-    '.workspace-column[data-column=right] .document-tab', '.text-toolbar button'];
+    '.workspace-column[data-column=right] .document-tab', '.workspace-slot[data-column=right]:not([hidden]) .floating-dock-trigger'];
   for (const viewport of [{ width: 1200, height: 875 }, { width: 980, height: 720 }]) {
     await page.setViewportSize(viewport);
     await changeTheme('light');

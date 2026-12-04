@@ -35,8 +35,22 @@ mod tests {
     #[test]
     fn launch_paths_preserve_unicode_spaces_and_resolve_against_sender_cwd() {
         let cwd = Path::new(r"D:\资料 目录");
-        let paths = document_paths(["reader.exe", "中文 文献.PDF", "--flag", "notes.txt", r"C:\other file.pdf"].map(String::from), cwd);
-        assert_eq!(paths, [cwd.join("中文 文献.PDF"), cwd.join("notes.txt"), PathBuf::from(r"C:\other file.pdf")]);
+        let paths = document_paths(
+            ["reader.exe", "中文 文献.PDF", "--flag", "notes.txt", "图 1.png", "实验.xlsx", "报告.docx", r"C:\other file.pdf"]
+                .map(String::from),
+            cwd,
+        );
+        assert_eq!(
+            paths,
+            [
+                cwd.join("中文 文献.PDF"),
+                cwd.join("notes.txt"),
+                cwd.join("图 1.png"),
+                cwd.join("实验.xlsx"),
+                cwd.join("报告.docx"),
+                PathBuf::from(r"C:\other file.pdf"),
+            ]
+        );
     }
     #[test]
     fn queued_launches_retain_valid_files_and_errors_until_drained() {

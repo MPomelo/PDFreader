@@ -138,7 +138,10 @@ pub fn reopen_workspace_document(app: tauri::AppHandle, local: tauri::State<Loca
     let record = read(&state_path)?;
     let workspace = &record.data["workspace"];
     let allowed = workspace["version"].as_u64() == Some(1) && workspace["resources"].as_array().is_some_and(|items| {
-        items.iter().any(|item| matches!(item["kind"].as_str(), Some("pdf" | "markdown" | "txt")) && item["path"].as_str() == Some(path.as_str()))
+        items.iter().any(|item| {
+            matches!(item["kind"].as_str(), Some("pdf" | "markdown" | "txt" | "image" | "sheet" | "word"))
+                && item["path"].as_str() == Some(path.as_str())
+        })
     });
     if !allowed { return Err("请使用打开文档重新选择该文件。".into()); }
     crate::allow(PathBuf::from(path), &files).map_err(|_| "无法读取文件，可能已移动或权限已变化。".into())

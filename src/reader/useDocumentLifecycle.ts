@@ -24,6 +24,12 @@ import { binaryCommand, PdfDraftWriter, type PdfDraft } from './pdfDrafts';
 import { displayPath } from '../ui/display-path';
 import type { ReaderState } from './ReaderAdapter';
 import { columnOf, documentsToRestore, readWorkspace, saveWorkspace, singleTranslation, type Column, type Resource, type Workspace } from '../workspace/layout';
+import {
+  isImageTab, isPdfTab, isReadonlyTextPreviewTab, isSheetTab, isTextKind, isTextTab, isWordTab,
+  type ImageTab, type SheetTab, type WordTab,
+} from '../workspace/document-kind';
+import type { SheetFileData } from '../sheet/sheet';
+import { browserImageTab, openedImageTab, readNativeImageMeta } from '../image/image';
 import type { DocumentTab } from '../workspace/useWorkspaceStore';
 
 export type LocalSnapshot = typeof repository.snapshot;
@@ -43,6 +49,7 @@ export type DocumentLifecycleOptions = {
   addFeature: (kind: 'translation' | 'chat', column: Column, source?: string) => string;
   addDocument: (tab: DocumentTab, column: Column, restoring?: boolean) => void;
   patchText: (id: string, patch: Partial<TextTab>) => void;
+  patchSheet: (id: string, patch: Partial<SheetTab>) => void;
   activate: (id: string, force?: boolean) => void;
   removeFromWorkspace: (id: string) => void;
   workspaceSnapshot: (current?: Workspace) => ReturnType<typeof saveWorkspace>;
@@ -91,7 +98,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   function trackTextDraft(id: string) {
     if (!isTauri()) return;
     const tab = opts.current.tabsRef.current.find(tab => tab.id === id);
-    if (tab && tab.kind !== 'pdf' && !tab.readonlyPreview) {
+    if (isTextTab(tab) && !tab.readonlyPreview) {
       draftWriter.track(tab, columnOf(opts.current.workspaceRef.current, id) ?? 'upper');
     }
   }
@@ -241,7 +248,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   ) {
     let file = await load();
     setEncodingError('');
-    const existing = opts.current.tabsRef.current.find((tab): tab is TextTab => tab.kind !== 'pdf' && !!file.path && tab.path.toLowerCase() === file.path.toLowerCase());
+    const existing = opts.current.tabsRef.current.find((tab): tab is TextTab => isTextTab(tab) && !!file.path && tab.path.toLowerCase() === file.path.toLowerCase());
     if (existing) {
       verify?.(existing);
       if (initialMode && existing.mode !== initialMode) opts.current.patchText(existing.id, { mode: initialMode });
@@ -267,7 +274,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     column = opts.current.workspaceRef.current.focus,
   ): Promise<string> {
     const existing = opts.current.tabsRef.current.find((tab): tab is TextTab =>
-      tab.kind !== 'pdf' && tab.readonlyPreview?.key === meta.key,
+      isReadonlyTextPreviewTab(tab) && tab.readonlyPreview?.key === meta.key,
     );
     if (existing) {
       opts.current.activate(existing.id, true);
@@ -298,7 +305,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     tabId: string,
     load: (encoding: TextEncoding) => Promise<WorkspaceTextPreview>,
   ): Promise<boolean> {
-    const current = opts.current.tabsRef.current.find((tab): tab is TextTab => tab.kind !== 'pdf' && tab.id === tabId && !!tab.readonlyPreview);
+    const current = opts.current.tabsRef.current.find((tab): tab is TextTab => isReadonlyTextPreviewTab(tab) && tab.id === tabId);
     if (!current) return false;
     setEncodingError('');
     let chosen: TextEncoding | null = await selectEncoding(current.name, {
@@ -349,6 +356,134 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     return false;
   }
 
+  async function openImage(
+    path: string,
+    column = opts.current.workspaceRef.current.focus,
+    restoredId?: string,
+  ) {
+    const existing = opts.current.tabsRef.current.find((tab): tab is ImageTab =>
+      isImageTab(tab) && !!path && tab.path.toLowerCase() === path.toLowerCase(),
+    );
+    if (existing) {
+      opts.current.activate(existing.id, true);
+      return existing.id;
+    }
+    const meta = await readNativeImageMeta(path);
+    const sameMeta = opts.current.tabsRef.current.find((tab): tab is ImageTab =>
+      isImageTab(tab) && !!meta.path && tab.path.toLowerCase() === meta.path.toLowerCase(),
+    );
+    if (sameMeta) {
+      opts.current.activate(sameMeta.id, true);
+      return sameMeta.id;
+    }
+    const tab = openedImageTab(meta, restoredId || crypto.randomUUID());
+    opts.current.addDocument(tab, column, !!restoredId);
+    return tab.id;
+  }
+
+  async function openSheet(
+    load: (encoding?: TextEncoding) => Promise<SheetFileData>,
+    column = opts.current.workspaceRef.current.focus,
+    restoredId?: string,
+  ) {
+    let file = await load();
+    setEncodingError('');
+    const existing = opts.current.tabsRef.current.find((tab): tab is SheetTab =>
+      isSheetTab(tab) && !!file.path && tab.path.toLowerCase() === file.path.toLowerCase(),
+    );
+    if (existing) {
+      opts.current.activate(existing.id, true);
+      return existing.id;
+    }
+    while (file.needsEncoding) {
+      const encoding = await selectEncoding(file.name);
+      if (!encoding) return '';
+      try { file = await load(encoding); }
+      catch (error) { setEncodingError(String(error)); }
+    }
+    const { openedSheetTab } = await import('../sheet/sheet');
+    const tab = openedSheetTab(file, restoredId || crypto.randomUUID());
+    opts.current.addDocument(tab, column, !!restoredId);
+    return tab.id;
+  }
+
+  async function changeSheetEncoding(tabId: string): Promise<boolean> {
+    const current = opts.current.tabsRef.current.find((tab): tab is SheetTab => isSheetTab(tab) && tab.id === tabId);
+    if (!current || !current.path || !isTauri()) return false;
+    if (current.dirty) {
+      opts.current.onError('请先保存当前修改后再切换编码。');
+      return false;
+    }
+    setEncodingError('');
+    const { readNativeSheet } = await import('../sheet/sheet');
+    let chosen: TextEncoding | null = await selectEncoding(current.name, {
+      initialEncoding: current.encoding ?? 'UTF-8',
+      reason: `选择用于重新读取“${current.name}”的文件编码。`,
+    });
+    while (chosen) {
+      const currentChoice = chosen;
+      try {
+        const reloaded = await readNativeSheet(current.path, currentChoice);
+        if (reloaded.needsEncoding) {
+          setEncodingError('无法用所选编码读取此表格，请选择其他编码。');
+          chosen = await selectEncoding(current.name, {
+            initialEncoding: currentChoice,
+            reason: `选择用于重新读取“${current.name}”的文件编码。`,
+          });
+          continue;
+        }
+        opts.current.patchSheet(tabId, {
+          sheets: reloaded.sheets,
+          activeSheet: 0,
+          encoding: reloaded.encoding,
+          bom: reloaded.bom,
+          revision: reloaded.revision,
+          editableMode: reloaded.editableMode,
+          readonly: reloaded.editableMode === 'saveAsOnly',
+          patches: [],
+          version: 0,
+          savedVersion: 0,
+          dirty: false,
+        });
+        opts.current.onNotice(`已按 ${reloaded.encoding ?? currentChoice} 重新读取 ${current.name}`);
+        return true;
+      } catch (error) {
+        setEncodingError(String(error));
+        chosen = await selectEncoding(current.name, {
+          initialEncoding: currentChoice,
+          reason: `选择用于重新读取“${current.name}”的文件编码。`,
+        });
+      }
+    }
+    return false;
+  }
+
+  async function openWord(
+    path: string,
+    column = opts.current.workspaceRef.current.focus,
+    restoredId?: string,
+  ) {
+    const existing = opts.current.tabsRef.current.find((tab): tab is WordTab =>
+      isWordTab(tab) && !!path && tab.path.toLowerCase() === path.toLowerCase(),
+    );
+    if (existing) {
+      opts.current.activate(existing.id, true);
+      return existing.id;
+    }
+    const { readNativeWordDocument, openedWordTab } = await import('../word/word');
+    const meta = await readNativeWordDocument(path);
+    const sameMeta = opts.current.tabsRef.current.find((tab): tab is WordTab =>
+      isWordTab(tab) && !!meta.path && tab.path.toLowerCase() === meta.path.toLowerCase(),
+    );
+    if (sameMeta) {
+      opts.current.activate(sameMeta.id, true);
+      return sameMeta.id;
+    }
+    const tab = openedWordTab(meta, restoredId || crypto.randomUUID());
+    opts.current.addDocument(tab, column, !!restoredId);
+    return tab.id;
+  }
+
   async function openPath(
     path: string,
     expected = '',
@@ -358,10 +493,23 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     initialMode?: TextMode,
   ) {
     const kind = documentKind(path);
-    if (!kind) throw Error('请选择 PDF、Markdown 或 TXT 文件');
-    if (kind !== 'pdf') {
+    if (!kind) throw Error('请选择支持的文档、表格或图片文件');
+    if (isTextKind(kind)) {
       if (expected) throw Error('请选择匹配的 PDF 文件');
       return openText(kind, encoding => openNativeText(path, encoding), column, restoredId, undefined, initialMode);
+    }
+    if (kind === 'image') {
+      if (expected) throw Error('请选择匹配的 PDF 文件');
+      return openImage(path, column, restoredId);
+    }
+    if (kind === 'sheet') {
+      if (expected) throw Error('请选择匹配的 PDF 文件');
+      const { readNativeSheet } = await import('../sheet/sheet');
+      return openSheet(encoding => readNativeSheet(path, encoding), column, restoredId);
+    }
+    if (kind === 'word') {
+      if (expected) throw Error('请选择匹配的 PDF 文件');
+      return openWord(path, column, restoredId);
     }
     const meta = await invoke<{ name: string; path: string }>('resolve_pdf_meta', { path });
     const buffer = await invoke<ArrayBuffer>('read_pdf_bytes', { path: meta.path });
@@ -383,6 +531,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       if (!material.fingerprint) throw Error('这条引用缺少可核对的 PDF 内容指纹。');
       return openPath(path, material.fingerprint, material.page, column);
     }
+    if (!isTextKind(kind)) throw Error('当前文档类型暂不支持引用原文定位。');
     const savedEncoding = material.source?.encoding;
     return openText(kind, async encoding => {
       if (encoding || !savedEncoding) return openNativeText(path, encoding);
@@ -400,7 +549,16 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
         try {
           const kind = documentKind(file.name);
           if (kind === 'pdf') await openData(new Uint8Array(await file.arrayBuffer()), file.name, '', '', undefined, column);
-          else if (kind) await openText(kind, encoding => openBrowserText(file, encoding), column);
+          else if (isTextKind(kind)) await openText(kind, encoding => openBrowserText(file, encoding), column);
+          else if (kind === 'image') opts.current.addDocument(browserImageTab(file), column);
+          else if (kind === 'sheet') {
+            const { openBrowserSheet } = await import('../sheet/sheet');
+            await openSheet(encoding => openBrowserSheet(file, encoding), column);
+          }
+          else if (kind === 'word') {
+            const { browserWordTab } = await import('../word/word');
+            opts.current.addDocument(browserWordTab(file), column);
+          }
           else throw Error(`不支持此文档格式：${file.name}`);
         } catch (error) {
           opts.current.onError(String(error));
@@ -513,8 +671,52 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   async function saveTab(id: string, saveAs = false): Promise<boolean> {
     const tab = opts.current.tabsRef.current.find(item => item.id === id);
     if (!tab) return false;
-    if (tab.kind === 'pdf') return exportTab(id);
-    if (tab.readonlyPreview) return false;
+    if (isPdfTab(tab)) return exportTab(id);
+    if (isSheetTab(tab)) {
+      const effectiveSaveAs = saveAs || tab.editableMode === 'saveAsOnly' || !tab.path;
+      if (!effectiveSaveAs && !tab.dirty) return true;
+      setOperation('saving');
+      if (isTauri()) {
+        const { chooseNativeSheetDestination, saveNativeSheet } = await import('../sheet/sheet');
+        const destination = effectiveSaveAs
+          ? await chooseNativeSheetDestination(tab.name, tab.format)
+          : {
+            path: tab.path,
+            format: (tab.format === 'csv' || tab.format === 'tsv' ? tab.format : 'xlsx') as 'xlsx' | 'csv' | 'tsv',
+            revision: tab.revision,
+          };
+        if (!destination) return false;
+        if (opts.current.tabsRef.current.some(item => item.id !== id && item.path && item.path.toLowerCase() === destination.path.toLowerCase())) {
+          throw Error('目标文件已在另一个标签中打开，请选择其他文件。');
+        }
+        if (destination.path.toLowerCase() === tab.path.toLowerCase()) {
+          destination.revision = tab.revision;
+        }
+        const saved = await saveNativeSheet(tab, destination);
+        opts.current.patchSheet(id, {
+          path: saved.path,
+          name: saved.name,
+          format: saved.format,
+          editableMode: saved.editableMode,
+          readonly: saved.editableMode === 'saveAsOnly',
+          encoding: saved.encoding,
+          bom: saved.bom,
+          revision: saved.revision,
+          patches: [],
+          dirty: false,
+          savedVersion: tab.version,
+        });
+        opts.current.onNotice('已保存 ' + saved.name);
+      } else {
+        const { saveBrowserSheet } = await import('../sheet/sheet');
+        const saved = await saveBrowserSheet(tab, saveAs);
+        if (!saved) return false;
+        opts.current.patchSheet(id, saved);
+        opts.current.onNotice('已保存 ' + (saved.name ?? tab.name));
+      }
+      return true;
+    }
+    if (!isTextTab(tab) || tab.readonlyPreview) return false;
     if (!saveAs && (tab.path || tab.handle) && !textDirty(tab)) return true;
     setOperation('saving');
     if (isTauri()) {
@@ -543,14 +745,27 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
 
   async function mayClose(tab: DocumentTab) {
     const pane = opts.current.panes.current.get(tab.id);
-    if (tab.kind === 'pdf' && (!tab.state || !pane)) return true;
+    if (isPdfTab(tab) && (!tab.state || !pane)) return true;
     return mayLeaveDocument(
-      async () => ({ dirty: tab.kind === 'pdf' ? !!opts.current.pendingNote(tab.id) || (await pane!.flush()).dirty : textDirty(tab) }),
+      async () => ({
+        dirty: isPdfTab(tab)
+          ? !!opts.current.pendingNote(tab.id) || (await pane!.flush()).dirty
+          : isTextTab(tab)
+            ? textDirty(tab)
+            : isSheetTab(tab)
+              ? Boolean(tab.dirty)
+              : false,
+      }),
       () => {
         opts.current.activate(tab.id, true);
         return new Promise<LeaveChoice>(resolve => {
           leaveAnswer.current = resolve;
-          setPrompt({ id: tab.id, name: tab.name, kind: tab.kind });
+          setPrompt({
+            id: tab.id,
+            name: tab.name,
+            kind: tab.kind,
+            saveAsOnly: isSheetTab(tab) && tab.editableMode === 'saveAsOnly',
+          });
         });
       },
       () => saveTab(tab.id),
@@ -572,8 +787,8 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     await runOperation('closing', async () => {
       const tab = opts.current.tabsRef.current.find(item => item.id === id);
       if (!tab || !await mayClose(tab)) return;
-      if (tab.kind === 'pdf') await pdfDraftWriter.forget(tab.id);
-      else if (!tab.readonlyPreview) await draftWriter.forget(tab);
+      if (isPdfTab(tab)) await pdfDraftWriter.forget(tab.id);
+      else if (isTextTab(tab) && !tab.readonlyPreview) await draftWriter.forget(tab);
       await persist(tab).catch(() => {});
       clearTimeout(progressTimers.current.get(id));
       progressTimers.current.delete(id);
@@ -601,14 +816,14 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       const tabs = opts.current.tabsRef.current;
       try {
         for (const tab of tabs) {
-          if (tab.kind === 'pdf') await pdfDraftWriter.forget(tab.id);
-          else await draftWriter.forget(tab);
+          if (isPdfTab(tab)) await pdfDraftWriter.forget(tab.id);
+          else if (isTextTab(tab) && !tab.readonlyPreview) await draftWriter.forget(tab);
         }
         await invoke(installUpdate ? 'update_install' : 'finish_close');
       } catch (error) {
         for (const tab of tabs) {
-          if (tab.kind !== 'pdf') trackTextDraft(tab.id);
-          else if (tab.state) trackPdfDraft(tab.id, tab.state);
+          if (isTextTab(tab)) trackTextDraft(tab.id);
+          else if (isPdfTab(tab) && tab.state) trackPdfDraft(tab.id, tab.state);
         }
         if (installUpdate) return String(error);
         throw error;
@@ -623,7 +838,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       const original = path ? await openNativeText(path, meta.savedEncoding).catch(() => null) : null;
       const staged = await loadDraftImages(draft);
       const existing = path ? opts.current.tabsRef.current.find((tab): tab is TextTab =>
-        tab.kind !== 'pdf' && tab.path.toLowerCase() === path.toLowerCase()) : undefined;
+        isTextTab(tab) && tab.path.toLowerCase() === path.toLowerCase()) : undefined;
       const editor = existing && opts.current.editors.current.get(existing.id);
       const sameOriginal = !meta.copy && original?.revision === meta.revision && original.content !== null && original.encoding &&
         (!existing || (editor && !textDirty(existing) && existing.revision === meta.revision));
@@ -858,6 +1073,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
     openText,
     openReadonlyPreview,
     changeReadonlyPreviewEncoding,
+    changeSheetEncoding,
     openPath,
     openPaths,
     openCitationPath,

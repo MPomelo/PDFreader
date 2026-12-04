@@ -4,7 +4,7 @@ import type { LeaveChoice } from '../reader/leave-document';
 import { columnOf, columnName, type Column, type Workspace } from '../workspace/layout';
 import type { DocumentTab } from '../workspace/useWorkspaceStore';
 
-export type UnsavedPrompt = { id: string; name: string; kind: DocumentTab['kind'] };
+export type UnsavedPrompt = { id: string; name: string; kind: DocumentTab['kind']; saveAsOnly?: boolean };
 export type TranslationConflict = { id: string; to: Column };
 
 type Props = {
@@ -34,7 +34,9 @@ export function ConfirmDialogs({
     if (!prompt && modal?.open) modal.close();
   }, [prompt]);
 
-  const promptIsText = prompt ? prompt.kind !== 'pdf' : fallbackIsText;
+  const promptIsPdf = prompt ? prompt.kind === 'pdf' : !fallbackIsText;
+  const promptIsSaveable = !promptIsPdf;
+  const promptSaveAsOnly = Boolean(prompt?.saveAsOnly);
 
   return <>
     <dialog ref={translationDialog} className="unsaved-dialog translation-conflict" aria-labelledby="translation-conflict-title"
@@ -56,12 +58,16 @@ export function ConfirmDialogs({
     </dialog>
     <dialog ref={leaveDialog} className="unsaved-dialog" aria-labelledby="unsaved-title"
       onCancel={event => { event.preventDefault(); onAnswerLeave('cancel'); }}>
-      <DialogHeading id="unsaved-title" onClose={() => onAnswerLeave('cancel')}>{promptIsText ? '有尚未保存的修改' : '有尚未导出的批注'}</DialogHeading>
-      <p>{promptIsText ? `关闭前是否保存“${prompt?.name}”的修改？` : `关闭前是否先导出“${prompt?.name}”的 PDF 副本？`}</p>
+      <DialogHeading id="unsaved-title" onClose={() => onAnswerLeave('cancel')}>{promptIsSaveable ? '有尚未保存的修改' : '有尚未导出的批注'}</DialogHeading>
+      <p>{promptIsPdf
+        ? `关闭前是否先导出“${prompt?.name}”的 PDF 副本？`
+        : promptSaveAsOnly
+          ? `“${prompt?.name}”为受保护格式，关闭前是否另存为新副本？`
+          : `关闭前是否保存“${prompt?.name}”的修改？`}</p>
       <div className="dialog-actions">
         <button type="button" className="btn-danger" onClick={() => onAnswerLeave('discard')}>放弃修改</button>
         <button type="button" className="btn-secondary" autoFocus onClick={() => onAnswerLeave('cancel')}>取消</button>
-        <button type="button" className="btn-primary" onClick={() => onAnswerLeave('save')}>{promptIsText ? '保存并关闭' : '导出并关闭'}</button>
+        <button type="button" className="btn-primary" onClick={() => onAnswerLeave('save')}>{promptIsPdf ? '导出并关闭' : promptSaveAsOnly ? '另存为并关闭' : '保存并关闭'}</button>
       </div>
     </dialog>
   </>;

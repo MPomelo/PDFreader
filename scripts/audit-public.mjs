@@ -1,6 +1,9 @@
 import {execFileSync} from 'node:child_process';
-import {readFileSync,statSync} from 'node:fs';
-const files=execFileSync('git',['ls-files','-z'],{encoding:'utf8'}).split('\0').filter(Boolean);
+import {existsSync,readFileSync,statSync} from 'node:fs';
+const files=[...new Set([
+  ...execFileSync('git',['ls-files','-z'],{encoding:'utf8'}).split('\0').filter(Boolean),
+  ...execFileSync('git',['ls-files','--others','--exclude-standard','-z'],{encoding:'utf8'}).split('\0').filter(Boolean),
+])].filter(file=>existsSync(file));
 const errors=[];
 const patterns=[/gh[pousr]_[A-Za-z0-9]{30,}/g,/github_pat_[A-Za-z0-9_]{30,}/g,/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g,/\bsk-[A-Za-z0-9]{24,}/g];
 for(const file of files){

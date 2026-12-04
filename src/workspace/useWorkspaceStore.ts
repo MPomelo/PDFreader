@@ -2,12 +2,19 @@ import { useRef, useState, type CSSProperties } from 'react';
 import type { PdfTab } from '../reader/DocumentPane';
 import { textDirty, type TextTab } from '../text/document';
 import type { ConversationSummary } from '../chat/model';
+import {
+  isPdfTab, isReadonlyTextPreviewTab, isSheetTab, isTextTab,
+  type DocumentTab, type SheetTab,
+} from './document-kind';
 import { columns, columnOf, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, move, remove, saveWorkspace, select, SPLITTER_TRACK_SIZE, type Column, type Resource, type Workspace } from './layout';
 
-export type DocumentTab = PdfTab | TextTab;
+export type { DocumentTab };
 
 export function isTabDirty(tab: DocumentTab) {
-  return tab.kind === 'pdf' ? Boolean(tab.state?.dirty) : textDirty(tab);
+  if (isPdfTab(tab)) return Boolean(tab.state?.dirty);
+  if (isTextTab(tab)) return textDirty(tab);
+  if (isSheetTab(tab)) return Boolean(tab.dirty);
+  return false;
 }
 
 type WorkspaceStoreOptions = {
@@ -132,7 +139,11 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
   }
 
   function patchText(id: string, patch: Partial<TextTab>) {
-    updateTabs(items => items.map(tab => tab.id === id && tab.kind !== 'pdf' ? { ...tab, ...patch } : tab));
+    updateTabs(items => items.map(tab => tab.id === id && isTextTab(tab) ? { ...tab, ...patch } : tab));
+  }
+
+  function patchSheet(id: string, patch: Partial<SheetTab>) {
+    updateTabs(items => items.map(tab => tab.id === id && isSheetTab(tab) ? { ...tab, ...patch } : tab));
   }
 
   function activate(id: string, force = false) {
@@ -179,13 +190,13 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
 
   function workspaceSnapshot(current = workspaceRef.current) {
     const documents: Resource[] = tabsRef.current
-      .filter(tab => tab.path && !(tab.kind !== 'pdf' && tab.readonlyPreview))
+      .filter(tab => tab.path && !isReadonlyTextPreviewTab(tab))
       .map(tab => ({
       id: tab.id,
       kind: tab.kind,
       name: tab.name,
       path: tab.path,
-      fingerprint: tab.kind === 'pdf' ? tab.fingerprint : undefined,
+      fingerprint: isPdfTab(tab) ? tab.fingerprint : undefined,
     }));
     return saveWorkspace(
       current,
@@ -204,9 +215,9 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
 
   const active = tabs.find(tab => tab.id === activeId) || null;
   const translation = extras.find(tab => tab.kind === 'translation');
-  const pdfs = tabs.filter((tab): tab is PdfTab => tab.kind === 'pdf');
-  const reader = active?.kind === 'pdf' ? active.state : null;
-  const text = active && active.kind !== 'pdf' ? active : null;
+  const pdfs = tabs.filter((tab): tab is PdfTab => isPdfTab(tab));
+  const reader = isPdfTab(active) ? active.state : null;
+  const text = isTextTab(active) ? active : null;
   const openColumns = columns.filter(column => !workspace.collapsed[column] && (!maximized || maximized === column));
   const showUpper = openColumns.includes('upper');
   const showLower = openColumns.includes('lower');
@@ -235,7 +246,7 @@ export function useWorkspaceStore(options: WorkspaceStoreOptions) {
     updateTabs, updateWorkspace, updateExtras,
     focusColumn, moveTab, collapseColumn, resetWorkspace, resizeWorkspace,
     resolveTranslationSource, setTranslationSource,
-    addFeature, addDocument, patchText, activate,
+    addFeature, addDocument, patchText, patchSheet, activate,
     revealTranslation, openConversation, setTemporaryChat,
     removeFromWorkspace, workspaceSnapshot, cycleColumns,
   };

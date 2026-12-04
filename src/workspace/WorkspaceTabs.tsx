@@ -6,6 +6,7 @@ import {
 } from '@fluentui/react-icons';
 import { CommandMenu, dismissToolbarMenus } from '../ui/CommandMenu';
 import { DocumentKindIcon, type VisualDocumentKind } from '../ui/DocumentKindIcon';
+import { isDocumentKind } from './document-kind';
 import { displayPath } from '../ui/display-path';
 import { columns, columnName, defaultWorkspace, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, SPLITTER_SIZE, SPLITTER_TRACK_SIZE, type Column } from './layout';
 
@@ -80,7 +81,7 @@ export function WorkspaceTabs({ column, tabs, selected, busy, onSelect, onClose,
             event.preventDefault(); onSelect(next.id); document.getElementById('document-tab-' + next.id)?.focus();
           }}>
           {tab.kind === 'translation' ? <Translate16Regular /> : tab.kind === 'chat' ? <ChatBubblesQuestion16Regular />
-            : <DocumentKindIcon kind={tab.readonly ? 'textPreview' : (tab.kind === 'pdf' || tab.kind === 'markdown' || tab.kind === 'txt' ? tab.kind : 'other') as VisualDocumentKind} />}
+            : <DocumentKindIcon kind={tab.readonly ? 'textPreview' : (isDocumentKind(tab.kind) ? tab.kind : 'other') as VisualDocumentKind} />}
           <span>{tab.name}{tabs.some(other => other.id !== tab.id && other.name === tab.name) && tab.path &&
             <small> · {tab.path.split(/[\\/]/).at(-2)}/</small>}</span>
           {tab.dirty && <span className="dirty-dot" role="img" aria-label={tab.kind === 'pdf' ? '有未导出批注' : '有未保存修改'} />}

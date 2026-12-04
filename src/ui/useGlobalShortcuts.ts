@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { shortcutTabId } from '../reader/tabs';
-import type { TextEditor } from '../text/TextPane';
+import type { DocumentCommandHandle } from '../workspace/document-commands';
 import { dismissTopCommandMenu } from './CommandMenu';
 
 export type GlobalShortcutsOptions = {
@@ -9,7 +9,7 @@ export type GlobalShortcutsOptions = {
   getActiveId: () => string;
   hasPdfPane: (id: string) => boolean;
   hasDocumentTab: (id: string) => boolean;
-  getTextEditor: (id: string) => TextEditor | undefined;
+  getDocumentCommand: (id: string) => DocumentCommandHandle | undefined;
   getTabOrder: () => string[];
   onDismissLinkPreview: (id: string) => void;
   onEscape: (id: string) => boolean;
@@ -22,7 +22,7 @@ export type GlobalShortcutsOptions = {
   onSaveTab: (id: string, saveAs: boolean) => void;
   onCloseTab: (id: string) => void;
   onReaderZoom: (command: 'zoom-in' | 'zoom-out' | 'zoom-reset', id: string) => void;
-  onReaderUndoRedo: (command: 'undo' | 'redo') => void;
+  onUndoRedo: (command: 'undo' | 'redo') => void;
   onActivateTab: (id: string) => void;
   hasUnsavedChanges: () => boolean;
 };
@@ -80,15 +80,21 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
       } else if (value === 'p' && api.hasPdfPane(activeId)) {
         event.preventDefault();
         api.onPrint(activeId);
-      } else if (!event.altKey && api.hasPdfPane(activeId) && ['+', '=', '-', '0'].includes(value)) {
-        event.preventDefault();
-        api.onReaderZoom(value === '0' ? 'zoom-reset' : value === '-' ? 'zoom-out' : 'zoom-in', activeId);
+      } else if (!event.altKey && ['+', '=', '-', '0'].includes(value)) {
+        const zoomCmd = value === '0' ? 'zoom-reset' : value === '-' ? 'zoom-out' : 'zoom-in';
+        if (api.hasPdfPane(activeId)) {
+          event.preventDefault();
+          api.onReaderZoom(zoomCmd, activeId);
+        } else if (api.getDocumentCommand(activeId)?.zoom) {
+          event.preventDefault();
+          api.getDocumentCommand(activeId)?.zoom?.(zoomCmd);
+        }
       } else if (value === 's' && api.hasDocumentTab(activeId)) {
         event.preventDefault();
         api.onSaveTab(activeId, event.shiftKey);
-      } else if (value === 'f' && api.getTextEditor(activeId)) {
+      } else if (value === 'f' && api.getDocumentCommand(activeId)?.find) {
         event.preventDefault();
-        api.getTextEditor(activeId)?.find();
+        api.getDocumentCommand(activeId)?.find?.();
       } else if (value === 'w') {
         event.preventDefault();
         if (activeId) api.onCloseTab(activeId);
@@ -96,9 +102,7 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
         !(event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]'))) {
         event.preventDefault();
         const command = value === 'y' || event.shiftKey ? 'redo' : 'undo';
-        const editor = api.getTextEditor(activeId);
-        if (editor) editor[command]();
-        else api.onReaderUndoRedo(command);
+        api.onUndoRedo(command);
       } else if (value === 'tab' || /^[1-9]$/.test(value)) {
         event.preventDefault();
         api.onActivateTab(shortcutTabId(api.getTabOrder(), activeId, value === 'tab' ? 'Tab' : value, event.shiftKey));

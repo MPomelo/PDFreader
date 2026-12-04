@@ -1,7 +1,8 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {adjacentTabId,shortcutTabId} from '../src/reader/tabs.ts';
 import {displayPath} from '../src/ui/display-path.ts';
-import {defaultWorkspace,documentsToRestore,move,singleTranslation} from '../src/workspace/layout.ts';
+import {defaultWorkspace,documentsToRestore,move,readWorkspace,singleTranslation} from '../src/workspace/layout.ts';
+import {documentKind,isDocumentKind} from '../src/workspace/document-kind.ts';
 import {build} from 'esbuild';import {pathToFileURL} from 'node:url';import {resolve} from 'node:path';
 await build({entryPoints:['src/local/repository.ts'],outfile:'.local/workspace-repository.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
 const {LocalRepository,DEFAULT_READER_PREFERENCES,validate}=await import(pathToFileURL(resolve('.local/workspace-repository.mjs')));
@@ -122,4 +123,46 @@ test('displayPath strips Windows verbatim prefixes while preserving standard and
   assert.equal(displayPath('\\\\?\\UNC\\server\\share\\paper.pdf'), '\\\\server\\share\\paper.pdf');
   assert.equal(displayPath('D:\\Papers\\note.md'), 'D:\\Papers\\note.md');
   assert.equal(displayPath(''), '');
+});
+
+test('documentKind classifies all six document categories case-insensitively', () => {
+  assert.equal(documentKind('paper.PDF'), 'pdf');
+  assert.equal(documentKind('notes.md'), 'markdown');
+  assert.equal(documentKind('notes.MARKDOWN'), 'markdown');
+  assert.equal(documentKind('readme.txt'), 'txt');
+  for (const name of ['a.png', 'b.JPG', 'c.jpeg', 'd.webp', 'e.gif', 'f.bmp', 'g.ico', 'h.svg', 'i.avif', 'j.tif', 'k.TIFF', 'l.heic', 'm.heif']) {
+    assert.equal(documentKind(name), 'image', name);
+  }
+  for (const name of ['a.xlsx', 'b.xlsm', 'c.xls', 'd.ods', 'e.CSV', 'f.tsv']) {
+    assert.equal(documentKind(name), 'sheet', name);
+  }
+  for (const name of ['a.docx', 'b.DOC', 'c.rtf', 'd.odt']) {
+    assert.equal(documentKind(name), 'word', name);
+  }
+  assert.equal(documentKind('archive.zip'), undefined);
+  assert.equal(isDocumentKind('image'), true);
+  assert.equal(isDocumentKind('sheet'), true);
+  assert.equal(isDocumentKind('word'), true);
+  assert.equal(isDocumentKind('unknown'), false);
+});
+
+test('readWorkspace accepts image, sheet and word resources across all three columns', () => {
+  const idImg = '11111111-1111-1111-1111-111111111111';
+  const idSheet = '22222222-2222-2222-2222-222222222222';
+  const idWord = '33333333-3333-3333-3333-333333333333';
+  let layout = move(defaultWorkspace(), idImg, 'upper');
+  layout = move(layout, idSheet, 'lower');
+  layout = move(layout, idWord, 'right');
+  const saved = {
+    ...layout,
+    version: 1,
+    resources: [
+      { id: idImg, kind: 'image', name: 'fig.png', path: 'D:/fig.png' },
+      { id: idSheet, kind: 'sheet', name: 'data.xlsx', path: 'D:/data.xlsx' },
+      { id: idWord, kind: 'word', name: 'paper.docx', path: 'D:/paper.docx' },
+    ],
+  };
+  const restored = readWorkspace(saved);
+  assert.ok(restored);
+  assert.deepEqual(restored.resources.map(r => r.kind), ['image', 'sheet', 'word']);
 });

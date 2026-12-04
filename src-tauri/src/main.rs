@@ -10,6 +10,9 @@ use std::{
 
 mod files;
 mod explorer;
+mod image_viewer;
+mod sheet;
+mod word;
 mod secrets;
 mod http;
 mod openai_compat;
@@ -146,15 +149,55 @@ fn finish_close(window: tauri::WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|e| e.to_string())
 }
 
+const PDF_EXTENSIONS: &[&str] = &["pdf"];
+const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
+const TXT_EXTENSIONS: &[&str] = &["txt"];
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg", "avif", "tif", "tiff", "heic", "heif",
+];
+const SHEET_EXTENSIONS: &[&str] = &["xlsx", "xlsm", "xls", "ods", "csv", "tsv"];
+const WORD_EXTENSIONS: &[&str] = &["docx", "doc", "rtf", "odt"];
+
+pub(crate) fn document_kind_for_path(path: &Path) -> Option<explorer::DocumentKind> {
+    let extension = path.extension()?.to_str()?;
+    if PDF_EXTENSIONS.iter().any(|kind| extension.eq_ignore_ascii_case(kind)) {
+        return Some(explorer::DocumentKind::Pdf);
+    }
+    if MARKDOWN_EXTENSIONS.iter().any(|kind| extension.eq_ignore_ascii_case(kind)) {
+        return Some(explorer::DocumentKind::Markdown);
+    }
+    if TXT_EXTENSIONS.iter().any(|kind| extension.eq_ignore_ascii_case(kind)) {
+        return Some(explorer::DocumentKind::Txt);
+    }
+    if IMAGE_EXTENSIONS.iter().any(|kind| extension.eq_ignore_ascii_case(kind)) {
+        return Some(explorer::DocumentKind::Image);
+    }
+    if SHEET_EXTENSIONS.iter().any(|kind| extension.eq_ignore_ascii_case(kind)) {
+        return Some(explorer::DocumentKind::Sheet);
+    }
+    if WORD_EXTENSIONS.iter().any(|kind| extension.eq_ignore_ascii_case(kind)) {
+        return Some(explorer::DocumentKind::Word);
+    }
+    None
+}
+
 fn document_extension(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?;
-    ["pdf", "txt", "md", "markdown"].into_iter().find(|kind| extension.eq_ignore_ascii_case(kind))
+    PDF_EXTENSIONS
+        .iter()
+        .chain(MARKDOWN_EXTENSIONS.iter())
+        .chain(TXT_EXTENSIONS.iter())
+        .chain(IMAGE_EXTENSIONS.iter())
+        .chain(SHEET_EXTENSIONS.iter())
+        .chain(WORD_EXTENSIONS.iter())
+        .copied()
+        .find(|kind| extension.eq_ignore_ascii_case(kind))
 }
 
 fn allow(path: PathBuf, state: &AllowedFiles) -> Result<String, String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     if !path.is_file() || document_extension(&path).is_none() {
-        return Err("请选择 PDF、Markdown 或 TXT 文件".into());
+        return Err("请选择支持的文档、表格或图片文件".into());
     }
     state.0.lock().map_err(|e| e.to_string())?.insert(path.clone());
     Ok(path.to_string_lossy().into_owned())
@@ -171,8 +214,26 @@ async fn choose_pdf(state: tauri::State<'_, AllowedFiles>) -> Result<Option<Stri
 
 #[tauri::command]
 async fn choose_documents(state: tauri::State<'_, AllowedFiles>) -> Result<Vec<String>, String> {
-    let candidates = tauri::async_runtime::spawn_blocking(|| rfd::FileDialog::new().add_filter("文档", &["pdf", "md", "markdown", "txt"])
-        .add_filter("PDF", &["pdf"]).add_filter("Markdown", &["md", "markdown"]).add_filter("TXT", &["txt"]).pick_files())
+    let candidates = tauri::async_runtime::spawn_blocking(|| {
+        let all_supported: Vec<&str> = PDF_EXTENSIONS
+            .iter()
+            .chain(WORD_EXTENSIONS.iter())
+            .chain(SHEET_EXTENSIONS.iter())
+            .chain(IMAGE_EXTENSIONS.iter())
+            .chain(MARKDOWN_EXTENSIONS.iter())
+            .chain(TXT_EXTENSIONS.iter())
+            .copied()
+            .collect();
+        rfd::FileDialog::new()
+            .add_filter("所有支持的文件", &all_supported)
+            .add_filter("PDF", PDF_EXTENSIONS)
+            .add_filter("Word 文档", WORD_EXTENSIONS)
+            .add_filter("表格", SHEET_EXTENSIONS)
+            .add_filter("图片", IMAGE_EXTENSIONS)
+            .add_filter("Markdown", MARKDOWN_EXTENSIONS)
+            .add_filter("TXT", TXT_EXTENSIONS)
+            .pick_files()
+    })
         .await.map_err(|error| error.to_string())?.unwrap_or_default();
     candidates.into_iter().map(|path| allow(path, &state)).collect()
 }
@@ -222,6 +283,8 @@ fn main() {
         .manage(PdfLayoutCache::default())
         .manage(launch::IncomingPdfs::default())
         .manage(text::TextFiles::default())
+        .manage(sheet::SheetFiles::default())
+        .manage(word::WordCache::default())
         .manage(text_drafts::DraftState::default())
         .manage(ocr::OcrState::default())
         .manage(translation::ApiState::default())
@@ -244,6 +307,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             choose_pdf, choose_documents, launch::startup_pdfs, resolve_pdf_meta, read_pdf_bytes, export_pdf, finish_close,
+            image_viewer::read_image_meta, image_viewer::read_image_bytes,
+            sheet::read_sheet, sheet::choose_sheet_destination, sheet::save_sheet,
+            word::read_word_document, word::read_word_docx_bytes, word::open_external_url,
             explorer::choose_workspace_folder, explorer::open_document_parent_folder, explorer::list_workspace_folder,
             explorer::open_workspace_file, explorer::read_workspace_text_preview, explorer::create_workspace_entry,
             explorer::close_workspace_folder,
@@ -277,9 +343,15 @@ fn main() {
                 let mut opened = Vec::new();
                 let mut images = Vec::new();
                 for path in paths {
-                    if text::image_mime(path).is_some() {
-                        match text::allow_drop(path.clone(), &window.state::<text::TextFiles>()) {
-                            Ok(path) => images.push(path),
+                    if document_kind_for_path(&path) == Some(explorer::DocumentKind::Image) {
+                        // 同时授权 AllowedFiles（供独立图片标签打开）及可选的 Markdown 拖入附件通道
+                        match allow(path.clone(), &window.state::<AllowedFiles>()) {
+                            Ok(allowed_path) => {
+                                if text::image_mime(path).is_some() {
+                                    let _ = text::allow_drop(path.clone(), &window.state::<text::TextFiles>());
+                                }
+                                images.push(allowed_path);
+                            }
                             Err(message) => { let _ = window.emit("pdf-open-error", message); }
                         }
                     } else {

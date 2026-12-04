@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { repository } from '../local/repository';
 import type { ReaderAdapter } from '../reader/ReaderAdapter';
 import { documentKind, type TextTab } from '../text/document';
+import { isPdfTab, isTextTab } from '../workspace/document-kind';
 import type { TextEditor } from '../text/TextPane';
 import { columnOf, columns, readWorkspace, type Column, type Workspace } from '../workspace/layout';
 import type { DocumentTab } from '../workspace/useWorkspaceStore';
@@ -86,7 +87,7 @@ export function useMaterialLocation(options: Options) {
         source.offset !== previous?.offset || source.encoding !== previous?.encoding)) target.remember(source);
     };
     if (!tab) { fail('原文标签已关闭。'); return; }
-    if (tab.kind === 'pdf') {
+    if (isPdfTab(tab)) {
       if (tab.error) { fail(tab.error); return; }
       const pane = opts.current.panes.current.get(tab.id);
       if (!pane || !tab.state || tab.bytes) return;
@@ -95,6 +96,7 @@ export function useMaterialLocation(options: Options) {
         .then(() => finish(sourceFor(tab))).catch(error => fail(errorMessage(error)));
       return;
     }
+    if (!isTextTab(tab)) { fail('当前文档类型暂不支持原文定位。'); return; }
     const editor = opts.current.editors.current.get(tab.id);
     if (!editor) return;
     const range = textQuote(tab, target.material);

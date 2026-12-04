@@ -59,9 +59,7 @@ function entryIcon(entry: FolderEntry, expanded: boolean) {
   if (entry.kind === 'link') {
     return <Link16Regular className="explorer-icon-link" />;
   }
-  if (entry.documentKind === 'pdf') return <DocumentKindIcon kind="pdf" />;
-  if (entry.documentKind === 'markdown') return <DocumentKindIcon kind="markdown" />;
-  if (entry.documentKind === 'txt') return <DocumentKindIcon kind="txt" />;
+  if (entry.documentKind) return <DocumentKindIcon kind={entry.documentKind} />;
   if (entry.capability === 'textPreview') return <DocumentKindIcon kind="textPreview" />;
   return <DocumentKindIcon kind="other" />;
 }

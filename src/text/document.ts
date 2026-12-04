@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { digest } from '../local/repository';
+export { acceptDocuments, documentKind, type DocumentKind } from '../workspace/document-kind';
 
 export type TextKind = 'markdown' | 'txt';
 export type TextEncoding = 'UTF-8' | 'UTF-16LE' | 'UTF-16BE' | 'GB18030' | 'Big5' | 'windows-1252';
@@ -45,13 +46,6 @@ export interface OpenedText {
 }
 
 export const encodings: readonly TextEncoding[] = ['UTF-8', 'UTF-16LE', 'UTF-16BE', 'GB18030', 'Big5', 'windows-1252'];
-export const acceptDocuments = '.pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain';
-
-export function documentKind(name: string): TextKind | 'pdf' | undefined {
-  const extension = name.match(/\.([^.\\/]+)$/)?.[1]?.toLowerCase();
-  if (extension === 'txt' || extension === 'pdf') return extension;
-  if (extension === 'md' || extension === 'markdown') return 'markdown';
-}
 
 export function newTextTab(kind: TextKind, name: string): TextTab {
   return {

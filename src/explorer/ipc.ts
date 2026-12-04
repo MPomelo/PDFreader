@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { TextEncoding } from '../text/document';
+import type { DocumentKind } from '../workspace/document-kind';
+export type { DocumentKind };
 
 export type ExplorerErrorCode =
   | 'stale_session'
@@ -27,7 +29,6 @@ export type ExplorerError = {
 
 export type EntryKind = 'directory' | 'file' | 'link';
 export type EntryCapability = 'document' | 'textPreview' | 'unsupported' | 'none';
-export type DocumentKind = 'pdf' | 'markdown' | 'txt';
 
 export type WorkspaceFolderSession = {
   sessionId: string;

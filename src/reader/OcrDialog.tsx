@@ -7,8 +7,15 @@ import type { WebTranslator } from '../translation/presets';
 
 type Languages = { languages: [string, string][]; max_dimension: number };
 
-export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
-  page: number; name: string; pane: ReaderAdapter; onClose: () => void;
+export interface OcrRasterSource {
+  subtitle: string;
+  title?: string;
+  raster: (maxDimension: number, id: string) => Promise<{ pixels: Uint8Array; width: number; height: number }>;
+  cancelRaster?: (id: string) => void;
+}
+
+export function OcrDialog({ page, name, pane, source, onClose, onTranslate, onAsk }: {
+  page?: number; name: string; pane?: ReaderAdapter; source?: OcrRasterSource; onClose: () => void;
   onTranslate: (text: string) => void; onAsk: (text: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -36,16 +43,18 @@ export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
     return () => {
       mounted = false;
       if (current.current) {
-        pane.cancelRaster(current.current);
+        if (source) source.cancelRaster?.(current.current);
+        else pane?.cancelRaster(current.current);
         void invoke('ocr_cancel', { id: current.current }).catch(() => {});
       }
       current.current = '';
     };
-  }, [pane]);
+  }, [pane, source]);
 
   function cancel() {
     if (current.current) {
-      pane.cancelRaster(current.current);
+      if (source) source.cancelRaster?.(current.current);
+      else pane?.cancelRaster(current.current);
       void invoke('ocr_cancel', { id: current.current }).catch(() => {});
     }
     current.current = '';
@@ -58,9 +67,11 @@ export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
     const id = current.current = crypto.randomUUID();
     setBusy(true);
     setError('');
-    setStatus('正在本机识别当前页…');
+    setStatus(source ? '正在本机识别图片文字…' : '正在本机识别当前页…');
     try {
-      const { pixels, width, height } = await pane.raster(page, options.max_dimension, id);
+      const { pixels, width, height } = source
+        ? await source.raster(options.max_dimension, id)
+        : await pane!.raster(page ?? 1, options.max_dimension, id);
       if (current.current !== id) return;
       const result = await binaryCommand<string>('ocr_recognize', pixels, { id, width, height, language, split });
       if (current.current !== id) return;
@@ -101,8 +112,8 @@ export function OcrDialog({ page, name, pane, onClose, onTranslate, onAsk }: {
 
   return <dialog ref={dialog} className="unsaved-dialog draft-recovery pdf-ocr" aria-labelledby="ocr-title"
     onCancel={event => { event.preventDefault(); if (busy) cancel(); else onClose(); }}>
-    <DialogHeading id="ocr-title" onClose={busy ? cancel : onClose} closeLabel={busy ? '停止当前识别' : '关闭识别窗口'}>离线识别当前页</DialogHeading>
-    <p className="draft-origin">{name} · 第 {page} 页</p>
+    <DialogHeading id="ocr-title" onClose={busy ? cancel : onClose} closeLabel={busy ? '停止当前识别' : '关闭识别窗口'}>{source?.title ?? '离线识别当前页'}</DialogHeading>
+    <p className="draft-origin">{source ? source.subtitle : `${name} · 第 ${page ?? 1} 页`}</p>
     <div className="ocr-options">
       <label>识别语言 <select value={language} disabled={busy || !options?.languages.length} onChange={event => setLanguage(event.target.value)}>
         {options?.languages.map(([tag, label]) => <option key={tag} value={tag}>{label}</option>)}

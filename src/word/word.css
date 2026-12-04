@@ -1,0 +1,315 @@
+.word-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas, var(--surface));
+  color: var(--text);
+  overflow: hidden;
+}
+
+.word-status-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--warning);
+  color: var(--warning-text);
+  font-size: var(--ui-compact-font-size);
+}
+
+.word-status-banner button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.word-status-banner button:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.word-find-bar {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+  max-width: calc(100% - 28px);
+}
+
+.word-find-input {
+  width: 184px;
+  min-width: 90px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--ui-compact-font-size);
+  outline: none;
+}
+
+.word-find-input:focus {
+  border-color: var(--accent-solid);
+}
+
+.word-find-count {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.word-find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.word-find-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.word-find-btn[aria-pressed="true"] {
+  background: var(--soft-bg);
+  border-color: var(--soft-border);
+  color: var(--soft-text);
+}
+
+.word-find-btn:disabled {
+  opacity: 0.4;
+}
+
+.word-viewport {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 16px 48px;
+  background: color-mix(in srgb, var(--panel) 72%, var(--surface));
+}
+
+.word-stage {
+  margin: 0 auto;
+  width: fit-content;
+  min-width: min(100%, 320px);
+  max-width: 100%;
+  transform-origin: top center;
+}
+
+/* 独立样式隔离的纸张容器：深浅双主题下保持文档原始黑字/图片/公式高可读性 */
+.word-docx-host .word-docx-wrapper {
+  background: transparent !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.word-docx-host .word-docx-wrapper > section.word-docx {
+  background: #ffffff !important;
+  color: #1a1d21 !important;
+  box-shadow: var(--shadow-md);
+  border-radius: 4px;
+  margin-bottom: 0 !important;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+}
+
+:root[data-theme="dark"] .word-docx-host .word-docx-wrapper > section.word-docx,
+:root[data-theme="dark"] .word-paper {
+  background: #f5f6f8 !important;
+  color: #1a1d21 !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+
+.word-paper {
+  width: min(820px, 100%);
+  min-height: 420px;
+  margin: 0 auto;
+  padding: 36px 44px;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1a1d21;
+  box-shadow: var(--shadow-md);
+  line-height: 1.75;
+  font-size: 14.5px;
+  box-sizing: border-box;
+  user-select: text;
+}
+
+.word-paper h1,
+.word-paper h2,
+.word-paper h3,
+.word-paper h4,
+.word-paper h5,
+.word-paper h6 {
+  margin: 1.1em 0 0.45em;
+  line-height: 1.35;
+  color: #111418;
+}
+
+.word-paper p {
+  margin: 0.45em 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.word-paper table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 12px 0;
+}
+
+.word-paper td,
+.word-paper th {
+  border: 1px solid #cbd5e1;
+  padding: 6px 8px;
+  vertical-align: top;
+}
+
+.word-paper a,
+.word-docx-host a {
+  color: #1d63c4;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.word-paper img.word-embedded-img,
+.word-docx-host img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* 原生 MathML 数学公式排版增强 */
+.word-math-inline {
+  display: inline-flex;
+  align-items: baseline;
+  vertical-align: baseline;
+  margin: 0 1px;
+  user-select: text;
+}
+
+.word-math-block {
+  display: block;
+  text-align: center;
+  margin: 10px 0;
+  overflow-x: auto;
+  user-select: text;
+}
+
+.word-math-inline math,
+.word-math-block math {
+  font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", serif;
+  font-size: 1.05em;
+  color: inherit;
+}
+
+.word-bookmark-flash {
+  animation: word-bookmark-pulse 1.6s ease;
+}
+
+@keyframes word-bookmark-pulse {
+  0% { background-color: rgba(250, 204, 21, 0.5); }
+  100% { background-color: transparent; }
+}
+
+/* CSS Custom Highlight API 零 DOM 破坏查找高亮 */
+::highlight(word-find-all) {
+  background-color: rgba(250, 204, 21, 0.42);
+  color: #111827;
+}
+
+::highlight(word-find-current) {
+  background-color: rgba(249, 115, 22, 0.72);
+  color: #ffffff;
+}
+
+.word-dock-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--ui-compact-font-size);
+}
+
+.word-dock-meta strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.word-dock-meta span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.word-dock-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.word-dock-row > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: var(--ui-compact-font-size);
+}
+
+.word-outline-popup {
+  max-height: 280px;
+  max-width: 280px;
+  overflow-y: auto;
+}
+
+.word-outline-item {
+  width: 100%;
+  justify-content: flex-start !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.word-empty-hint {
+  color: #64748b;
+  text-align: center;
+  padding: 24px 0;
+}

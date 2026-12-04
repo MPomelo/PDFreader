@@ -1,3 +1,5 @@
+import type { DocumentKind } from './document-kind';
+
 export const columns = ['upper', 'lower', 'right'] as const;
 export type Column = typeof columns[number];
 export const columnName: Record<Column, string> = { upper: '上栏', lower: '下栏', right: '右栏' };
@@ -10,7 +12,8 @@ export type Workspace = {
   lowerShare: number;
   rightShare: number;
 };
-export type Resource = { id: string; kind: 'pdf' | 'markdown' | 'txt' | 'chat' | 'translation'; name: string; path?: string; source?: string; fingerprint?: string };
+export type ResourceKind = DocumentKind | 'chat' | 'translation';
+export type Resource = { id: string; kind: ResourceKind; name: string; path?: string; source?: string; fingerprint?: string };
 export type SavedWorkspace = Workspace & { version: 1; resources: Resource[] };
 
 export const SPLITTER_SIZE = 9;
@@ -66,7 +69,7 @@ export function readWorkspace(value: unknown): SavedWorkspace | null {
   if (data.version !== 1 || !columns.includes(data.focus) || !Array.isArray(data.resources) ||
     ![data.lowerShare, data.rightShare].every(share => Number.isFinite(share) && share >= 0.15 && share <= 0.85)) return null;
   if (!data.resources.every(resource => resource && typeof resource.id === 'string' && /^[a-f0-9-]{36}$/.test(resource.id) &&
-    ['pdf', 'markdown', 'txt', 'chat', 'translation'].includes(resource.kind) && typeof resource.name === 'string' &&
+    ['pdf', 'markdown', 'txt', 'image', 'sheet', 'word', 'chat', 'translation'].includes(resource.kind) && typeof resource.name === 'string' &&
     (resource.source === undefined || typeof resource.source === 'string') &&
     (resource.fingerprint === undefined || typeof resource.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(resource.fingerprint)) &&
     (['chat', 'translation'].includes(resource.kind) || typeof resource.path === 'string' && !!resource.path))) return null;

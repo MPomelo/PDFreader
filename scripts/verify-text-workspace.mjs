@@ -280,12 +280,30 @@ try {
     await button('新建或打开文档').click();
     await button('新建 ' + kind).click();
   };
+  const activeSlot = () => page.locator('.workspace-slot:not([hidden])');
+  const openFloatingDock = async (label = '更多文本操作') => {
+    const dock = activeSlot().locator('.floating-action-dock');
+    const trigger = dock.getByRole('button', { name: label, exact: true });
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    const menu = dock.getByRole('group', { name: label, exact: true });
+    await expect(menu).toBeVisible();
+    return menu;
+  };
+  const clickSaveAs = async () => {
+    await button('更多保存选项').click();
+    await page.locator('.quick-split-popup:popover-open').getByRole('button', { name: /另存为/ }).click();
+  };
 
   await page.locator('input[type=file]').setInputFiles(resolve('docs/assets/research-notes.pdf'));
   await expect(tab('research-notes.pdf')).toHaveAttribute('aria-selected', 'true');
   await newTab('TXT');
+  await expect(page.locator('.text-toolbar')).toHaveCount(0);
+  await expect(button('快速撤销')).toBeDisabled();
+  await expect(button('快速重做')).toBeDisabled();
   const txt = editor('TXT');
   await txt.fill('# 原样 $20 `代码`\n找我');
+  await expect(button('快速撤销')).toBeEnabled();
   await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('UTF-8');
   await txt.press('Control+f');
   await page.getByRole('textbox', { name: '查找', exact: true }).fill('找我');
@@ -293,9 +311,10 @@ try {
   await button('全部替换').click();
   await button('关闭查找').click();
   await expect(txt).toContainText('已替换');
-  await txt.press('Control+z');
+  await button('快速撤销').click();
   await expect(txt).toContainText('找我');
-  await txt.press('Control+y');
+  await expect(button('快速重做')).toBeEnabled();
+  await button('快速重做').click();
   await expect(txt).toContainText('已替换');
   await selectSave('C:/samples/原样.txt');
   await txt.press('Control+s');
@@ -311,7 +330,7 @@ try {
   await button('取消').click();
   await expect(txt).toContainText('草稿');
   await selectSave('C:/copies/草稿.txt');
-  await button('另存为').click();
+  await clickSaveAs();
   await expect(tab('草稿.txt')).toBeVisible();
 
   await page.evaluate(() => window.fixture.emit('pdfs-dropped', ['C:/samples/旧文本.txt']));
@@ -336,19 +355,34 @@ try {
   await expect(preview).toContainText('不存在 的图片.png');
   assert.equal(remoteLoads, 0);
   await button('加载网络图片 · 远程').click();
-  await expect(preview.getByRole('img', { name: '远程' })).toBeVisible();
+  const remoteImg = preview.getByRole('img', { name: '远程' });
+  await expect(remoteImg).toBeVisible();
   assert.equal(remoteLoads, 1);
-  await button('编辑').click();
+  // Stage 3 回归：Markdown 预览模式下双击图片弹出紧贴放大弹窗（无多余留白）
+  await remoteImg.dblclick();
+  const lightbox = page.getByRole('dialog', { name: '放大查看图片：远程' });
+  await expect(lightbox).toBeVisible();
+  const frameBox = await lightbox.locator('.image-lightbox-frame').boundingBox();
+  const imgBox = await lightbox.locator('.image-lightbox-img').boundingBox();
+  assert.ok(frameBox && imgBox, '放大弹窗与图片应具有有效尺寸');
+  assert.ok(Math.abs(frameBox.width - imgBox.width) <= 2 && Math.abs(frameBox.height - imgBox.height) <= 2,
+    `放大弹窗应紧贴图片无多余留白：frame=${JSON.stringify(frameBox)}, img=${JSON.stringify(imgBox)}`);
+  await page.keyboard.press('Escape');
+  await expect(lightbox).toHaveCount(0);
+  // 验证悬停触发浮动按钮展开菜单并切换 Markdown 视图
+  await activeSlot().locator('.floating-dock-trigger').hover();
+  await expect(activeSlot().getByRole('group', { name: '更多文本操作', exact: true })).toBeVisible();
+  await activeSlot().getByRole('button', { name: '编辑', exact: true }).click();
   const md = editor('Markdown');
   assert.equal(await md.locator('.cm-line').evaluateAll(lines => lines.map(line => line.textContent).join('\n')), source);
   await md.press('Control+Home');
   await page.keyboard.insertText('草稿 ');
-  await button('左右分栏').click();
+  await (await openFloatingDock()).getByRole('button', { name: '左右分栏', exact: true }).click();
   await md.press('Control+z');
   assert.equal(await md.locator('.cm-line').evaluateAll(lines => lines.map(line => line.textContent).join('\n')), source);
 
   await newTab('Markdown');
-  await button('左右分栏').click();
+  await (await openFloatingDock()).getByRole('button', { name: '左右分栏', exact: true }).click();
   for (let index = 0; index < 2; index++) {
     await md.evaluate((element, png) => {
       const data = new DataTransfer();
@@ -364,7 +398,7 @@ try {
   await page.evaluate(() => window.fixture.emit('images-dropped', { paths: ['C:/samples/拖入 图片.png'], x: 0, y: 0 }));
   await expect(md).toContainText('论文 笔记.assets/拖入 图片.png');
   await selectSave('C:/copies/另存 笔记.markdown');
-  await button('另存为').click();
+  await clickSaveAs();
   await expect(tab('另存 笔记.markdown')).toBeVisible();
   await expect(md).toContainText('另存 笔记.assets/实验 结果.png');
   await expect(preview.getByRole('img')).toHaveCount(3);
@@ -397,7 +431,7 @@ try {
   await page.keyboard.insertText('外部冲突草稿\n');
   await expect.poll(async () => (await pendingDrafts())[0]?.source).toContain('外部冲突草稿');
   await newTab('Markdown');
-  await button('左右分栏').click();
+  await (await openFloatingDock()).getByRole('button', { name: '左右分栏', exact: true }).click();
   await md.evaluate((element, png) => {
     const data = new DataTransfer();
     data.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], '恢复图片.png', { type: 'image/png' }));
@@ -433,8 +467,13 @@ try {
   await expect(md).toContainText('恢复笔记.assets/恢复图片.png');
   await expect.poll(async () => (await pendingDrafts()).length).toBe(0);
 
-  // Batch 5 回归：文件夹面板行内新建与纯文本只读预览
+  // Batch 5 回归：顶栏合并打开菜单、文件夹面板行内新建与纯文本只读预览
   await page.setViewportSize({ width: 1360, height: 860 });
+  await button('更多打开选项').click();
+  const openPopup = page.locator('.quick-split-popup:popover-open');
+  await expect(openPopup.getByRole('button', { name: /打开文档/ })).toBeVisible();
+  await expect(openPopup.getByRole('button', { name: '打开文件夹…', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.locator('#activity-folder').click();
   const folderPanel = page.getByRole('complementary', { name: '文件夹面板' });
   await expect(folderPanel).toBeVisible();
@@ -489,10 +528,15 @@ try {
   await expect(folderPanel.locator('.folder-preview-prompt')).toContainText('此格式无法直接预览');
   await folderPanel.getByRole('button', { name: '以纯文本打开', exact: true }).click();
   await expect(tab('page.html')).toHaveAttribute('aria-selected', 'true');
-  const readonlyToolbar = page.getByRole('toolbar', { name: '纯文本只读工具栏' });
-  await expect(readonlyToolbar).toContainText('纯文本 · 只读');
-  await expect(readonlyToolbar.getByRole('button', { name: '保存' })).toHaveCount(0);
-  await expect(readonlyToolbar.getByRole('button', { name: '另存为' })).toHaveCount(0);
+  await expect(page.locator('.text-toolbar')).toHaveCount(0);
+  await expect(button('保存')).toBeDisabled();
+  await expect(button('更多保存选项')).toBeDisabled();
+  await expect(button('快速撤销')).toBeDisabled();
+  await expect(button('快速重做')).toBeDisabled();
+  const readonlyDock = await openFloatingDock('纯文本只读操作');
+  await expect(readonlyDock).toContainText('纯文本 · 只读');
+  await expect(readonlyDock.getByRole('button', { name: '保存' })).toHaveCount(0);
+  await expect(readonlyDock.getByRole('button', { name: '另存为' })).toHaveCount(0);
   const readonlyEditor = page.getByRole('textbox', { name: '纯文本只读预览', exact: true });
   await expect(readonlyEditor).toContainText('<div class="raw"><script>alert(1)</script></div>');
   await readonlyEditor.click();
@@ -501,7 +545,7 @@ try {
   await expect(readonlyEditor).not.toContainText('试图写入');
   assert.equal(await page.evaluate(() => window.fixture.saved.length), savesBeforePreview);
   await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('纯文本 · 只读');
-  await readonlyToolbar.getByRole('button', { name: '查找', exact: true }).click();
+  await (await openFloatingDock('纯文本只读操作')).getByRole('button', { name: /查找/ }).click();
   await expect(page.getByRole('textbox', { name: '查找', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '全部替换', exact: true })).toHaveCount(0);
   await button('关闭查找').click();
@@ -520,7 +564,7 @@ try {
   await expect(readonlyEditor).toContainText('中文 GB18030 日志');
   await expect(page.locator('.workspace-slot:not([hidden]) .text-status')).toContainText('GB18030 · CRLF');
 
-  await readonlyToolbar.getByRole('button', { name: '更换编码', exact: true }).click();
+  await (await openFloatingDock('纯文本只读操作')).getByRole('button', { name: /更换编码/ }).click();
   const encodingDialog = page.getByRole('dialog', { name: '选择文件编码' });
   await encodingDialog.getByLabel('文件编码').selectOption('UTF-8');
   await encodingDialog.getByRole('button', { name: '打开', exact: true }).click();
@@ -586,6 +630,29 @@ try {
   assert.ok(!persistedNames.includes('page.html'), 'readonly preview page.html must not persist in workspace');
   assert.ok(!persistedNames.includes('legacy.log'), 'readonly preview legacy.log must not persist in workspace');
   assert.equal((await pendingDrafts()).length, 0);
+
+  // Stage 3 回归：独立图片只读查看器（PNG + 含脚本 SVG 安全隔离 + 浮动菜单 + 顶栏只读禁用）
+  await page.locator('input[type=file]').first().setInputFiles([
+    { name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') },
+    {
+      name: 'safe.svg',
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><script>window.__svgXss=1</script><rect width="80" height="40" fill="#7c3aed"/></svg>'),
+    },
+  ]);
+  await expect(tab('safe.svg')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.document-tab[data-kind="image"]')).toHaveCount(2);
+  await expect(activeSlot().locator('.image-stage-img')).toBeVisible();
+  assert.equal(await page.evaluate(() => Boolean(window.__svgXss)), false, 'SVG 中脚本绝不可执行');
+  await expect(button('保存')).toBeDisabled();
+  await expect(button('更多保存选项')).toBeDisabled();
+  await expect(button('快速撤销')).toBeDisabled();
+  await expect(button('快速重做')).toBeDisabled();
+  const imgDock = await openFloatingDock('图片查看操作');
+  await expect(imgDock).toContainText('SVG');
+  await imgDock.getByRole('button', { name: '右旋 90°', exact: true }).click();
+  await expect(activeSlot().locator('.image-stage-img')).toHaveAttribute('style', /rotate\(90deg\)/);
+  await page.keyboard.press('Escape');
 
   assert.deepEqual(errors, []);
   console.log('Text workspace browser checks passed (including Batch 5 inline create & readonly plain-text preview).');

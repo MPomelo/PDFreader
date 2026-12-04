@@ -1,8 +1,8 @@
 # PDFreader
 
-面向文献阅读的 Windows 本地文档工作区，支持 PDF 阅读与批注、Markdown 笔记和 TXT 编辑。
+面向文献阅读的 Windows 本地文档工作区，支持 PDF 阅读与批注、Word 只读查询、表格查看与单元格编辑、图片只读查看、Markdown 笔记和 TXT 编辑。
 
-A local Windows workspace for reading and annotating PDFs, writing Markdown notes, and editing plain text.
+A local Windows workspace for reading and annotating PDFs, viewing Word documents and images, viewing/editing spreadsheets, writing Markdown notes, and editing plain text.
 
 [下载 2.2.7 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7) · [使用说明](docs/WORKSPACE_TABS_AND_SETTINGS.md) · [构建与贡献](CONTRIBUTING.md) · [隐私说明](docs/PRIVACY.md)
 
@@ -12,7 +12,11 @@ A local Windows workspace for reading and annotating PDFs, writing Markdown note
 
 ## 功能
 
-- **多文档标签**：同一窗口打开或拖入 PDF、Markdown 和 TXT，PDF 标签分别保留页码、缩放、选区、批注和译文。
+- **多文档标签与视觉分类**：同一窗口打开或拖入 PDF、Word（`.docx`/`.doc`/`.rtf`/`.odt`）、表格（`.xlsx`/`.xlsm`/`.xls`/`.ods`/`.csv`/`.tsv`）、图片（PNG/JPG/WebP/GIF/BMP/ICO/SVG/AVIF/TIFF/HEIC）、Markdown 和 TXT，6 类大图标配双主题独立色系，支持上/下/右三栏任意组合。
+- **紧凑顶栏与浮动操作按钮**：顶栏「打开」「保存」采用合并下拉按钮并统一管理全文档撤销/重做；仅 PDF 保留栏内顶部工具栏，TXT、Markdown、图片、表格、Word 均采用无顶部工具栏 + 右下角悬停浮动按钮，释放更大内容视野。
+- **Word 只读查询**：高保真渲染 `.docx`（支持嵌入图片、外链安全跳转、文内书签、OMML 原生 MathML 数学公式及 Windows GDI+ 转码 MathType WMF/EMF 预览图），支持 `.odt`/`.rtf` 清洗安全 HTML 展示与旧版 `.doc`（优先 LibreOffice 静默转预览，否则降级 OLE2 段落文本），支持零 DOM 破坏的 `Ctrl+F` 全文查找与 AI `@` 引用。
+- **表格查看与单元格编辑**：二维虚拟滚动网格支持多工作表切换、公式提示、合并单元格、单格与多格选区编辑、复制为 Markdown/CSV、`Ctrl+F` 查找及撤销/重做同步；`.csv`/`.tsv` 自动识别 UTF-8/BOM/GB18030，`.xlsx` 支持增量写回保留原样式与多工作表，`.xls`/`.ods`/`.xlsm` 受保护只读并支持另存为 `.xlsx`/`.csv` 副本。
+- **图片只读查看与 Markdown 双击放大**：独立图片标签支持滚轮缩放、拖拽、旋转、像素清晰模式、多页 TIFF 翻页与离线 OCR；Markdown 预览区双击图片可弹出贴边无留白放大查看弹窗。
 - **Markdown 笔记**：源码编辑、即时预览与左右分栏，离线排版公式，支持表格、任务清单、代码高亮及图片附件。
 - **TXT 编辑**：纯文本显示、撤销重做、查找替换、自动换行；状态栏显示行列号、编码和换行格式。
 - **文本草稿恢复**：Windows 桌面版定期保留 Markdown 和 TXT 的本地草稿。异常退出后可预览并恢复，原文件发生变化时可另存恢复副本。
@@ -46,9 +50,9 @@ A local Windows workspace for reading and annotating PDFs, writing Markdown note
 | 快捷键 | 操作 |
 | --- | --- |
 | Ctrl+O | 打开文档 |
-| Ctrl+S | 保存文本或导出带批注的 PDF |
-| Ctrl+Shift+S | 另存为 |
-| Ctrl+F | 查找，文本标签支持替换 |
+| Ctrl+S | 保存文本/表格或导出带批注的 PDF |
+| Ctrl+Shift+S | 另存为（文本与表格支持，受保护表格可导出为 `.xlsx`/`.csv`） |
+| Ctrl+F | 文档内查找（PDF、文本、表格与 Word 均支持） |
 | Ctrl+Tab / Ctrl+Shift+Tab | 后一个 / 前一个标签 |
 | Ctrl+1…8 / Ctrl+9 | 指定标签 / 最后一个标签 |
 | Ctrl+W | 关闭当前标签 |
