@@ -10,7 +10,7 @@ assert.ok(sample, 'A captured real fixed-formula response is required');
 writeFileSync('test-results/stage04/real-formula.html', '<!doctype html><html lang="zh"><meta charset="utf-8"><div id="root"></div><script type="module" src="/test-results/stage04/real-formula.tsx"></script></html>');
 writeFileSync('test-results/stage04/real-formula.tsx', `
 import React from 'react'; import {createRoot} from 'react-dom/client';
-import {MarkdownRenderer} from '/src/translation/MarkdownRenderer.tsx';
+import MarkdownRenderer from '/src/translation/MarkdownView.tsx';
 import '/src/ui/styles.css';
 createRoot(document.getElementById('root')).render(<main style={{display:'block',width:580,margin:'24px auto',padding:24,background:'white'}}><h2>MiMo 固定公式实测</h2><MarkdownRenderer source={${JSON.stringify(sample.text)}}/></main>);
 `);
