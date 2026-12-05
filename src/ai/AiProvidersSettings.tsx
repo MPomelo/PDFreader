@@ -180,6 +180,10 @@ export function AiProvidersSettings({
     [clearKeyInput],
   );
 
+  const initialProviderIdRef = useRef(initialProviderId);
+  initialProviderIdRef.current = initialProviderId;
+  const appliedInitialIdRef = useRef<string | undefined>(undefined);
+
   const loadConfig = useCallback(async () => {
     if (!isTauri()) return;
     setLoadError('');
@@ -187,23 +191,30 @@ export function AiProvidersSettings({
       const loaded = await aiClient.loadConfig();
       setConfig(loaded);
       void refreshSecretStatuses(loaded.providers);
+      const initId = initialProviderIdRef.current;
+      appliedInitialIdRef.current = initId;
       const preferred =
-        (initialProviderId && loaded.providers.find(p => p.id === initialProviderId)) ||
+        (initId && loaded.providers.find(p => p.id === initId)) ||
         (loaded.defaultChat && loaded.providers.find(p => p.id === loaded.defaultChat?.providerId)) ||
         loaded.providers[0];
       if (preferred) selectSavedProvider(preferred);
     } catch (reason) {
       setLoadError(String(reason));
     }
-  }, [initialProviderId, refreshSecretStatuses, selectSavedProvider]);
+  }, [refreshSecretStatuses, selectSavedProvider]);
 
   useEffect(() => {
     void loadConfig();
   }, [loadConfig]);
 
   useEffect(() => {
-    if (!initialProviderId || !config) return;
+    if (!initialProviderId) {
+      appliedInitialIdRef.current = undefined;
+      return;
+    }
+    if (!config || appliedInitialIdRef.current === initialProviderId) return;
     const target = config.providers.find(p => p.id === initialProviderId);
+    appliedInitialIdRef.current = initialProviderId;
     if (target && target.id !== selectedId && !dirty) {
       selectSavedProvider(target);
     }

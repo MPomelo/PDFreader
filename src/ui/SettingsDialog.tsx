@@ -120,6 +120,7 @@ export function SettingsDialog({
       setNotice('');
       dialog.current?.showModal();
     } else {
+      setFocusedProviderId(undefined);
       dialog.current?.close();
     }
   }, [open, initialSection, initialProviderId]);

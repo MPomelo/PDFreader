@@ -1246,9 +1246,9 @@ export function ChatPane({
                 selectedProviderId={selectedProviderId}
                 selectedModelId={effectiveModelId}
                 onSelect={handleSelectModelOption}
-                onManage={pid => {
+                onManage={() => {
                   setPicker(null);
-                  onSettings(pid);
+                  onSettings();
                 }}
                 onClose={() => {
                   setPicker(null);

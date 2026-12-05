@@ -1,5 +1,15 @@
 # Release notes
 
+## PDFreader 2.3.0-rc04
+
+适用于 Windows 10/11 x64 的预发行版。
+
+- **修复从下拉入口进入「AI 服务与模型」后无法切换其他服务的问题**：修复 `AiProvidersSettings` 中因依赖 `selectedId` 导致点击其他服务配置时被强制拉回初始选中项的缺陷；同时将译文栏与对话栏模型选择器底部的「管理 AI 服务与模型…」统一改为直接打开设置的「AI 服务与模型」页，与常规进入设置体验完全一致，支持自由切换与编辑任意服务配置。
+- **修复修改「译文字号」不生效的遗漏场景**：补齐 `--translation-font-size` 样式令牌默认定义，使专用机器翻译的纯文本译文（`.translation-plain-text`，如百炼 Qwen-MT / DeepL / Azure / Google Cloud / LibreTranslate）、已保存翻译笔记查看弹层（`.note-sheet`）以及译文展开原文对照区（`.result-original-body`）均实时响应「外观与阅读 → 译文字号」调整。
+- **百炼 `qwen-mt-*` 专用翻译模型误配防呆提示**：在普通 OpenAI 兼容等通用协议下测试 `qwen-mt-*` 模型时，直接给出中文引导提示改用「添加服务 → 专用翻译协议 → 百炼 Qwen-MT」，避免返回模糊的 HTTP 400 错误。
+
+可在「设置 → 关于与更新」勾选「包括预发行版」，或从发布页下载安装包。安装包未签名，可用同页的 `SHA256SUMS.txt` 核对。[2.3.0-rc04 下载](https://github.com/MPomelo/PDFreader/releases/tag/v2.3.0-rc04)
+
 ## PDFreader 2.3.0-rc03
 
 适用于 Windows 10/11 x64 的预发行版。

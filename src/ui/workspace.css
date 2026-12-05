@@ -930,6 +930,8 @@ details[open] > .disclosure-label > svg {
   border-radius: 4px;
   background: var(--surface);
   border: 1px solid var(--border);
+  font-size: calc(var(--translation-font-size, 14px) - 1px);
+  line-height: 1.7;
   max-height: 160px;
   overflow: auto;
 }
@@ -968,7 +970,10 @@ details[open] > .disclosure-label > svg {
   margin: 2px 0;
 }
 
-.translation-result .markdown-body {
+.translation-result .markdown-body,
+.translation-result .translation-plain-text,
+.note-sheet .markdown-body,
+.note-sheet .translation-plain-text {
   font-size: var(--translation-font-size, 14px);
   line-height: 1.85;
   margin-top: 10px;

@@ -1635,6 +1635,12 @@ fn test_provider_blocking(
         | AiProtocol::OpenaiResponses
         | AiProtocol::Anthropic
         | AiProtocol::Ollama => {
+            if requested_model.trim().to_ascii_lowercase().starts_with("qwen-mt") {
+                return Err(
+                    "qwen-mt 系列为阿里云百炼专用翻译模型，需携带专用语言参数且不支持通用对话接口。请在「添加服务 → 专用翻译协议」中选择「百炼 Qwen-MT」进行配置。"
+                        .into(),
+                );
+            }
             let purpose = if resolved_mode == "translation" {
                 RequestPurpose::Translation
             } else {

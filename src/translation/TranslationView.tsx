@@ -657,9 +657,9 @@ export function TranslationView({
                 selectedModelId={activeAiModelId}
                 searchPlaceholder="搜索翻译模型或引擎…"
                 onSelect={option => { void handleQuickSelectTranslation(option); }}
-                onManage={pid => {
+                onManage={() => {
                   setModelPickerOpen(false);
-                  onSettings(pid);
+                  onSettings();
                 }}
                 onClose={() => setModelPickerOpen(false)}
               />

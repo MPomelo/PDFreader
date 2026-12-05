@@ -860,6 +860,7 @@ nav button {
 }
 
 .translation-plain-text {
+  font-size: var(--translation-font-size, 14px);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
