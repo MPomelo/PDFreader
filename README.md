@@ -35,7 +35,7 @@ A local Windows workspace for reading and annotating PDFs, viewing Word document
 
 ## 安装与开始
 
-当前源码版本为 **2.3.0-rc02**，适用于 Windows 10/11 x64。[下载预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.3.0-rc02) · [查看版本说明](docs/RELEASE_NOTES.md)
+当前源码版本为 **2.3.0-rc03**，适用于 Windows 10/11 x64。[下载预发行版](https://github.com/MPomelo/PDFreader/releases/tag/v2.3.0-rc03) · [查看版本说明](docs/RELEASE_NOTES.md)
 
 1. 在 GitHub 下载最新版本的 Windows x64 `-setup.exe`，并用同页的 `SHA256SUMS.txt` 核对。[2.2.7 正式版](https://github.com/MPomelo/PDFreader/releases/tag/v2.2.7)
 2. 运行安装程序。应用使用 Microsoft Edge WebView2 Runtime；已有运行时可离线阅读，缺失时安装程序需要联网下载安装运行时。日常使用无需 Node.js 或 Python。

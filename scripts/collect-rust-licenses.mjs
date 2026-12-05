@@ -27,7 +27,11 @@ for(const pkg of metadata.packages.filter(p=>p.name!=='pdfreader').sort((a,b)=>(
     const fallback=join(upstream,`${pkg.name}-${pkg.version}.txt`);
     const vcs=JSON.parse(readFileSync(join(dir,'.cargo_vcs_info.json'),'utf8'));
     const repo=pkg.repository.replace(/\.git$/,'').replace('https://github.com/','');
-    const url=pkg.name==='selectors'?'https://www.mozilla.org/MPL/2.0/index.txt':`https://raw.githubusercontent.com/${repo}/${vcs.git.sha1}/LICENSE`;
+    const url=pkg.name==='selectors'
+      ?'https://www.mozilla.org/MPL/2.0/index.txt'
+      :pkg.name==='eventsource-stream'
+        ?'https://www.apache.org/licenses/LICENSE-2.0.txt'
+        :`https://raw.githubusercontent.com/${repo}/${vcs.git.sha1}/LICENSE`;
     if(!existsSync(fallback)){
       const response=await fetch(url,{signal:AbortSignal.timeout(20000)});
       if(!response.ok)throw Error(`Missing ${pkg.name} license: HTTP ${response.status} ${url}`);

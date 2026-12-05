@@ -118,6 +118,7 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
+  const [settingsProviderId, setSettingsProviderId] = useState<string | undefined>(undefined);
   const [citationId, setCitationId] = useState('');
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [pdfRecoveryOpen, setPdfRecoveryOpen] = useState(false);
@@ -629,10 +630,11 @@ function App() {
       patchText(id, { source });
     }
   }
-  function openSettings(section: SettingsSection = 'general') {
+  function openSettings(section: SettingsSection = 'general', providerId?: string) {
     dismissToolbarMenus();
     panes.current.get(activeRef.current)?.dismissSelectionMenu();
     setSettingsSection(section);
+    setSettingsProviderId(providerId);
     setSettingsOpen(true);
   }
   function openCitation(id = activeRef.current) {
@@ -1240,7 +1242,7 @@ function App() {
                   signal={translationSignals[tab.id]} showMetadata={preferences.showMetadata} showOriginal={preferences.showOriginal}
                   sourceControl={sourceControl(tab.id, tab.source)} onLocate={locateTranslationSource}
                   onNotes={() => showNavigation('notes')} onOcr={isTauri() ? openOcr : undefined}
-                  onSettings={() => openSettings('translation')} disabled={!localReady || !!operation || settingsOpen} />
+                  onSettings={providerId => openSettings('ai-providers', providerId)} disabled={!localReady || !!operation || settingsOpen} />
                 : tab.kind === 'chat'
                   ? <ChatPane id={tab.id} visible={visible} incoming={chatMaterials[tab.id]} onReceive={() => setChatMaterials(previous => {
                     const next = { ...previous }; delete next[tab.id]; return next;
@@ -1248,7 +1250,7 @@ function App() {
                     documents={tabs.filter(item => isPdfTab(item) || (isTextTab(item) && !item.readonlyPreview) || isWordTab(item)).map(item => ({ id: item.id, name: item.name, kind: item.kind }))}
                     getMaterial={makeMaterial} onLocate={locateMaterial} onOpenHistory={openConversation} onDeleteHistory={id => clearChatHistory([id])}
                     onNew={() => addFeature('chat', column ?? workspaceRef.current.focus)}
-                    onSettings={provider => openSettings(provider === 'chatgpt' ? 'chatgpt' : provider === 'compatible' ? 'chat-api' : 'chat')}
+                    onSettings={providerId => openSettings('ai-providers', providerId)}
                     clearRevision={chatRevisions[tab.id] ?? 0} stopRegistration={(id, stop) => {
                       if (stop) chatStops.current.set(id, stop); else chatStops.current.delete(id);
                     }} />
@@ -1260,7 +1262,7 @@ function App() {
     </main>
     <SettingsDialog onClearChat={() => { void clearChatHistory().catch(error => setError(String(error))); }}
       onInstallUpdate={() => closeWindow(true)} installUpdateDisabled={!!operation || !layoutReady}
-      open={settingsOpen} initialSection={settingsSection} onClose={() => setSettingsOpen(false)} theme={theme} onTheme={setTheme}
+      open={settingsOpen} initialSection={settingsSection} initialProviderId={settingsProviderId} onClose={() => setSettingsOpen(false)} theme={theme} onTheme={setTheme}
       accent={accent} onAccent={setAccent} palette={palette} onPalette={setPalette} density={density} onDensity={setDensity}
       preferences={preferences} onPreferences={value => { void changePreferences(value); }} automatic={automatic} onAutomatic={setAutomatic}
       onRecoverDrafts={recoverableDrafts.length ? () => { setSettingsOpen(false); setRecoveryOpen(true); } : undefined}

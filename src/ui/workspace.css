@@ -1057,6 +1057,19 @@ details[open] > .disclosure-label > svg {
   background: var(--panel);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+  transition: width 140ms ease;
+}
+
+.settings-dialog.settings-dialog-wide {
+  width: min(980px, calc(100vw - 32px));
+}
+
+.settings-dialog.settings-dialog-wide .settings-body {
+  height: min(650px, calc(100dvh - 96px));
+}
+
+.settings-content.settings-content-flush {
+  overflow: hidden;
 }
 
 .settings-dialog::backdrop {

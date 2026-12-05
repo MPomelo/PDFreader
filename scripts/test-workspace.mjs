@@ -8,6 +8,10 @@ await build({entryPoints:['src/local/repository.ts'],outfile:'.local/workspace-r
 const {LocalRepository,DEFAULT_READER_PREFERENCES,validate}=await import(pathToFileURL(resolve('.local/workspace-repository.mjs')));
 await build({entryPoints:['src/chat/context.ts'],outfile:'.local/workspace-chat-context.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
 const {planChatContext}=await import(pathToFileURL(resolve('.local/workspace-chat-context.mjs')));
+await build({entryPoints:['src/chat/model.ts'],outfile:'.local/workspace-chat-model.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
+const {validateConversation}=await import(pathToFileURL(resolve('.local/workspace-chat-model.mjs')));
+await build({entryPoints:['src/ai/presets.ts'],outfile:'.local/workspace-ai-presets.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
+const {suggestV1BaseUrl}=await import(pathToFileURL(resolve('.local/workspace-ai-presets.mjs')));
 test('closing a background document keeps the active tab and closing active chooses the right then left neighbor',()=>{assert.equal(adjacentTabId(['a','b','c'],'a','c'),'c');assert.equal(adjacentTabId(['a','b','c'],'b','b'),'c');assert.equal(adjacentTabId(['a','b','c'],'c','c'),'b');assert.equal(adjacentTabId(['a'],'a','a'),'');});
 test('browser-style tab shortcuts wrap in both directions and number shortcuts select the expected document', () => {
   const tabs = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -165,4 +169,51 @@ test('readWorkspace accepts image, sheet and word resources across all three col
   const restored = readWorkspace(saved);
   assert.ok(restored);
   assert.deepEqual(restored.resources.map(r => r.kind), ['image', 'sheet', 'word']);
+});
+
+test('chat conversation validation stays backwards compatible and isolates unified aiProviderId routes', () => {
+  const legacyTurn = {
+    id: 'turn-legacy',
+    prompt: 'old question',
+    materials: [],
+    provider: 'compatible',
+    model: 'deepseek-chat',
+    text: 'old answer',
+    state: 'complete',
+    apiProfileId: 'legacy-1',
+    apiProfileName: 'DeepSeek',
+  };
+  const unifiedTurn = {
+    id: 'turn-unified',
+    prompt: 'new question',
+    materials: [],
+    provider: 'compatible',
+    aiProviderId: 'provider-a',
+    apiProfileName: '中转站 A',
+    model: 'deepseek-reasoner',
+    text: 'formal answer',
+    reasoning: 'step by step thinking',
+    state: 'complete',
+  };
+  const validated = validateConversation({
+    id: 'conv-1',
+    updated: '2026-12-05T00:00:00Z',
+    turns: [legacyTurn, unifiedTurn],
+  });
+  assert.equal(validated.turns.length, 2);
+  assert.equal(validated.turns[1].reasoning, 'step by step thinking');
+
+  const otherProviderTurn = { ...unifiedTurn, id: 'turn-b', aiProviderId: 'provider-b', prompt: 'ask B' };
+  const plan = planChatContext([unifiedTurn], otherProviderTurn, false);
+  assert.equal(plan.usage.omittedForRoute, 1);
+  assert.equal(plan.usage.sent, 0);
+});
+
+test('suggestV1BaseUrl flags bare third-party relays while skipping official non-v1 endpoints', () => {
+  assert.equal(suggestV1BaseUrl('https://relay.custom.test', 'openai-compatible'), 'https://relay.custom.test/v1');
+  assert.equal(suggestV1BaseUrl('https://relay.custom.test/v1', 'openai-compatible'), null);
+  assert.equal(suggestV1BaseUrl('https://api.deepseek.com', 'openai-compatible'), null);
+  assert.equal(suggestV1BaseUrl('https://open.bigmodel.cn/api/paas/v4', 'openai-compatible'), null);
+  assert.equal(suggestV1BaseUrl('https://ark.cn-beijing.volces.com/api/v3', 'openai-compatible'), null);
+  assert.equal(suggestV1BaseUrl('https://relay.custom.test', 'anthropic'), null);
 });

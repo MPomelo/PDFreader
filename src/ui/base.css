@@ -450,6 +450,18 @@ nav button {
   outline-offset: 1px;
 }
 
+.field input.secret-saved::placeholder {
+  color: var(--text);
+  opacity: 0.85;
+  letter-spacing: 2px;
+}
+
+.field input.secret-saved:focus::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
+  letter-spacing: normal;
+}
+
 .compact-fields {
   display: flex;
   gap: 10px;

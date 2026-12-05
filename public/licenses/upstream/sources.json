@@ -5,6 +5,11 @@
     "url": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE"
   },
   {
+    "name": "eventsource-stream",
+    "version": "0.2.3",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+  },
+  {
     "name": "selectors",
     "version": "0.38.0",
     "url": "https://www.mozilla.org/MPL/2.0/index.txt"

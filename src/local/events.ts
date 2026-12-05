@@ -1,4 +1,5 @@
 export const APP_EVENTS = {
+  aiConfigChanged: 'pdfreader-ai-config-changed',
   apiSettingsChanged: 'pdfreader-api-settings-changed',
   chatPreferencesChanged: 'pdfreader-chat-preferences-changed',
   chatApiProfilesChanged: 'pdfreader-chat-api-profiles-changed',

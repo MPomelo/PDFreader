@@ -1,4 +1,4 @@
-use crate::http;
+use crate::ai_http;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -133,7 +133,7 @@ fn choose_release(releases: Vec<Release>, current: &str, include_prerelease: boo
 
 fn check(current: &str, include_prerelease: bool) -> Result<Option<Candidate>, String> {
     let url = Url::parse(&format!("https://api.github.com/repos/{REPO}/releases?per_page=30")).unwrap();
-    let response = http::request(&url, "none", None, None, &AtomicBool::new(false), Duration::from_secs(20))?;
+    let response = ai_http::request(&url, "none", None, None, &AtomicBool::new(false), Duration::from_secs(20))?;
     if response.status != 200 { return Err(format!("GitHub 更新检查失败（HTTP {}）。请稍后重试。", response.status)); }
     let releases = serde_json::from_slice(&response.body).map_err(|_| "GitHub 发布列表格式无效。")?;
     choose_release(releases, current, include_prerelease)
@@ -184,7 +184,7 @@ fn download(directory: &Path, candidate: &Candidate, cancel: &AtomicBool, mut pr
     let mut last_progress = start;
     for _ in 0..4 {
         let remaining = TIMEOUT.checked_sub(start.elapsed()).ok_or("下载更新超时。")?;
-        let (status, redirect) = http::download(&url, size, cancel, remaining, &mut |bytes| {
+        let (status, redirect) = ai_http::download(&url, size, cancel, remaining, &mut |bytes| {
             file.write_all(bytes).map_err(|_| "无法写入更新安装包。")?;
             received += bytes.len();
             hash.update(bytes);

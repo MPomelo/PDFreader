@@ -78,9 +78,27 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.floating-dock-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--ui-compact-font-size);
+}
+
+.floating-dock-meta strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.floating-dock-meta span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .floating-dock-modes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
   gap: 3px;
   padding-bottom: 6px;
   margin-bottom: 2px;
@@ -88,12 +106,13 @@
 }
 
 .floating-dock-modes > button {
+  flex: 1 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   min-height: 28px;
-  padding: 2px 6px;
+  padding: 2px 8px;
   font-size: var(--ui-compact-font-size);
   border-radius: 5px;
   border: 1px solid transparent;
@@ -130,6 +149,19 @@
   padding: 4px 8px;
   border-radius: 5px;
   text-align: start;
+}
+
+.floating-dock-menu > section > button[aria-pressed="true"] {
+  background: var(--soft-bg);
+  color: var(--soft-text);
+  font-weight: 500;
+}
+
+.floating-dock-menu > button svg,
+.floating-dock-menu > section > button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 
 .floating-dock-menu > .toolbar-menu {

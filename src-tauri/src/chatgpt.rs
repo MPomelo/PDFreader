@@ -1,4 +1,4 @@
-use crate::{chatgpt_oauth as oauth, http, local, secrets::Secret};
+use crate::{ai_http, chatgpt_oauth as oauth, local, secrets::Secret};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -100,8 +100,8 @@ fn read(path: &Path) -> Result<AccountFile, String> {
     };
     use std::io::Read;
     let mut encrypted = Vec::new();
-    file.take(http::MAX_RESPONSE as u64 + 1).read_to_end(&mut encrypted).map_err(|_| ACCOUNTS_ERROR)?;
-    if encrypted.is_empty() || encrypted.len() > http::MAX_RESPONSE { return Err(ACCOUNTS_ERROR.into()); }
+    file.take(ai_http::MAX_RESPONSE as u64 + 1).read_to_end(&mut encrypted).map_err(|_| ACCOUNTS_ERROR)?;
+    if encrypted.is_empty() || encrypted.len() > ai_http::MAX_RESPONSE { return Err(ACCOUNTS_ERROR.into()); }
     let data = oauth::protect(&encrypted, false)?;
     serde_json::from_slice(&data.0).map_err(|_| ACCOUNTS_ERROR.into())
 }
@@ -109,7 +109,7 @@ fn read(path: &Path) -> Result<AccountFile, String> {
 fn write(path: &Path, file: &AccountFile) -> Result<(), String> {
     let data = Secret(serde_json::to_vec(file).map_err(|_| ACCOUNTS_ERROR)?);
     let encrypted = oauth::protect(&data.0, true)?;
-    if encrypted.0.len() > http::MAX_RESPONSE { return Err("ChatGPT 账户数据已达到保存上限。".into()); }
+    if encrypted.0.len() > ai_http::MAX_RESPONSE { return Err("ChatGPT 账户数据已达到保存上限。".into()); }
     local::atomic_write(path, &encrypted.0)
 }
 
@@ -323,7 +323,7 @@ pub async fn chatgpt_models(app: AppHandle, account_id: String) -> Result<Catalo
         let cancel = Arc::new(AtomicBool::new(false));
         let access = access_token(&app, &account_id, &cancel)?;
         let url = url::Url::parse("https://api.openai.com/v1/models").unwrap();
-        let response = http::request(&url, "bearer", Some(&access), None, &cancel, Duration::from_secs(15))?;
+        let response = ai_http::request(&url, "bearer", Some(&access), None, &cancel, Duration::from_secs(15))?;
         let value: Value = serde_json::from_slice(&response.body).unwrap_or_default();
         if response.status != 200 { return Err(response_error(response.status, value["error"]["code"].as_str())); }
         let models = value["models"].as_array().ok_or("ChatGPT 返回了无法识别的模型列表。")?;

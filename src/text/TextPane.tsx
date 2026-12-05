@@ -285,6 +285,16 @@ export function TextPane({
   const hasStatusBar = tab.mode !== 'preview';
   const showUtf8Convert = !isReadonlyPreview && (tab.encoding !== 'UTF-8' || tab.bom);
   const showInsertImage = !isReadonlyPreview && tab.kind === 'markdown' && attachments;
+  const lineCount = useMemo(() => (tab.source ? tab.source.split('\n').length : 1), [tab.source]);
+  const currentModeLabel = markdownModes.find(([value]) => value === tab.mode)?.[1] ?? '编辑';
+  const dockTitle = tab.kind === 'markdown'
+    ? (isReadonlyPreview ? 'Markdown · 只读' : 'Markdown · 可编辑')
+    : (isReadonlyPreview ? '纯文本 · 只读' : '纯文本 · 可编辑');
+  const dockSummary = [
+    tab.kind === 'markdown' ? currentModeLabel : null,
+    `${tab.encoding}${tab.bom ? ' BOM' : ''}`,
+    `${lineCount} 行`,
+  ].filter(Boolean).join(' · ');
 
   return <div id={'document-pane-' + tab.id} className="document-pane text-pane" data-active={active}
     data-mode={tab.mode} role="tabpanel" aria-labelledby={'document-tab-' + tab.id} aria-hidden={!active} inert={!active}>
@@ -296,27 +306,32 @@ export function TextPane({
     </div>
     {hasStatusBar && <StatusBar text={tab} />}
     <FloatingActionDock
-      label={isReadonlyPreview ? '纯文本只读操作' : '更多文本操作'}
+      label={isReadonlyPreview ? '纯文本只读操作' : tab.kind === 'markdown' ? 'Markdown 文档操作' : '文本操作'}
       disabled={busy}
       footerOffset={hasStatusBar ? 26 : 0}
-      badge={isReadonlyPreview ? <span className="readonly-badge" role="status">纯文本 · 只读</span> : undefined}
+      badge={<div className="floating-dock-meta" role="status">
+        <strong>{dockTitle}</strong>
+        <span>{dockSummary}</span>
+      </div>}
     >
-      {!isReadonlyPreview && tab.kind === 'markdown' && <div className="floating-dock-modes" role="group" aria-label="Markdown 显示模式">
+      <button type="button" disabled={busy} onClick={openFind}>
+        <Search20Regular /><span>{isReadonlyPreview ? '查找' : '查找替换'}</span><kbd>Ctrl+F</kbd>
+      </button>
+      {!isReadonlyPreview && tab.kind === 'markdown' && <section aria-label="Markdown 显示模式">
         {markdownModes.map(([value, label, Icon]) =>
           <button type="button" key={value} disabled={busy} aria-label={label} title={label} aria-pressed={tab.mode === value}
             onClick={() => onMode(tab.id, value)}>
             <Icon /><span>{label}</span>
           </button>)}
-      </div>}
-      <button type="button" disabled={busy} onClick={openFind}>
-        <Search20Regular /><span>{isReadonlyPreview ? '查找' : '查找替换'}</span><kbd>Ctrl+F</kbd>
-      </button>
-      {isReadonlyPreview && onChangeEncoding && <button type="button" disabled={busy} onClick={onChangeEncoding}>
-        <span>更换编码</span><kbd>{tab.encoding}</kbd>
-      </button>}
-      {showInsertImage && <button type="button" disabled={busy} onClick={onImage}>
-        <ImageAdd20Regular /><span>插入图片</span>
-      </button>}
+      </section>}
+      {(showInsertImage || (isReadonlyPreview && onChangeEncoding)) && <section aria-label="文档操作">
+        {showInsertImage && <button type="button" disabled={busy} onClick={onImage}>
+          <ImageAdd20Regular /><span>插入图片</span>
+        </button>}
+        {isReadonlyPreview && onChangeEncoding && <button type="button" disabled={busy} onClick={onChangeEncoding}>
+          <span>更换编码</span><kbd>{tab.encoding}</kbd>
+        </button>}
+      </section>}
       <section aria-label="文本视图选项">
         <button type="button" disabled={busy} aria-pressed={tab.wrap} onClick={onWrap}>自动换行</button>
         {showUtf8Convert && <button type="button" disabled={busy} onClick={onUtf8}>转换为 UTF-8</button>}

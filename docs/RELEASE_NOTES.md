@@ -1,5 +1,15 @@
 # Release notes
 
+## PDFreader 2.3.0-rc03
+
+适用于 Windows 10/11 x64 的预发行版。
+
+- **统一 AI 服务与模型管理中心**：设置弹窗重构为 6 项导航，将原「翻译配置 / AI 兼容 API / ChatGPT 订阅」合并为「AI 服务与模型」主从式管理页；同一服务商（OpenAI 兼容中转站、OpenAI Responses、Anthropic 自定义地址、Ollama 本地模型、ChatGPT 订阅及小米 MiMo / 百炼 Qwen-MT / DeepL / Azure / Google Cloud / LibreTranslate 等专用翻译协议）一次配置即可同时供对话与翻译复用。支持拉取并勾选模型、手动添加自定义模型、按模型设置对话/翻译/推理能力标签与单模型连通性测试；对缺少路径前缀的中转站提供实时 `/v1` 补全建议，保留已保存密钥黑点占位与一次点击原子保存，并支持旧版配置及 Windows 凭据的无损自动迁移。
+- **Rust 原生 HTTP/SSE 传输层与协议引擎升级**：底层网络请求与流式解析全面迁移至 `reqwest`（Windows Schannel、系统代理、HTTP/2、自动解压、禁止重定向）与 `eventsource-stream`，兼容 UTF-8 BOM、分包事件流、无结束标记的网关冲刷及忽略流式参数的 JSON 回退；支持按服务配置系统提示词角色（`system` / `developer` / 合并入首条消息）与思考链参数；401/400/403/404 错误提示采用静态中文脱敏诊断，不向前端回显原始响应体与 API 密钥。
+- **对话与翻译交互精修**：对话面板与翻译面板升级为可搜索的扁平分组模型下拉选择器（支持键盘导航与直达服务管理），对话回复新增默认折叠的「思考过程」区域（复制与导出 Markdown 自动排除思考链），错误提示新增「检查服务配置」快捷入口；对话底部输入栏优化为单行紧凑布局（`+`、`/`、模型切换与发送/停止图标按钮同行显示，窄栏不换行），并统一 Markdown/TXT 浮动菜单风格。
+
+可在「设置 → 关于与更新」勾选「包括预发行版」，或从发布页下载安装包。安装包未签名，可用同页的 `SHA256SUMS.txt` 核对。[2.3.0-rc03 下载](https://github.com/MPomelo/PDFreader/releases/tag/v2.3.0-rc03)
+
 ## PDFreader 2.3.0-rc02
 
 适用于 Windows 10/11 x64 的预发行版。

@@ -26,7 +26,13 @@ pub struct SecretStore { session: Mutex<HashMap<String, Secret>> }
 #[serde(rename_all = "camelCase")]
 pub struct SecretStatus { pub mode: &'static str, pub available: bool }
 fn wide(value: &str) -> Vec<u16> { value.encode_utf16().chain(Some(0)).collect() }
-fn target(binding: &str) -> Vec<u16> { wide(&format!("PDFreader/v1/{binding}")) }
+fn target(binding: &str) -> Vec<u16> {
+    if binding.starts_with("v2/") {
+        wide(&format!("PDFreader/{binding}"))
+    } else {
+        wide(&format!("PDFreader/v1/{binding}"))
+    }
+}
 
 fn read_credential(binding: &str) -> Result<Option<Secret>, String> {
     let mut credential = std::ptr::null_mut();
@@ -59,10 +65,14 @@ fn write_credential(binding: &str, secret: &Secret) -> Result<(), String> {
 }
 impl SecretStore {
     pub fn get(&self, binding: &str) -> Result<Secret, String> {
+        self.try_read(binding)?.ok_or_else(|| "请先在 API 设置中保存此地址对应的密钥。".into())
+    }
+    /// 读取指定绑定的密钥；若不存在返回 `Ok(None)`（用于迁移与原子状态检查）。
+    pub fn try_read(&self, binding: &str) -> Result<Option<Secret>, String> {
         if let Some(value) = self.session.lock().map_err(|_| "密钥状态不可用")?.get(binding) {
-            return Ok(Secret(value.0.clone()));
+            return Ok(Some(Secret(value.0.clone())));
         }
-        read_credential(binding)?.ok_or_else(|| "请先在 API 设置中保存此地址对应的密钥。".into())
+        read_credential(binding)
     }
     pub fn status(&self, binding: &str) -> SecretStatus {
         if self.session.lock().is_ok_and(|map| map.contains_key(binding)) { return SecretStatus { mode: "session", available: true }; }

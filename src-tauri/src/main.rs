@@ -14,7 +14,9 @@ mod image_viewer;
 mod sheet;
 mod word;
 mod secrets;
-mod http;
+mod ai_http;
+mod ai_protocol;
+mod ai_registry;
 mod openai_compat;
 mod sse;
 mod translation;
@@ -288,6 +290,7 @@ fn main() {
         .manage(text_drafts::DraftState::default())
         .manage(ocr::OcrState::default())
         .manage(translation::ApiState::default())
+        .manage(ai_registry::AiRegistryState::default())
         .manage(local::LocalState::default())
         .manage(chat_history::TemporarySources::default())
         .manage(chatgpt::ChatGptState::default())
@@ -328,7 +331,10 @@ fn main() {
             chat_history::chat_history_preferences, chat_history::chat_history_save_preferences, chat_history::chat_history_read,
             chat_history::chat_history_list, chat_history::chat_history_save, chat_history::chat_history_delete, chat_history::chat_history_release_sources,
             chat_api::chat_api_profiles, chat_api::chat_api_save_profile, chat_api::chat_api_delete_profile,
-            chat_api::chat_api_secret_status, chat_api::chat_api_secret_save, chat_api::chat_api_secret_delete, chat_api::chat_api_models,
+            chat_api::chat_api_secret_status, chat_api::chat_api_secret_save, chat_api::chat_api_secret_delete, chat_api::chat_api_models, chat_api::chat_api_test,
+            ai_registry::ai_config_load, ai_registry::ai_provider_save, ai_registry::ai_provider_delete,
+            ai_registry::ai_provider_secret_status, ai_registry::ai_provider_secret_delete,
+            ai_registry::ai_provider_models, ai_registry::ai_provider_test, ai_registry::ai_set_defaults,
             chatgpt::chatgpt_status, chatgpt::chatgpt_sign_in, chatgpt::chatgpt_cancel_sign_in, chatgpt::chatgpt_select_account,
             chatgpt::chatgpt_sign_out, chatgpt::chatgpt_models, chatgpt::chatgpt_open_usage,
             update::update_status, update::update_check, update::update_download, update::update_cancel_download, update::update_install

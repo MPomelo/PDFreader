@@ -1,4 +1,4 @@
-use crate::{http, secrets::Secret};
+use crate::{ai_http, secrets::Secret};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -242,7 +242,7 @@ pub fn plan_allowed(scope: &str) -> bool {
 
 #[derive(PartialEq)]
 pub enum TokenError { Expired, Unavailable }
-fn parse_token(response: http::Response) -> Result<TokenResponse, TokenError> {
+fn parse_token(response: ai_http::Response) -> Result<TokenResponse, TokenError> {
     if response.status != 200 {
         let error: serde_json::Value = serde_json::from_slice(&response.body).unwrap_or_default();
         return Err(if matches!(error["error"].as_str(), Some("invalid_grant" | "invalid_refresh_token" |
@@ -259,9 +259,9 @@ fn parse_token(response: http::Response) -> Result<TokenResponse, TokenError> {
     Ok(token)
 }
 
-fn post_form(endpoint: &str, parameters: &[(&str, &str)], cancel: &AtomicBool) -> Result<http::Response, String> {
+fn post_form(endpoint: &str, parameters: &[(&str, &str)], cancel: &AtomicBool) -> Result<ai_http::Response, String> {
     let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(parameters.iter().copied()).finish();
-    http::request_form(&Url::parse(endpoint).unwrap(), form.into_bytes(), cancel, Duration::from_secs(15))
+    ai_http::request_form(&Url::parse(endpoint).unwrap(), form.into_bytes(), cancel, Duration::from_secs(15))
 }
 
 pub fn refresh(client: &str, token: &str, cancel: &AtomicBool) -> Result<TokenResponse, TokenError> {
@@ -310,7 +310,7 @@ fn verify_identity(token: &str, client: &str, nonce: &str, cancel: &AtomicBool) 
     let (header, claims) = signed.split_once('.').ok_or(invalid)?;
     let header: Header = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).map_err(|_| invalid)?).map_err(|_| invalid)?;
     if header.alg != "RS256" || header.kid.is_empty() { return Err(invalid.into()); }
-    let response = http::request(&Url::parse(JWKS).unwrap(), "none", None, None, cancel, Duration::from_secs(15))?;
+    let response = ai_http::request(&Url::parse(JWKS).unwrap(), "none", None, None, cancel, Duration::from_secs(15))?;
     if response.status != 200 { return Err(invalid.into()); }
     let keys: Keys = serde_json::from_slice(&response.body).map_err(|_| invalid)?;
     let key = keys.keys.into_iter().find(|key| key.kid == header.kid && key.kty == "RSA" &&

@@ -7,8 +7,9 @@ export type Material = { id: string; documentId: string; name: string; text: str
 export type ChatContextUsage = { sent: number; omittedForSize: number; omittedForRoute: number; sharedAcrossRoutes: number };
 export type Turn = {
   id: string; prompt: string; materials: Material[]; provider: Provider; model: string;
-  text: string; state: 'streaming' | 'complete' | 'stopped' | 'failed';
+  text: string; reasoning?: string; state: 'streaming' | 'complete' | 'stopped' | 'failed';
   usage?: Record<string, number>; error?: string; instruction?: string; ollamaPort?: number; chatgptAccount?: string;
+  aiProviderId?: string;
   apiProfileId?: string; apiProfileRoute?: string; apiProfileName?: string;
   context?: ChatContextUsage;
 };
@@ -72,7 +73,10 @@ export function validateConversation(value: unknown): Conversation {
   const item = value as Conversation;
   const valid = item && text(item.id, 128) && text(item.updated, 50) && Array.isArray(item.turns) &&
       item.turns.every(turn => turn && text(turn.id, 128) && text(turn.prompt, 192000) &&
-      text(turn.text, 2 * 1024 * 1024) && text(turn.model, 256) && providers.includes(turn.provider) &&
+      text(turn.text, 2 * 1024 * 1024) &&
+      (turn.reasoning === undefined || text(turn.reasoning, 2 * 1024 * 1024)) &&
+      text(turn.model, 256) && providers.includes(turn.provider) &&
+      (turn.aiProviderId === undefined || text(turn.aiProviderId, 80)) &&
       (turn.instruction === undefined || text(turn.instruction, 4000)) &&
       (turn.ollamaPort === undefined || validOllamaPort(turn.ollamaPort)) &&
       (turn.chatgptAccount === undefined || text(turn.chatgptAccount, 256)) &&

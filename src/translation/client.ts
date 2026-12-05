@@ -94,7 +94,15 @@ export function fixedTestText(profile: Profile, kind: 'test' | 'math-test') {
   return profile.specialized?.protocol === 'qwen-mt' && profile.specialized.targetLanguage === 'en'
     ? bailian.englishTargetSample : 'The sky is blue.';
 }
-export type ApiRequest = { requestId: string; documentId: string; profileId: string; kind: ApiKind; text: string };
+export type ApiRequest = {
+  requestId: string;
+  documentId: string;
+  profileId: string;
+  aiProviderId?: string;
+  aiModelId?: string;
+  kind: ApiKind;
+  text: string;
+};
 export type ApiResult = { requestId: string; documentId: string; text: string; model: string; elapsedMs: number; usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null; models: string[]; reasoning?: string;
   outputFormat?: 'plain'; detectedLanguage?: string; billedCharacters?: number; languages?: TranslationLanguage[]; responseMode?: ResponseMode };
 export type DisplayResult = { response: ApiResult; original: string; originalRaw: string; page: number; test: boolean; domain?: string; language?: string; cached?: boolean; testKind?: 'test' | 'math-test'; service: string; outcome: 'complete' | 'streaming' | 'cancelled' | 'error' };

@@ -1,8 +1,8 @@
-use crate::{local, openai_compat, secrets::{Secret, SecretStatus}, translation::ApiState};
+use crate::{ai_http, local, openai_compat, secrets::{Secret, SecretStatus}, translation::ApiState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{fs, io::{ErrorKind, Read}, path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{fs, io::{ErrorKind, Read}, path::Path, sync::atomic::AtomicBool, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager, State};
 
 const MAX_PROFILES: usize = 20;
@@ -181,8 +181,8 @@ pub fn chat_api_secret_delete(app: AppHandle, state: State<ApiState>, id: String
     profiles(&app, |_, profiles| state.secrets.delete(&selected(&profiles, &id, &route)?.binding()))
 }
 
-pub fn check_status(status: u32) -> Result<(), String> {
-    openai_compat::check_http_status(status)
+pub fn check_response_for_auth(url: Option<&url::Url>, auth: Option<&str>, response: &ai_http::Response) -> Result<(), String> {
+    openai_compat::check_http_response_for_auth(url, auth, response)
 }
 
 pub fn usage(value: &Value) -> Value {
@@ -196,15 +196,83 @@ pub fn usage(value: &Value) -> Value {
 pub fn reply(body: &[u8]) -> Result<(String, String, Value), String> {
     let value: Value = serde_json::from_slice(body).map_err(|_| "API 返回了无法识别的回复格式。")?;
     let choice = value["choices"].get(0).ok_or("API 回复缺少正文。")?;
-    match choice["finish_reason"].as_str() {
-        Some("stop") => {}
-        Some("length") => return Err("API 回复被截断，请缩短上下文后重试。".into()),
-        Some("content_filter") => return Err("API 服务过滤了回复。".into()),
-        _ => return Err("API 回复未正常结束。".into()),
+    if let Some(reason) = choice["finish_reason"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
+        let lower = reason.to_ascii_lowercase();
+        if !openai_compat::is_normal_finish_reason(&lower) {
+            return Err(match lower.as_str() {
+                "length" | "max_tokens" => "API 回复被截断，请缩短上下文后重试。",
+                "content_filter" | "safety" | "recitation" => "API 服务过滤了回复。",
+                _ => "API 回复未正常结束。",
+            }.into());
+        }
     }
-    let text = choice["message"]["content"].as_str().filter(|text| !text.trim().is_empty()).ok_or("API 回复缺少正文。")?;
+    let text = openai_compat::extract_text_content(&choice["message"]["content"])
+        .map_err(|_| "API 返回了无法识别的正文格式。")?;
+    if text.trim().is_empty() { return Err("API 回复缺少正文。".into()); }
     let model = value["model"].as_str().filter(|name| name.len() <= 256).unwrap_or("");
-    Ok((text.into(), model.into(), usage(&value["usage"])))
+    Ok((text, model.into(), usage(&value["usage"])))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    model: String,
+    elapsed_ms: u128,
+    streaming: bool,
+}
+
+#[tauri::command]
+pub async fn chat_api_test(app: AppHandle, id: String, route: String, model: Option<String>) -> Result<TestResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
+        let (profile, secret) = connection(&app, &id, &route)?;
+        let requested_model = model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or(profile.model.trim())
+            .to_owned();
+        if requested_model.is_empty() || requested_model.len() > 256 {
+            return Err("请先填写有效的模型名称。".into());
+        }
+        let url = profile.endpoint("chat/completions")?;
+        let body = serde_json::to_vec(&json!({
+            "model": requested_model,
+            "messages": [{"role": "user", "content": "Reply with OK."}],
+            "stream": profile.streaming,
+        }))
+        .map_err(|_| "无法生成对话测试请求。")?;
+        let cancel = AtomicBool::new(false);
+        let timeout = Duration::from_secs(30);
+        let reply_model = if !profile.streaming {
+            let response = ai_http::request(&url, profile.auth(), secret.as_ref(), Some(body), &cancel, timeout)?;
+            check_response_for_auth(Some(&url), Some(profile.auth()), &response)?;
+            let (_, model, _) = reply(&response.body)?;
+            model
+        } else {
+            let mut parser = crate::sse::Completion::default();
+            let response = ai_http::request_sse(&url, profile.auth(), secret.as_ref(), Some(body), &cancel, timeout, &mut |event, data| {
+                parser.push_event(event, None, data)?;
+                Ok(parser.is_done())
+            })?;
+            check_response_for_auth(Some(&url), Some(profile.auth()), &response)?;
+            if response.is_json() && !response.body.is_empty() {
+                let (_, model, _) = reply(&response.body)?;
+                model
+            } else {
+                parser.finish_eof()?;
+                parser.confirm_chat()?;
+                parser.model
+            }
+        };
+        Ok(TestResult {
+            model: if reply_model.is_empty() { requested_model } else { reply_model },
+            elapsed_ms: started.elapsed().as_millis(),
+            streaming: profile.streaming,
+        })
+    })
+    .await
+    .map_err(|_| "对话测试任务意外结束。".to_string())?
 }
 
 #[tauri::command]

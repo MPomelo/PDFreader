@@ -1,4 +1,4 @@
-use crate::{http, openai_compat, secrets::Secret};
+use crate::{ai_http, openai_compat, secrets::Secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashSet, sync::{OnceLock, atomic::AtomicBool}, time::Duration};
@@ -45,6 +45,10 @@ pub fn bailian_requires_stream(url: &Url, model: &str) -> bool {
 pub fn recognizes_qwen_mt_model(model: &str) -> bool {
     let model = model.trim();
     model.eq_ignore_ascii_case("qwen-mt") || bailian_catalog().models.iter().any(|name| name.eq_ignore_ascii_case(model))
+}
+
+pub fn qwen_mt_models() -> Vec<String> {
+    bailian_catalog().models.clone()
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,11 +273,11 @@ pub struct Request {
 }
 
 impl Request {
-    pub fn send(self, secret: Option<&Secret>, cancel: &AtomicBool, timeout: Duration) -> Result<http::Response, String> {
+    pub fn send(self, secret: Option<&Secret>, cancel: &AtomicBool, timeout: Duration) -> Result<ai_http::Response, String> {
         if self.auth == "azure-key" {
-            http::request_azure(&self.url, secret, self.region.as_deref(), self.body, cancel, timeout)
+            ai_http::request_azure(&self.url, secret, self.region.as_deref(), self.body, cancel, timeout)
         } else {
-            http::request(&self.url, self.auth, secret, self.body, cancel, timeout)
+            ai_http::request(&self.url, self.auth, secret, self.body, cancel, timeout)
         }
     }
 }
@@ -281,7 +285,7 @@ impl Request {
 #[derive(Serialize)]
 pub struct Language { pub code: String, pub name: String, pub targets: Vec<String> }
 
-pub fn languages(response: http::Response) -> Result<Vec<Language>, String> {
+pub fn languages(response: ai_http::Response) -> Result<Vec<Language>, String> {
     check_status(Protocol::Libretranslate, &response)?;
     let items: Vec<Value> = serde_json::from_slice(&response.body).map_err(|_| "无法读取 LibreTranslate 语言列表。")?;
     let mut seen = HashSet::new();
@@ -296,7 +300,7 @@ pub fn languages(response: http::Response) -> Result<Vec<Language>, String> {
     Ok(languages)
 }
 
-pub fn check_status(protocol: Protocol, response: &http::Response) -> Result<(), String> {
+pub fn check_status(protocol: Protocol, response: &ai_http::Response) -> Result<(), String> {
     match (protocol, response.status) {
         (Protocol::GoogleCloud, 403) if serde_json::from_slice::<Value>(&response.body).is_ok_and(|value|
             value["error"]["errors"].as_array().is_some_and(|errors| errors.iter().any(|error|
@@ -311,7 +315,7 @@ pub fn check_status(protocol: Protocol, response: &http::Response) -> Result<(),
     }
 }
 
-pub fn machine_response(protocol: Protocol, response: http::Response) -> Result<(String, Option<String>, Option<u64>), String> {
+pub fn machine_response(protocol: Protocol, response: ai_http::Response) -> Result<(String, Option<String>, Option<u64>), String> {
     check_status(protocol, &response)?;
     let value: Value = serde_json::from_slice(&response.body).map_err(|_| "服务没有返回有效的翻译数据。")?;
     let (text, detected, billed) = match protocol {
@@ -332,7 +336,7 @@ pub fn machine_response(protocol: Protocol, response: http::Response) -> Result<
     Ok((text.into(), detected, billed))
 }
 
-pub fn anthropic_response(response: http::Response) -> Result<(String, String, Option<Value>), String> {
+pub fn anthropic_response(response: ai_http::Response) -> Result<(String, String, Option<Value>), String> {
     check_status(Protocol::Anthropic, &response)?;
     let value: Value = serde_json::from_slice(&response.body).map_err(|_| "Anthropic 返回了无效的消息。")?;
     match value["stop_reason"].as_str() {
@@ -362,8 +366,8 @@ mod tests {
         Settings { protocol, source_language: "en".into(), target_language: "zh-Hant".into(), region: String::new() }
     }
 
-    fn response(status: u32, body: Value) -> http::Response {
-        http::Response { status, body: serde_json::to_vec(&body).unwrap() }
+    fn response(status: u32, body: Value) -> ai_http::Response {
+        ai_http::Response { status, body: serde_json::to_vec(&body).unwrap(), content_type: "application/json".into(), location: None, www_authenticate: None }
     }
 
     #[test]

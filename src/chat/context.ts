@@ -6,9 +6,13 @@ const messageLimit = 161;
 export const materialLimit = 32000;
 const encoder = new TextEncoder();
 type Message = { role: 'user' | 'assistant'; text: string };
-type Route = Pick<Turn, 'provider' | 'apiProfileId' | 'apiProfileRoute' | 'chatgptAccount' | 'ollamaPort'>;
+type Route = Pick<Turn, 'provider' | 'aiProviderId' | 'apiProfileId' | 'apiProfileRoute' | 'chatgptAccount' | 'ollamaPort'>;
 
 export function routeKey(route: Route) {
+  if (route.aiProviderId) {
+    if (route.provider === 'chatgpt') return JSON.stringify(['chatgpt', route.chatgptAccount]);
+    return JSON.stringify(['ai', route.aiProviderId]);
+  }
   switch (route.provider) {
     case 'compatible': return JSON.stringify([route.provider, route.apiProfileId, route.apiProfileRoute]);
     case 'chatgpt': return JSON.stringify([route.provider, route.chatgptAccount]);

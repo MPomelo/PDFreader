@@ -1,17 +1,16 @@
 .chat-pane { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; color: var(--text); background: var(--panel); font-size: var(--ui-font-size); container-type: inline-size; }
 .chat-pane button { min-height: 28px; padding: 4px 7px; gap: 4px; font-size: inherit; }
 .chat-pane button svg { width: 16px; height: 16px; }
-.chat-composer-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.chat-composer-actions { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
 .chat-header { gap: 4px; }
 .chat-pane .chat-header button { block-size: var(--tool-button-height); min-height: 0; padding: 2px 5px; white-space: nowrap; }
 .chat-header label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--muted); }
 .chat-header-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 @container (max-width: 400px) { .chat-header-actions button span { display: none; } }
 @container (max-width: 240px) { .chat-header > button span { display: none; } }
-.chat-pane .chat-send { margin-inline-start: auto; min-width: 5.8em; }
+.chat-pane .chat-composer-icon { flex: 0 0 auto; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.chat-pane .chat-send { flex: 0 0 auto; margin-inline-start: auto; width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 7px; }
 .chat-turn-actions .chat-copy { min-width: 7.2em; }
-.chat-add-material { white-space: nowrap; }
-@container (max-width: 299px) { .chat-add-material span { display: none; } }
 .chat-messages { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
 .chat-empty { color: var(--muted); margin: 4px 0; }
 .chat-turn + .chat-turn { margin-top: 16px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
@@ -25,9 +24,13 @@
 .chat-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--selected); }
 .chat-form > textarea { display: block; outline: none; padding: 5px 4px; color: inherit; background: transparent; border: 0; min-height: 42px; max-height: 20vh; width: 100%; resize: vertical; }
 .chat-composer-actions > button:not(.primary)[aria-expanded=true] { background: var(--selected); color: var(--accent); }
-.chat-composer-actions .chat-model-select { min-width: 0; max-width: 72%; }
+.chat-composer-actions .chat-model-select { flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; }
 .chat-model-select span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-model-select svg { flex: none; }
 .chat-picker { position: absolute; inset-inline: 0; bottom: calc(100% + 5px); z-index: 2; display: flex; flex-direction: column; align-items: stretch; padding: 5px; max-height: min(216px, 28vh); overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); box-shadow: var(--shadow-md); }
+.chat-picker.chat-picker-model { padding: 0; max-height: none; overflow: visible; border-radius: 8px; }
+.chat-reasoning { margin: 6px 0 8px; padding: 6px 9px; border-radius: 7px; border: 1px solid var(--border-subtle, var(--border)); background: var(--surface); font-size: calc(var(--ui-font-size) - 1px); color: var(--muted); }
+.chat-reasoning-text { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; max-height: 240px; overflow-y: auto; }
 .chat-picker button { flex: none; justify-content: flex-start; overflow-wrap: anywhere; text-align: start; }
 .chat-picker .field { margin: 3px 5px; }
 .chat-picker .field input, .chat-picker .field select { padding: 4px; }

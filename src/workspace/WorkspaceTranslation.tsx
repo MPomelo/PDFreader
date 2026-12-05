@@ -9,7 +9,7 @@ export function WorkspaceTranslation({ sourceId, configuredSource, pdfs, visible
   sourceId: string; pdfs: PdfTab[]; visible: boolean; focusedPdf: string; automatic: boolean;
   configuredSource?: string; sourceControl?: ReactNode;
   signal?: { pdf: string; count: number; excerpt?: TranslationExcerpt }; showMetadata: boolean; showOriginal: boolean;
-  onSettings: () => void; disabled: boolean; onLocate: (id: string, page: number) => void; onNotes: () => void;
+  onSettings: (providerId?: string) => void; disabled: boolean; onLocate: (id: string, page: number) => void; onNotes: () => void;
   onOcr?: (id: string) => void;
 }) {
   // 按文档 ID 在内存 Map 中缓存上次译文与选区快照，避免挂载多个隐藏译文实例
