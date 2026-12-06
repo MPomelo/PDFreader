@@ -5,7 +5,7 @@ import { Dismiss16Regular, Dismiss20Regular, DocumentAdd20Regular, FolderOpen20R
 import { ReaderAdapter, type ReaderEvent, type ReaderState, type ReaderAction, type AnnotationWorkspace, type AnnotationDraft, type AnnotationAction } from './reader/ReaderAdapter';
 import { DocumentPane } from './reader/DocumentPane';
 import { useDocumentLifecycle } from './reader/useDocumentLifecycle';
-import { LibraryPanel, type LibraryView } from './local/LibraryPanel';
+import type { LibraryView } from './local/LibraryPanel';
 import { repository } from './local/repository';
 import { ResizeHandle } from './ui/ResizeHandle';
 import { DEFAULT_FOLDER_WIDTH, MIN_FOLDER_WIDTH, panelLayout } from './ui/panel-widths';
@@ -14,25 +14,28 @@ import { DocumentToolbar } from './ui/DocumentToolbar';
 import { TextBoxToolbar } from './ui/TextBoxToolbar';
 import { InkToolbar } from './ui/InkToolbar';
 import { displayPath } from './ui/display-path';
-import { AnnotationPanel } from './ui/AnnotationPanel';
 import { TitleBar } from './ui/TitleBar';
 import { LayoutMenu, WorkspaceRail, type LayoutPreset, type NavigationView } from './ui/WorkspaceRail';
-import { FolderPanel } from './explorer/FolderPanel';
 import { parseExplorerError, readWorkspaceTextPreview } from './explorer/ipc';
 import { useFolderExplorer, type PlainTextPreviewOutcome, type PlainTextPreviewRequest } from './explorer/useFolderExplorer';
-import { PageThumbnails } from './reader/PageThumbnails';
 import type { TranslationConflict } from './ui/ConfirmDialogs';
 import { useGlobalShortcuts } from './ui/useGlobalShortcuts';
 import { dismissToolbarMenus } from './ui/CommandMenu';
 import type { TextEditor } from './text/TextPane';
 // Loaded eagerly at TextPane's former import position to keep the stylesheet order.
 import './text/text.css';
-import { ImagePane } from './image/ImagePane';
 import type { LightboxImage } from './image/ImageLightbox';
 import type { WordDocumentHandle } from './word/word';
 
 const SheetPane = lazy(() => import('./sheet/SheetPane'));
 const WordPane = lazy(() => import('./word/WordPane'));
+const ImagePane = lazy(() => import('./image/ImagePane').then(m => ({ default: m.ImagePane })));
+const FolderPanel = lazy(() => import('./explorer/FolderPanel').then(m => ({ default: m.FolderPanel })));
+const LibraryPanel = lazy(() => import('./local/LibraryPanel').then(m => ({ default: m.LibraryPanel })));
+const AnnotationPanel = lazy(() => import('./ui/AnnotationPanel').then(m => ({ default: m.AnnotationPanel })));
+const PageThumbnails = lazy(() => import('./reader/PageThumbnails').then(m => ({ default: m.PageThumbnails })));
+const WorkspaceTranslation = lazy(() => import('./workspace/WorkspaceTranslation').then(m => ({ default: m.WorkspaceTranslation })));
+const ChatPane = lazy(() => import('./chat/ChatPane').then(m => ({ default: m.ChatPane })));
 import { cursorStore } from './text/cursor-store';
 import { acceptDocuments, newTextTab, type TextKind, type TextTab } from './text/document';
 import { isImage } from './text/attachments';
@@ -40,7 +43,6 @@ import { WorkspaceSeparator, WorkspaceTabs, type HeaderTab } from './workspace/W
 import { columns, columnOf, DEFAULT_RIGHT_SHARE, SPLITTER_TRACK_SIZE, type Column } from './workspace/layout';
 import { WorkspaceHeader } from './workspace/WorkspaceHeader';
 import { TranslationSource } from './workspace/TranslationSource';
-import { WorkspaceTranslation } from './workspace/WorkspaceTranslation';
 import type { TranslationExcerpt } from './translation/TranslationView';
 import { isTabDirty, useWorkspaceStore } from './workspace/useWorkspaceStore';
 import { EMPTY_HISTORY, type DocumentCommandHandle, type HistoryState } from './workspace/document-commands';
@@ -48,7 +50,7 @@ import { isImageTab, isPdfTab, isReadonlyTextPreviewTab, isSheetTab, isTextTab, 
 import { useAppearanceAndLayout } from './workspace/useAppearanceAndLayout';
 import { useMarkdownImages } from './workspace/useMarkdownImages';
 import { WorkspaceModals, type OcrModalState } from './workspace/WorkspaceModals';
-import { ChatPane, type Material, type StopChat } from './chat/ChatPane';
+import type { Material, StopChat } from './chat/ChatPane';
 import { chatHistory } from './chat/history';
 import { sourceFor } from './chat/source-location';
 import { useMaterialLocation } from './chat/useMaterialLocation';
@@ -61,10 +63,6 @@ import './ui/annotations.css';
 // CodeMirror loads with the first text tab instead of at startup.
 const TextPane = lazy(() => import('./text/TextPane').then(module => ({ default: module.TextPane })));
 const splitterMoving = () => document.documentElement.classList.contains('resizing-panels');
-const scrollbarScript = document.createElement('script');
-scrollbarScript.type = 'module';
-scrollbarScript.src = '/overlay-scrollbars.mjs';
-document.head.append(scrollbarScript);
 
 function App() {
   const [translationSignals, setTranslationSignals] = useState<Record<string, { pdf: string; count: number; excerpt?: TranslationExcerpt }>>({});
@@ -959,34 +957,38 @@ function App() {
       {shownFolder && <div id="folder-panel" className={'panel-shell folder-shell' + (folderDrawer ? ' folder-drawer' : '')} style={{ width: folderWidth }}>
         {!folderDrawer && <ResizeHandle side="left" width={folderWidth} min={MIN_FOLDER_WIDTH} max={folderMax} defaultWidth={DEFAULT_FOLDER_WIDTH}
           label="调整文件夹面板宽度" controlsId="folder-panel" onResize={handleResizeFolder} disabled={workspaceBusy} />}
-        <FolderPanel
-          explorer={explorer}
-          activeDocument={activeDiskDocument}
-          busy={workspaceBusy}
-          savedScrollTop={folderScrollTop.current}
-          onScrollChange={top => { folderScrollTop.current = top; }}
-          onOpenCurrentFolder={openCurrentFolderFromMenu}
-          onCloseFolder={() => { void explorer.closeFolder(); hideFolderPanel(); }}
-          onClosePanel={hideFolderPanel}
-        />
+        <Suspense fallback={null}>
+          <FolderPanel
+            explorer={explorer}
+            activeDocument={activeDiskDocument}
+            busy={workspaceBusy}
+            savedScrollTop={folderScrollTop.current}
+            onScrollChange={top => { folderScrollTop.current = top; }}
+            onOpenCurrentFolder={openCurrentFolderFromMenu}
+            onCloseFolder={() => { void explorer.closeFolder(); hideFolderPanel(); }}
+            onClosePanel={hideFolderPanel}
+          />
+        </Suspense>
       </div>}
       {shownLeft && <div id="left-panel" className={'panel-shell navigation-shell' + (leftDrawer ? ' navigation-drawer' : '')} style={{ width: widths.left }}>
         {!leftDrawer && <ResizeHandle side="left" width={widths.left} max={widths.leftMax} onResize={handleResizeNavigation} disabled={workspaceBusy} />}
-        {navigationReader && annotationTab === navigationTabId
-          ? <AnnotationPanel key={navigationTabId} workspace={annotations[navigationTabId]} draftValue={draftValues.current.get(navigationTabId)?.value || ''}
-            busy={workspaceBusy} onClose={hideNavigation} onBack={() => {
-              setAnnotationTab(''); setLibraryView('outline');
-              requestAnimationFrame(() => document.querySelector<HTMLElement>('.library-views [aria-selected="true"]')?.focus());
-            }} onHistory={value => { void action(value, navigationTabId); }}
-            onDraftValue={value => updateDraft(navigationTabId, value)}
-            onNote={async (draftId, value) => { try { await finishNote(navigationTabId, draftId, value); } catch (error) { setError(String(error)); } }}
-            onAction={(value, item, width) => annotationAction(navigationTabId, value, item, width)} />
-          : <LibraryPanel view={libraryView} onView={view => showNavigation(view)} snapshot={library} reader={navigationReader}
-            showNavigationChoices={narrow} onClose={hideNavigation}
-            thumbnails={<PageThumbnails reader={navigationReader} adapter={panes.current.get(navigationTabId)}
-              annotations={annotations[navigationTabId]} onSelect={page => { void position(navigationTabId, page); }} />}
-            onNavigate={index => panes.current.get(navigationTabId)?.navigate(index)}
-            onNote={note => { void locateNote(note); }} onError={setError} />}
+        <Suspense fallback={null}>
+          {navigationReader && annotationTab === navigationTabId
+            ? <AnnotationPanel key={navigationTabId} workspace={annotations[navigationTabId]} draftValue={draftValues.current.get(navigationTabId)?.value || ''}
+              busy={workspaceBusy} onClose={hideNavigation} onBack={() => {
+                setAnnotationTab(''); setLibraryView('outline');
+                requestAnimationFrame(() => document.querySelector<HTMLElement>('.library-views [aria-selected="true"]')?.focus());
+              }} onHistory={value => { void action(value, navigationTabId); }}
+              onDraftValue={value => updateDraft(navigationTabId, value)}
+              onNote={async (draftId, value) => { try { await finishNote(navigationTabId, draftId, value); } catch (error) { setError(String(error)); } }}
+              onAction={(value, item, width) => annotationAction(navigationTabId, value, item, width)} />
+            : <LibraryPanel view={libraryView} onView={view => showNavigation(view)} snapshot={library} reader={navigationReader}
+              showNavigationChoices={narrow} onClose={hideNavigation}
+              thumbnails={<PageThumbnails reader={navigationReader} adapter={panes.current.get(navigationTabId)}
+                annotations={annotations[navigationTabId]} onSelect={page => { void position(navigationTabId, page); }} />}
+              onNavigate={index => panes.current.get(navigationTabId)?.navigate(index)}
+              onNote={note => { void locateNote(note); }} onError={setError} />}
+        </Suspense>
       </div>}
       <section className="reader workspace-grid" data-split-lower={verticalSplit && !readingColumn} data-multi={visibleColumns.length > 1}
         data-right-drawer={rightDrawer} aria-label="文档内容" style={displayedGrid}>
@@ -1074,11 +1076,13 @@ function App() {
                     onCopy={setNotice} onError={setError} />
                 </Suspense>
                 : isImageTab(tab)
-                  ? <ImagePane tab={tab} active={visible} busy={!!operation} registerCommand={registerCommand}
-                    onDimensions={(id, width, height) => updateTabs(items => items.map(item =>
-                      item.id === id && isImageTab(item) ? { ...item, width, height } : item))}
-                    onOcr={isTauri() ? target => setOcr({ kind: 'image', tabId: tab.id, target }) : undefined}
-                    onCopy={setNotice} onError={setError} onClose={() => { void closeTab(tab.id); }} />
+                  ? <Suspense fallback={null}>
+                    <ImagePane tab={tab} active={visible} busy={!!operation} registerCommand={registerCommand}
+                      onDimensions={(id, width, height) => updateTabs(items => items.map(item =>
+                        item.id === id && isImageTab(item) ? { ...item, width, height } : item))}
+                      onOcr={isTauri() ? target => setOcr({ kind: 'image', tabId: tab.id, target }) : undefined}
+                      onCopy={setNotice} onError={setError} onClose={() => { void closeTab(tab.id); }} />
+                  </Suspense>
                   : isSheetTab(tab)
                     ? <Suspense fallback={<div id={'document-pane-' + tab.id} className="document-pane" data-active={visible}><div className="loading" role="status">正在加载表格视图…</div></div>}>
                       <SheetPane tab={tab} active={visible} busy={!!operation} scrollbarMode={preferences.scrollbarMode}
@@ -1104,25 +1108,27 @@ function App() {
             onPointerDownCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}
             onFocusCapture={() => { if (column && workspaceRef.current.focus !== column) focusColumn(column); }}>
             <div id={'document-pane-' + tab.id} role="tabpanel" aria-labelledby={'document-tab-' + tab.id} className="workspace-feature">
-              {tab.kind === 'translation'
-                ? <WorkspaceTranslation sourceId={resolveTranslationSource(tab.source)} configuredSource={tab.source}
-                  pdfs={pdfs} visible={visible} focusedPdf={active?.kind === 'pdf' ? active.id : ''} automatic={automatic}
-                  signal={translationSignals[tab.id]} showMetadata={preferences.showMetadata} showOriginal={preferences.showOriginal}
-                  sourceControl={sourceControl(tab.id, tab.source)} onLocate={locateTranslationSource}
-                  onNotes={() => showNavigation('notes')} onOcr={isTauri() ? openOcr : undefined}
-                  onSettings={providerId => openSettings('ai-providers', providerId)} disabled={!localReady || !!operation || settingsOpen} />
-                : tab.kind === 'chat'
-                  ? <ChatPane id={tab.id} visible={visible} incoming={chatMaterials[tab.id]} onReceive={() => setChatMaterials(previous => {
-                    const next = { ...previous }; delete next[tab.id]; return next;
-                  })} onTemporary={temporary => setTemporaryChat(tab.id, temporary)}
-                    documents={tabs.filter(item => isPdfTab(item) || (isTextTab(item) && !item.readonlyPreview) || isWordTab(item)).map(item => ({ id: item.id, name: item.name, kind: item.kind }))}
-                    getMaterial={makeMaterial} onLocate={locateMaterial} onOpenHistory={openConversation} onDeleteHistory={id => clearChatHistory([id])}
-                    onNew={() => addFeature('chat', column ?? workspaceRef.current.focus)}
-                    onSettings={providerId => openSettings('ai-providers', providerId)}
-                    clearRevision={chatRevisions[tab.id] ?? 0} stopRegistration={(id, stop) => {
-                      if (stop) chatStops.current.set(id, stop); else chatStops.current.delete(id);
-                    }} />
-                  : <div className="document-error" role="alert"><h2>文档无法恢复</h2><p>{missing[tab.id]}</p><button onClick={() => { void relocateWorkspace(tab); }}>重新定位</button></div>}
+              <Suspense fallback={null}>
+                {tab.kind === 'translation'
+                  ? <WorkspaceTranslation sourceId={resolveTranslationSource(tab.source)} configuredSource={tab.source}
+                    pdfs={pdfs} visible={visible} focusedPdf={active?.kind === 'pdf' ? active.id : ''} automatic={automatic}
+                    signal={translationSignals[tab.id]} showMetadata={preferences.showMetadata} showOriginal={preferences.showOriginal}
+                    sourceControl={sourceControl(tab.id, tab.source)} onLocate={locateTranslationSource}
+                    onNotes={() => showNavigation('notes')} onOcr={isTauri() ? openOcr : undefined}
+                    onSettings={providerId => openSettings('ai-providers', providerId)} disabled={!localReady || !!operation || settingsOpen} />
+                  : tab.kind === 'chat'
+                    ? <ChatPane id={tab.id} visible={visible} incoming={chatMaterials[tab.id]} onReceive={() => setChatMaterials(previous => {
+                      const next = { ...previous }; delete next[tab.id]; return next;
+                    })} onTemporary={temporary => setTemporaryChat(tab.id, temporary)}
+                      documents={tabs.filter(item => isPdfTab(item) || (isTextTab(item) && !item.readonlyPreview) || isWordTab(item)).map(item => ({ id: item.id, name: item.name, kind: item.kind }))}
+                      getMaterial={makeMaterial} onLocate={locateMaterial} onOpenHistory={openConversation} onDeleteHistory={id => clearChatHistory([id])}
+                      onNew={() => addFeature('chat', column ?? workspaceRef.current.focus)}
+                      onSettings={providerId => openSettings('ai-providers', providerId)}
+                      clearRevision={chatRevisions[tab.id] ?? 0} stopRegistration={(id, stop) => {
+                        if (stop) chatStops.current.set(id, stop); else chatStops.current.delete(id);
+                      }} />
+                    : <div className="document-error" role="alert"><h2>文档无法恢复</h2><p>{missing[tab.id]}</p><button onClick={() => { void relocateWorkspace(tab); }}>重新定位</button></div>}
+              </Suspense>
             </div>
           </div>;
         })}

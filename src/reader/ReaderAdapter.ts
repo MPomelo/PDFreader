@@ -49,6 +49,7 @@ export type NativePageLayout = {
 /** The only boundary between the shell and the fixed-version generic Viewer. */
 export class ReaderAdapter {
   private documentId = '';
+  private cachedOutline: ReaderState['outline'] = [];
   private ready: Promise<void>;
   private resolveReady!: () => void;
   private pending = new Map<string, Pending>();
@@ -77,6 +78,11 @@ export class ReaderAdapter {
       if (message.error) request.reject(new Error(message.error));
       else request.resolve(message.result);
     } else if (message.type === 'state' && message.state?.documentId === this.documentId) {
+      if (Array.isArray(message.state.outline)) {
+        this.cachedOutline = message.state.outline;
+      } else {
+        message.state.outline = this.cachedOutline;
+      }
       this.onEvent({ type: 'state', state: message.state });
     } else if (message.type === 'error') this.onEvent({ type: 'error', message: message.message });
     else if (message.type === 'export-requested') this.onEvent({ type: 'export-requested' });
@@ -105,6 +111,7 @@ export class ReaderAdapter {
   async open(bytes: Uint8Array, filename: string): Promise<ReaderState> {
     this.rejectPending('文档已切换');
     this.documentId = crypto.randomUUID();
+    this.cachedOutline = [];
     const id = this.documentId;
     try { return await this.request('open', { bytes, filename, nativeLayout: !!this.nativeLayout }, [bytes.buffer as ArrayBuffer]); }
     catch (error) { if (id === this.documentId) this.documentId = ''; throw error; }

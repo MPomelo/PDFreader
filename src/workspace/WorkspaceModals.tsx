@@ -1,29 +1,34 @@
+import { Suspense, lazy } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { ArrowUpload20Regular } from '@fluentui/react-icons';
-import { CitationDialog } from '../citation/CitationDialog';
-import { MaterialSourceDialog } from '../chat/MaterialSourceDialog';
 import type { Material } from '../chat/model';
 import { sourceFor } from '../chat/source-location';
 import type { ImageOcrTarget } from '../image/ImagePane';
-import { ImageLightbox, type LightboxImage } from '../image/ImageLightbox';
+import type { LightboxImage } from '../image/ImageLightbox';
 import type { ReaderPreferences } from '../local/repository';
 import type { PdfTab } from '../reader/DocumentPane';
 import type { LeaveChoice } from '../reader/leave-document';
-import { OcrDialog } from '../reader/OcrDialog';
-import { PdfRecoveryDialog } from '../reader/PdfRecoveryDialog';
 import type { PdfDraft } from '../reader/pdfDrafts';
 import type { ReaderAdapter } from '../reader/ReaderAdapter';
 import type { EncodingPromptState } from '../reader/useEncodingRetry';
-import { DraftRecoveryDialog } from '../text/DraftRecoveryDialog';
 import type { TextEncoding } from '../text/document';
 import type { DraftSummary, TextDraft } from '../text/drafts';
-import { EncodingDialog } from '../text/EncodingDialog';
 import type { TranslationExcerpt } from '../translation/TranslationView';
 import type { Accent, Density, Palette, ThemeMode } from '../ui/appearance';
-import { ConfirmDialogs, type TranslationConflict, type UnsavedPrompt } from '../ui/ConfirmDialogs';
-import { SettingsDialog, type SettingsSection } from '../ui/SettingsDialog';
+import type { TranslationConflict, UnsavedPrompt } from '../ui/ConfirmDialogs';
+import type { SettingsSection } from '../ui/SettingsDialog';
 import type { Workspace } from './layout';
 import type { DocumentTab } from './useWorkspaceStore';
+
+const SettingsDialog = lazy(() => import('../ui/SettingsDialog').then(m => ({ default: m.SettingsDialog })));
+const CitationDialog = lazy(() => import('../citation/CitationDialog').then(m => ({ default: m.CitationDialog })));
+const MaterialSourceDialog = lazy(() => import('../chat/MaterialSourceDialog').then(m => ({ default: m.MaterialSourceDialog })));
+const EncodingDialog = lazy(() => import('../text/EncodingDialog').then(m => ({ default: m.EncodingDialog })));
+const DraftRecoveryDialog = lazy(() => import('../text/DraftRecoveryDialog').then(m => ({ default: m.DraftRecoveryDialog })));
+const PdfRecoveryDialog = lazy(() => import('../reader/PdfRecoveryDialog').then(m => ({ default: m.PdfRecoveryDialog })));
+const OcrDialog = lazy(() => import('../reader/OcrDialog').then(m => ({ default: m.OcrDialog })));
+const ImageLightbox = lazy(() => import('../image/ImageLightbox').then(m => ({ default: m.ImageLightbox })));
+const ConfirmDialogs = lazy(() => import('../ui/ConfirmDialogs').then(m => ({ default: m.ConfirmDialogs })));
 
 export type OcrModalState =
   | { kind: 'pdf'; tab: PdfTab; page: number; pane: ReaderAdapter }
@@ -145,32 +150,34 @@ export function WorkspaceModals({
   onAnswerLeave,
 }: Props) {
   return (
-    <>
-      <SettingsDialog
-        onClearChat={onClearChat}
-        onInstallUpdate={onInstallUpdate}
-        installUpdateDisabled={installUpdateDisabled}
-        open={settingsOpen}
-        initialSection={settingsSection}
-        initialProviderId={settingsProviderId}
-        onClose={onCloseSettings}
-        theme={theme}
-        onTheme={onTheme}
-        accent={accent}
-        onAccent={onAccent}
-        palette={palette}
-        onPalette={onPalette}
-        density={density}
-        onDensity={onDensity}
-        preferences={preferences}
-        onPreferences={onPreferences}
-        automatic={automatic}
-        onAutomatic={onAutomatic}
-        onRecoverDrafts={recoverableDrafts.length ? onOpenRecovery : undefined}
-        onRecoverPdfs={recoverablePdfs.length ? onOpenPdfRecovery : undefined}
-        onUpdateAvailable={onUpdateAvailable}
-        documentKey={activeDocumentKey}
-      />
+    <Suspense fallback={null}>
+      {settingsOpen && (
+        <SettingsDialog
+          onClearChat={onClearChat}
+          onInstallUpdate={onInstallUpdate}
+          installUpdateDisabled={installUpdateDisabled}
+          open={settingsOpen}
+          initialSection={settingsSection}
+          initialProviderId={settingsProviderId}
+          onClose={onCloseSettings}
+          theme={theme}
+          onTheme={onTheme}
+          accent={accent}
+          onAccent={onAccent}
+          palette={palette}
+          onPalette={onPalette}
+          density={density}
+          onDensity={onDensity}
+          preferences={preferences}
+          onPreferences={onPreferences}
+          automatic={automatic}
+          onAutomatic={onAutomatic}
+          onRecoverDrafts={recoverableDrafts.length ? onOpenRecovery : undefined}
+          onRecoverPdfs={recoverablePdfs.length ? onOpenPdfRecovery : undefined}
+          onUpdateAvailable={onUpdateAvailable}
+          documentKey={activeDocumentKey}
+        />
+      )}
       {citationTab && citationAdapter && (
         <CitationDialog
           key={citationTab.id}
@@ -249,20 +256,22 @@ export function WorkspaceModals({
           />
         )
       )}
-      <ImageLightbox image={lightboxImage} onClose={onCloseLightbox} />
-      <ConfirmDialogs
-        workspace={workspace}
-        translationConflict={translationConflict}
-        onAnswerTranslationConflict={onAnswerTranslationConflict}
-        prompt={prompt}
-        fallbackIsText={fallbackIsText}
-        onAnswerLeave={onAnswerLeave}
-      />
+      {lightboxImage && <ImageLightbox image={lightboxImage} onClose={onCloseLightbox} />}
+      {(translationConflict || prompt) && (
+        <ConfirmDialogs
+          workspace={workspace}
+          translationConflict={translationConflict}
+          onAnswerTranslationConflict={onAnswerTranslationConflict}
+          prompt={prompt}
+          fallbackIsText={fallbackIsText}
+          onAnswerLeave={onAnswerLeave}
+        />
+      )}
       {dragging && !isTauri() && (
         <div className="drop-target">
           <ArrowUpload20Regular />松开以在新标签打开文档或图片
         </div>
       )}
-    </>
+    </Suspense>
   );
 }

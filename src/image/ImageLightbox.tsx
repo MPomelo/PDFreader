@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRotateClockwise16Regular, Dismiss16Regular, ZoomIn16Regular, ZoomOut16Regular,
 } from '@fluentui/react-icons';
-import type { Rotation } from './useImageTransform';
+import { useImageTransform } from './useImageTransform';
 import './image.css';
 
 export interface LightboxImage {
@@ -11,24 +11,27 @@ export interface LightboxImage {
   title?: string;
 }
 
+const unitScale = () => 1;
+const allowZoomedDrag = (scale: number) => scale > 1.01;
+
 export function ImageLightbox({ image, onClose }: { image: LightboxImage | null; onClose: () => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const [rotation, setRotation] = useState<Rotation>(0);
-  const [dragging, setDragging] = useState(false);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
-  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
-  const stateRef = useRef({ zoom, offset });
-  stateRef.current = { zoom, offset };
+
+  const transform = useImageTransform({
+    minScale: 0.5,
+    maxScale: 8,
+    getFitScale: unitScale,
+    canDrag: allowZoomedDrag,
+    resetOffsetAtUnit: true,
+  });
+  const resetView = useCallback(() => transform.reset(), [transform.reset]);
 
   useEffect(() => {
     if (!image) return;
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setZoom(1);
-    setOffset({ x: 0, y: 0 });
-    setRotation(0);
+    resetView();
     setNatural(null);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -36,9 +39,7 @@ export function ImageLightbox({ image, onClose }: { image: LightboxImage | null;
         event.stopImmediatePropagation();
         onClose();
       } else if (event.key === '0' && !event.ctrlKey && !event.metaKey) {
-        setZoom(1);
-        setOffset({ x: 0, y: 0 });
-        setRotation(0);
+        resetView();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -47,75 +48,9 @@ export function ImageLightbox({ image, onClose }: { image: LightboxImage | null;
       window.removeEventListener('keydown', onKeyDown, true);
       if (previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true });
     };
-  }, [image?.src, onClose]);
+  }, [image?.src, onClose, resetView]);
 
   if (!image) return null;
-
-  const clampZoom = (value: number) => Math.max(0.5, Math.min(8, value));
-  const resetView = () => {
-    setZoom(1);
-    setOffset({ x: 0, y: 0 });
-    setRotation(0);
-  };
-
-  const applyZoom = (nextZoom: number, anchor?: { clientX: number; clientY: number; rect: DOMRect }) => {
-    const prev = stateRef.current.zoom;
-    const clamped = clampZoom(nextZoom);
-    setZoom(clamped);
-    if (Math.abs(clamped - 1) < 0.01) {
-      setOffset({ x: 0, y: 0 });
-      return;
-    }
-    if (anchor && prev > 0) {
-      const ratio = clamped / prev;
-      const cx = anchor.clientX - (anchor.rect.left + anchor.rect.width / 2);
-      const cy = anchor.clientY - (anchor.rect.top + anchor.rect.height / 2);
-      setOffset(previous => ({
-        x: cx - (cx - previous.x) * ratio,
-        y: cy - (cy - previous.y) * ratio,
-      }));
-    }
-  };
-
-  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
-    applyZoom(stateRef.current.zoom * factor, {
-      clientX: event.clientX,
-      clientY: event.clientY,
-      rect: event.currentTarget.getBoundingClientRect(),
-    });
-  };
-
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || stateRef.current.zoom <= 1.01) return;
-    if ((event.target as Element).closest('button')) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: stateRef.current.offset.x,
-      originY: stateRef.current.offset.y,
-    };
-    setDragging(true);
-  };
-
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const active = dragRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    setOffset({
-      x: active.originX + (event.clientX - active.startX),
-      y: active.originY + (event.clientY - active.startY),
-    });
-  };
-
-  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId !== event.pointerId) return;
-    dragRef.current = null;
-    setDragging(false);
-  };
 
   // 小图在弹窗中按自然比例适度放大（不超过 2 倍且严格贴合视口边界），避免周围留白
   const tightDimensions = (() => {
@@ -130,6 +65,7 @@ export function ImageLightbox({ image, onClose }: { image: LightboxImage | null;
     };
   })();
 
+  const { scale: zoom, offset, rotation, dragging } = transform;
   const isTransformed = Math.abs(zoom - 1) > 0.01 || rotation !== 0 || offset.x !== 0 || offset.y !== 0;
 
   return <div
@@ -145,15 +81,15 @@ export function ImageLightbox({ image, onClose }: { image: LightboxImage | null;
       className="image-lightbox-frame"
       data-zoomed={zoom > 1.01 ? 'true' : 'false'}
       data-dragging={dragging ? 'true' : 'false'}
-      onWheel={onWheel}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
+      onWheel={transform.onWheel}
+      onPointerDown={transform.onPointerDown}
+      onPointerMove={transform.onPointerMove}
+      onPointerUp={transform.onPointerUp}
+      onPointerCancel={transform.onPointerCancel}
       onDoubleClick={event => {
         if ((event.target as Element).closest('button')) return;
         if (isTransformed) resetView();
-        else applyZoom(2);
+        else transform.setZoom(2);
       }}
     >
       <img
@@ -184,10 +120,10 @@ export function ImageLightbox({ image, onClose }: { image: LightboxImage | null;
         <Dismiss16Regular />
       </button>
       <div className="image-lightbox-controls" role="group" aria-label="图片缩放控制">
-        <button type="button" aria-label="缩小" title="缩小" onClick={() => applyZoom(zoom / 1.25)}><ZoomOut16Regular /></button>
+        <button type="button" aria-label="缩小" title="缩小" onClick={transform.zoomOut}><ZoomOut16Regular /></button>
         <span>{Math.round(zoom * 100)}%</span>
-        <button type="button" aria-label="放大" title="放大" onClick={() => applyZoom(zoom * 1.25)}><ZoomIn16Regular /></button>
-        <button type="button" aria-label="向右旋转 90°" title="旋转 90°" onClick={() => setRotation(r => ((r + 90) % 360) as Rotation)}><ArrowRotateClockwise16Regular /></button>
+        <button type="button" aria-label="放大" title="放大" onClick={transform.zoomIn}><ZoomIn16Regular /></button>
+        <button type="button" aria-label="向右旋转 90°" title="旋转 90°" onClick={transform.rotateRight}><ArrowRotateClockwise16Regular /></button>
         {isTransformed && <button type="button" aria-label="还原" title="还原 (0)" onClick={resetView}>还原</button>}
       </div>
     </div>

@@ -1,7 +1,6 @@
 // PDFreader bridge for PDF.js 6.5.438. Upstream integration stays in this file.
 import { PDFViewerApplication as app, PDFViewerApplicationOptions as options } from './viewer.mjs';
 import { AnnotationEditorParamsType, AnnotationEditorType } from '../build/pdf.mjs';
-import '../../overlay-scrollbars.mjs';
 import { expandLigatures, normalizeSelectionText } from './selection-text.mjs';
 import { ExportState } from './export-state.mjs';
 import { hasCommentDraft, commitCommentDraft } from './comment-tools.mjs';
@@ -14,7 +13,7 @@ options.set('enableScripting', false);
 await app.initializedPromise;
 let documentId = '', activeDocument = null, selection = '', selectionRaw = '', selectionRects = [], selectionAnchor = '';
 let zoomSelection = null;
-let outline = [], destinations = [], pageHasText = null, ledger = new ExportState();
+let outline = [], outlineVersion = 0, sentOutlineVersion = -1, destinations = [], pageHasText = null, ledger = new ExportState();
 let queue = Promise.resolve(), scanSequence = 0, exporting = false;
 let pendingEdit = false;
 let hostToolbar = false, showSelectionToolbar = true, findResult = null;
@@ -142,23 +141,34 @@ async function runSelectionAction(action, selected = precise.current) {
   else addMarkup(action, 'pdfreader_selection_toolbar', selected);
 }
 const storageHash = () => activeDocument?.annotationStorage.serializable.hash || '';
-function state() {
+function state(includeOutline = true) {
   const editorMode = app.pdfViewer.annotationEditorMode;
   const annotationMode = editorMode === AnnotationEditorType.HIGHLIGHT ? 'highlight' :
     editorMode === AnnotationEditorType.FREETEXT ? 'text' : editorMode === AnnotationEditorType.INK ? 'ink' : null;
   const page = app.pdfViewer.currentPageNumber;
-  return { documentId, page: app.pdfViewer.currentPageNumber, pages: activeDocument.numPages,
-    selection, selectionRaw, selectionRects, selectionAnchor, pageHasText, outline, zoom: String(app.pdfViewer.currentScaleValue || 'auto'),
+  const payload = { documentId, page: app.pdfViewer.currentPageNumber, pages: activeDocument.numPages,
+    selection, selectionRaw, selectionRects, selectionAnchor, pageHasText, zoom: String(app.pdfViewer.currentScaleValue || 'auto'),
     zoomPercent: Math.round(app.pdfViewer.currentScale * 100),
     outlineIndex: outline.reduce((current, item) => item.page && item.page <= page && item.page >= (current?.page ?? 0) ? item : current, null)?.index,
     find: findResult, textBox: textBoxStyle(), annotationMode, highlightColor, inkStyle,
     cursor: app.pdfCursorTools?.activeTool === 1 ? 'hand' : 'select', scrollMode: app.pdfViewer.scrollMode, spreadMode: app.pdfViewer.spreadMode,
     annotationHistory: app.pdfViewer._layerProperties.annotationEditorUIManager?.pdfreaderHistory?.(),
     dirty: ledger.dirty || pendingEdit || hasCommentDraft(document), revision: ledger.revision };
+  if (includeOutline) payload.outline = outline;
+  return payload;
+}
+let publishQueued = false;
+function publishNow() {
+  publishQueued = false;
+  if (!activeDocument || activeDocument !== app.pdfDocument) return;
+  const includeOutline = sentOutlineVersion !== outlineVersion;
+  sentOutlineVersion = outlineVersion;
+  post({ type: 'state', state: state(includeOutline) });
 }
 function publish() {
-  if (!activeDocument || activeDocument !== app.pdfDocument) return;
-  post({ type: 'state', state: state() });
+  if (!activeDocument || activeDocument !== app.pdfDocument || publishQueued) return;
+  publishQueued = true;
+  queueMicrotask(publishNow);
 }
 function observe() {
   if (!activeDocument || activeDocument !== app.pdfDocument) return;
@@ -422,7 +432,7 @@ window.addEventListener('message', event => {
     firstPageRendered = false;
     nativeLayoutRequested = message.nativeLayout === true;
     activeDocument = null; selection = ''; selectionRaw = ''; selectionRects = []; selectionAnchor = ''; zoomSelection = null;
-    outline = []; destinations = []; pageHasText = null; findResult = null; citationMetadata = null; ++scanSequence;
+    outline = []; outlineVersion++; sentOutlineVersion = -1; destinations = []; pageHasText = null; findResult = null; citationMetadata = null; ++scanSequence;
     snapshots.clear(); ledger = new ExportState(); pendingEdit = false; annotations.reset();
   } else if (message.documentId !== documentId) return;
   if (message.type === 'cancel-page-raster') {
@@ -496,7 +506,7 @@ window.addEventListener('message', event => {
             flatten(item.items, level + 1);
           }
         }
-        flatten(entries); publish(); reply(state()); void readPageText();
+        flatten(entries); outlineVersion++; publishNow(); reply(state(true)); void readPageText();
         const pdf = activeDocument;
         const resolved = outline;
         void Promise.all(resolved.map(async item => {
@@ -507,7 +517,7 @@ window.addEventListener('message', event => {
             if (Number.isInteger(ref)) item.page = ref + 1;
             else if (ref && typeof ref === 'object') item.page = await pdf.getPageIndex(ref) + 1;
           } catch { /* Some outlines refer to external files. */ }
-        })).then(() => { if (activeDocument === pdf) publish(); });
+        })).then(() => { if (activeDocument === pdf) { outlineVersion++; publish(); } });
       } else if (message.type === 'outline') {
         const dest = destinations[message.index];
         if (dest) void app.pdfLinkService.goToDestination(dest);

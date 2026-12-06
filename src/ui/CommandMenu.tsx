@@ -101,28 +101,47 @@ export function CommandMenu({ label, title = label, trigger, children, className
       popup.dataset.positioned = '';
     }
 
+    let resize: ResizeObserver | null = null;
+    let listening = false;
+    function stopTracking() {
+      if (!listening) return;
+      listening = false;
+      resize?.disconnect();
+      resize = null;
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    }
+    function startTracking() {
+      if (listening) return;
+      listening = true;
+      resize = new ResizeObserver(place);
+      for (const element of [button, popup, column, grid]) if (element) resize.observe(element);
+      window.addEventListener('resize', place);
+      window.addEventListener('scroll', place, true);
+    }
+
     function toggle() {
       const shown = popup.matches(openPopover);
       setOpen(shown);
       if (shown) {
         place();
+        startTracking();
         if (focusOnOpen.current) menuButtons(popup).at(focusOnOpen.current === 'last' ? -1 : 0)?.focus();
       } else {
+        stopTracking();
         delete popup.dataset.positioned;
       }
       focusOnOpen.current = null;
     }
 
-    const resize = new ResizeObserver(place);
-    for (const element of [button, popup, column, grid]) if (element) resize.observe(element);
     popup.addEventListener('toggle', toggle);
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
+    if (popup.matches(openPopover)) {
+      place();
+      startTracking();
+    }
     return () => {
-      resize.disconnect();
+      stopTracking();
       popup.removeEventListener('toggle', toggle);
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
     };
   }, [withinColumn]);
 

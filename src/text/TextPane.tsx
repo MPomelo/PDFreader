@@ -36,6 +36,7 @@ export interface TextEditor {
   replaceDoc(text: string): void;
   atCoordinates(x: number, y: number): number | undefined;
   track(position: number): () => number;
+  flush(): void;
 }
 
 const phrases = EditorState.phrases.of({
@@ -146,6 +147,7 @@ export function TextPane({
   const isReadonlyPreview = !!tab.readonlyPreview;
   const isReadOnly = busy || isReadonlyPreview;
   const lastHistory = useRef<HistoryState>(EMPTY_HISTORY);
+  const [lineCount, setLineCount] = useState(() => (tab.source ? tab.source.split('\n').length : 1));
   const callbacks = useRef({ onEdit, onHistoryChange, onMode, onImages, onPreviewImage, busy, isReadOnly, isReadonlyPreview });
   callbacks.current = { onEdit, onHistoryChange, onMode, onImages, onPreviewImage, busy, isReadOnly, isReadonlyPreview };
   const deferredSource = useDeferredValue(tab.source);
@@ -163,6 +165,18 @@ export function TextPane({
 
   useEffect(() => {
     const tracked = new Set<{ position: number }>();
+    let editTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingPos: TextTab['position'] | null = null;
+    const flushDoc = (view: EditorView) => {
+      if (!editTimer) return;
+      clearTimeout(editTimer);
+      editTimer = null;
+      const head = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(head);
+      const pos = pendingPos ?? { line: line.number, column: head - line.from + 1 };
+      pendingPos = null;
+      callbacks.current.onEdit(tab.id, view.state.doc.toString(), pos);
+    };
     const emitHistory = (state: EditorState) => {
       const next: HistoryState = callbacks.current.isReadonlyPreview
         ? EMPTY_HISTORY
@@ -188,14 +202,24 @@ export function TextPane({
             spellcheck: 'false',
           }),
           EditorView.updateListener.of(update => {
-            if (update.docChanged) for (const marker of tracked) marker.position = update.changes.mapPos(marker.position, 1);
+            if (update.docChanged) {
+              for (const marker of tracked) marker.position = update.changes.mapPos(marker.position, 1);
+              setLineCount(update.state.doc.lines);
+            }
             if (update.docChanged || update.transactions.length > 0) emitHistory(update.state);
             if (!update.docChanged && !update.selectionSet) return;
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
-            callbacks.current.onEdit(tab.id, update.docChanged ? update.state.doc.toString() : undefined, {
-              line: line.number, column: head - line.from + 1,
-            });
+            const pos = { line: line.number, column: head - line.from + 1 };
+            if (!update.docChanged) {
+              callbacks.current.onEdit(tab.id, undefined, pos);
+              return;
+            }
+            // 先即时同步光标位置（不触发根渲染），防抖合并高频连续打字的整文拷贝
+            callbacks.current.onEdit(tab.id, undefined, pos);
+            pendingPos = pos;
+            if (editTimer) clearTimeout(editTimer);
+            editTimer = setTimeout(() => flushDoc(view), 140);
           }),
           ...(tab.kind === 'markdown' && supportsNativeAttachments() ? [EditorView.domEventHandlers({
             paste(event) {
@@ -215,6 +239,7 @@ export function TextPane({
       }),
     });
     controller.current = view;
+    setLineCount(view.state.doc.lines);
     callbacks.current.onHistoryChange(tab.id, EMPTY_HISTORY);
     register(tab.id, {
       selection() {
@@ -245,6 +270,7 @@ export function TextPane({
         if (changes.length) view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
       },
       replaceDoc(text) {
+        if (editTimer) { clearTimeout(editTimer); editTimer = null; pendingPos = null; }
         view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(false)) });
         view.dispatch({
           changes: { from: 0, to: view.state.doc.length, insert: text },
@@ -252,6 +278,8 @@ export function TextPane({
           annotations: Transaction.addToHistory.of(false),
         });
         view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(callbacks.current.isReadOnly)) });
+        if (editTimer) { clearTimeout(editTimer); editTimer = null; pendingPos = null; }
+        setLineCount(view.state.doc.lines);
       },
       atCoordinates(x, y) {
         const element = document.elementFromPoint(x, y);
@@ -262,8 +290,16 @@ export function TextPane({
         tracked.add(marker);
         return () => { tracked.delete(marker); return marker.position; };
       },
+      flush() {
+        flushDoc(view);
+      },
     });
-    return () => { register(tab.id, null); controller.current = null; view.destroy(); };
+    return () => {
+      flushDoc(view);
+      register(tab.id, null);
+      controller.current = null;
+      view.destroy();
+    };
   }, []);
 
   useEffect(() => {
@@ -285,7 +321,6 @@ export function TextPane({
   const hasStatusBar = tab.mode !== 'preview';
   const showUtf8Convert = !isReadonlyPreview && (tab.encoding !== 'UTF-8' || tab.bom);
   const showInsertImage = !isReadonlyPreview && tab.kind === 'markdown' && attachments;
-  const lineCount = useMemo(() => (tab.source ? tab.source.split('\n').length : 1), [tab.source]);
   const currentModeLabel = markdownModes.find(([value]) => value === tab.mode)?.[1] ?? '编辑';
   const dockTitle = tab.kind === 'markdown'
     ? (isReadonlyPreview ? 'Markdown · 只读' : 'Markdown · 可编辑')

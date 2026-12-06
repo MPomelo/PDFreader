@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useMemo, useRef, useState,
+  useCallback, useDeferredValue, useEffect, useMemo, useRef, useState,
   type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { ScrollbarMode } from '../local/repository';
@@ -78,7 +78,9 @@ export function SheetPane({
   tabRef.current = tab;
 
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 480 });
-  const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const [scrollWindow, setScrollWindow] = useState({ rowStart: 0, rowEnd: 30, colStart: 0, colEnd: 16 });
+  const [resizingCol, setResizingCol] = useState<{ col: number; width: number } | null>(null);
+  const scrollRef = useRef({ top: 0, left: 0 });
   const [selection, setSelection] = useState<{ anchor: CellCoord; focus: CellCoord }>({
     anchor: { row: 0, col: 0 },
     focus: { row: 0, col: 0 },
@@ -137,10 +139,10 @@ export function SheetPane({
   const colWidths = useMemo(() => {
     const arr = new Array<number>(displayCols);
     for (let c = 0; c < displayCols; c++) {
-      arr[c] = sheet.colWidths[c] || DEFAULT_COL_WIDTH;
+      arr[c] = resizingCol?.col === c ? resizingCol.width : (sheet.colWidths[c] || DEFAULT_COL_WIDTH);
     }
     return arr;
-  }, [sheet.colWidths, displayCols]);
+  }, [sheet.colWidths, displayCols, resizingCol]);
 
   const colOffsets = useMemo(() => {
     const offsets = new Array<number>(displayCols + 1);
@@ -325,10 +327,12 @@ export function SheetPane({
     };
   }, [tab.id, registerCommand, onHistoryChange]);
 
+  const deferredFindQuery = useDeferredValue(findQuery);
+
   // 查找匹配列表
   const findMatches = useMemo<CellCoord[]>(() => {
-    if (!findOpen || !findQuery) return [];
-    const needle = findCaseSensitive ? findQuery : findQuery.toLowerCase();
+    if (!findOpen || !deferredFindQuery) return [];
+    const needle = findCaseSensitive ? deferredFindQuery : deferredFindQuery.toLowerCase();
     const hits: CellCoord[] = [];
     for (let r = 0; r < sheet.cells.length; r++) {
       const row = sheet.cells[r];
@@ -344,7 +348,7 @@ export function SheetPane({
       }
     }
     return hits;
-  }, [findOpen, findQuery, findCaseSensitive, sheet.cells]);
+  }, [findOpen, deferredFindQuery, findCaseSensitive, sheet.cells]);
 
   const matchSet = useMemo(() => {
     const set = new Set<string>();
@@ -645,37 +649,68 @@ export function SheetPane({
     });
   };
 
-  // 列宽拖拽调整
+  // 列宽拖拽调整：拖拽期仅局部 rAF 预览，松手后再提交宿主避免 60Hz 全树重渲染
   const startResizeColumn = (col: number, event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
     const startX = event.clientX;
     const startWidth = colWidths[col];
+    let latestWidth = startWidth;
+    let rafId = 0;
 
     const onMove = (moveEvent: PointerEvent) => {
-      const nextWidth = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(startWidth + moveEvent.clientX - startX)));
-      const current = tabRef.current;
-      const target = current.sheets[sheetIndex];
-      if (!target) return;
-      const nextWidths = target.colWidths.slice();
-      while (nextWidths.length <= col) nextWidths.push(DEFAULT_COL_WIDTH);
-      nextWidths[col] = nextWidth;
-      const nextSheets = current.sheets.slice();
-      nextSheets[sheetIndex] = { ...target, colWidths: nextWidths };
-      onPatchTab(current.id, { sheets: nextSheets });
+      latestWidth = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(startWidth + moveEvent.clientX - startX)));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          setResizingCol({ col, width: latestWidth });
+        });
+      }
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      setResizingCol(null);
+      if (latestWidth !== startWidth) {
+        const current = tabRef.current;
+        const target = current.sheets[sheetIndex];
+        if (!target) return;
+        const nextWidths = target.colWidths.slice();
+        while (nextWidths.length <= col) nextWidths.push(DEFAULT_COL_WIDTH);
+        nextWidths[col] = latestWidth;
+        const nextSheets = current.sheets.slice();
+        nextSheets[sheetIndex] = { ...target, colWidths: nextWidths };
+        onPatchTab(current.id, { sheets: nextSheets });
+      }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   };
 
+  const computeScrollWindow = useCallback((top: number, left: number) => ({
+    rowStart: Math.max(0, Math.floor((top - COL_HEADER_HEIGHT) / DEFAULT_ROW_HEIGHT) - ROW_OVERSCAN),
+    rowEnd: Math.min(displayRows - 1, Math.ceil((top + viewportSize.height) / DEFAULT_ROW_HEIGHT) + ROW_OVERSCAN),
+    colStart: Math.max(0, findColAtOffset(colOffsets, left + ROW_HEADER_WIDTH) - COL_OVERSCAN),
+    colEnd: Math.min(displayCols - 1, findColAtOffset(colOffsets, left + viewportSize.width) + COL_OVERSCAN),
+  }), [displayRows, displayCols, viewportSize.height, viewportSize.width, colOffsets]);
+
+  const syncScrollWindow = useCallback((top: number, left: number) => {
+    const next = computeScrollWindow(top, left);
+    setScrollWindow(prev =>
+      prev.rowStart === next.rowStart && prev.rowEnd === next.rowEnd &&
+      prev.colStart === next.colStart && prev.colEnd === next.colEnd
+        ? prev
+        : next,
+    );
+  }, [computeScrollWindow]);
+
+  useEffect(() => {
+    syncScrollWindow(scrollRef.current.top, scrollRef.current.left);
+  }, [syncScrollWindow]);
+
   // 切回激活态时透明恢复离开前的滚动位置
-  const scrollRef = useRef(scroll);
-  scrollRef.current = scroll;
   useEffect(() => {
     if (!active) return;
     const el = viewportRef.current;
@@ -695,16 +730,10 @@ export function SheetPane({
   }, [draggingSelection]);
 
   // 计算可见行与列区间
-  const visibleRowStart = Math.max(0, Math.floor((scroll.top - COL_HEADER_HEIGHT) / DEFAULT_ROW_HEIGHT) - ROW_OVERSCAN);
-  const visibleRowEnd = Math.min(
-    displayRows - 1,
-    Math.ceil((scroll.top + viewportSize.height) / DEFAULT_ROW_HEIGHT) + ROW_OVERSCAN,
-  );
-  const visibleColStart = Math.max(0, findColAtOffset(colOffsets, scroll.left + ROW_HEADER_WIDTH) - COL_OVERSCAN);
-  const visibleColEnd = Math.min(
-    displayCols - 1,
-    findColAtOffset(colOffsets, scroll.left + viewportSize.width) + COL_OVERSCAN,
-  );
+  const visibleRowStart = Math.min(Math.max(0, displayRows - 1), scrollWindow.rowStart);
+  const visibleRowEnd = Math.min(displayRows - 1, scrollWindow.rowEnd);
+  const visibleColStart = Math.min(Math.max(0, displayCols - 1), scrollWindow.colStart);
+  const visibleColEnd = Math.min(displayCols - 1, scrollWindow.colEnd);
 
   // 收集要渲染的合并起点（包含起点在视口外但跨入视口内的合并单元格）
   const extraMergedOrigins = useMemo(() => {
@@ -962,7 +991,8 @@ export function SheetPane({
       tabIndex={0}
       onScroll={event => {
         const el = event.currentTarget;
-        setScroll({ top: el.scrollTop, left: el.scrollLeft });
+        scrollRef.current = { top: el.scrollTop, left: el.scrollLeft };
+        syncScrollWindow(el.scrollTop, el.scrollLeft);
       }}
       onKeyDown={onGridKeyDown}
       onPaste={onGridPaste}

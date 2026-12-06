@@ -80,26 +80,29 @@ export function DocumentFind({ adapter, result, disabled, keyboardActive = true,
     resize.observe(button);
     return () => resize.disconnect();
   }, [disabled, open]);
+  const keyHandlersRef = useRef({ open, query, options, show, close, search });
+  keyHandlersRef.current = { open, query, options, show, close, search };
   useEffect(() => {
     if (disabled || !adapter || !keyboardActive) return;
     function keydown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (key === 'escape' && open) {
+      const current = keyHandlersRef.current;
+      if (key === 'escape' && current.open) {
         event.preventDefault();
-        close(true);
+        current.close(true);
       } else if ((event.ctrlKey || event.metaKey) && key === 'f' && !event.shiftKey) {
         event.preventDefault();
-        show();
-      } else if ((event.ctrlKey || event.metaKey) && key === 'g' && query.trim()) {
+        current.show();
+      } else if ((event.ctrlKey || event.metaKey) && key === 'g' && current.query.trim()) {
         event.preventDefault();
         setOpen(true);
-        search(query, options, true, event.shiftKey);
+        current.search(current.query, current.options, true, event.shiftKey);
       }
     }
     window.addEventListener('keydown', keydown, true);
     return () => window.removeEventListener('keydown', keydown, true);
-  });
+  }, [disabled, adapter, keyboardActive]);
 
   const visible = open && !disabled;
   const match = result?.requestId === requestId ? result : null;

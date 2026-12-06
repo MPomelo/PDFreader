@@ -111,30 +111,49 @@ function boxUnion(boxes) {
 
 export function createPreciseSelection(viewer, { enabled, requestNativeLayout, onChange, onFinish }) {
   const scrollbox = viewer.parentElement;
-  const models = new Map(), metadata = new Map(), loading = new Map(), overlays = new Set();
+  const models = new Map(), metadata = new Map(), loading = new Map(), overlays = new Map();
   const nativeLayouts = new Map();
-  let pdf = null, metadataVersion = 0, drag = null, current = null, frame = 0;
+  const pageVersions = new Map();
+  let pdf = null, docGeneration = 0, drag = null, current = null, frame = 0;
+
+  function bumpPage(page) {
+    pageVersions.set(page, (pageVersions.get(page) || 0) + 1);
+  }
+  function versionFor(page) {
+    return `${docGeneration}:${pageVersions.get(page) || 0}`;
+  }
 
   function layerFor(page) {
     return viewer.querySelector('.page[data-page-number="' + page + '"] .textLayer');
   }
 
   function paint() {
-    for (const overlay of overlays) overlay.remove();
-    overlays.clear();
+    const activePages = new Set();
     for (const group of current?.groups || []) {
       const layer = layerFor(group.page);
       if (!layer) continue;
-      const overlay = document.createElement('div');
-      overlay.className = 'pdfreader-precise-selection';
-      overlay.setAttribute('aria-hidden', 'true');
-      for (const box of group.boxes) {
+      activePages.add(group.page);
+      let overlay = overlays.get(group.page);
+      if (!overlay || overlay.parentElement !== layer) {
+        overlay?.remove();
+        overlay = document.createElement('div');
+        overlay.className = 'pdfreader-precise-selection';
+        overlay.setAttribute('aria-hidden', 'true');
+        layer.append(overlay);
+        overlays.set(group.page, overlay);
+      }
+      const marks = group.boxes.map(box => {
         const mark = document.createElement('div');
         mark.style.cssText = `left:${box.x * 100}%;top:${box.y * 100}%;width:${box.width * 100}%;height:${box.height * 100}%`;
-        overlay.append(mark);
+        return mark;
+      });
+      overlay.replaceChildren(...marks);
+    }
+    for (const [page, overlay] of overlays) {
+      if (!activePages.has(page)) {
+        overlay.remove();
+        overlays.delete(page);
       }
-      layer.append(overlay);
-      overlays.add(overlay);
     }
   }
 
@@ -158,13 +177,20 @@ export function createPreciseSelection(viewer, { enabled, requestNativeLayout, o
         return { text: item.str, dir: item.dir, x: x / viewport.width, y: (baseline - item.height) / viewport.height,
           width: item.width / viewport.width, height: item.height / viewport.height };
       });
+      const margins = edgeSignatures(items);
       metadata.set(page, {
         roles: readStructure(tree),
-        margins: edgeSignatures(items),
+        margins,
         nativeSize: pdfPage.rotate === 0 ? [viewport.width, viewport.height] : null,
         mixedColumns: page === 1 && pdfPage.rotate === 0 ? findMixedColumns(items) : null,
       });
-      metadataVersion++;
+      // 仅失效本页；若本页提取到了页眉/页脚边际特征，才局部失效相邻 ±2 页，避免全量缓存雪崩
+      bumpPage(page);
+      if (margins.length) {
+        for (const neighbor of [page - 2, page - 1, page + 1, page + 2]) {
+          if (neighbor >= 1 && neighbor <= source.numPages) bumpPage(neighbor);
+        }
+      }
     })().catch(() => {});
     loading.set(page, task);
     return task;
@@ -191,7 +217,8 @@ export function createPreciseSelection(viewer, { enabled, requestNativeLayout, o
     const parent = layer.getBoundingClientRect();
     const rotation = Number(layer.dataset.mainRotation) || 0;
     if (!parent.width || !parent.height) return cached;
-    if (cached?.layer === layer && cached.version === metadataVersion && cached.width === parent.width &&
+    const pageVersion = versionFor(page);
+    if (cached?.layer === layer && cached.version === pageVersion && cached.width === parent.width &&
         cached.height === parent.height && cached.rotation === rotation) return cached;
     const roles = metadata.get(page)?.roles;
     const items = [];
@@ -220,7 +247,7 @@ export function createPreciseSelection(viewer, { enabled, requestNativeLayout, o
       compatible ? native.lines : null, metadata.get(page)?.mixedColumns);
     layer.dataset.pdfreaderLayout = usedNative ? 'poppler' : 'browser';
     for (const line of lines) for (const run of line.items) run.span.dataset.pdfreaderBlock = line.kind;
-    const model = { page, layer, version: metadataVersion, rotation, width: parent.width, height: parent.height, lines, gutter, regions };
+    const model = { page, layer, version: pageVersion, rotation, width: parent.width, height: parent.height, lines, gutter, regions };
     models.delete(page);
     models.set(page, model);
     if (models.size > 32) models.delete(models.keys().next().value);
@@ -425,7 +452,8 @@ export function createPreciseSelection(viewer, { enabled, requestNativeLayout, o
       loading.clear();
       models.clear();
       nativeLayouts.clear();
-      metadataVersion++;
+      pageVersions.clear();
+      docGeneration++;
       if (pdf) prepareNearby(1);
     },
     setNativeLayout(page, layout) {

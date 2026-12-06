@@ -445,34 +445,46 @@ export function TranslationView({
       }
       if (effectiveResponseMode === 'stream') {
         const accumulator = new StreamAccumulator();
+        let streamFrame = 0;
+        const flushLive = () => {
+          streamFrame = 0;
+          if (!gate.current.accepts(generation, id) || context.current.documentId !== source.documentId
+            || settingsRef.current !== configSnapshot) return;
+          updateLive({
+            ...metadata,
+            outcome: 'streaming',
+            response: { requestId: id, documentId: source.documentId, text: accumulator.text, reasoning: accumulator.reasoning, model: profile.model, elapsedMs: 0, usage: null, models: [] },
+          });
+        };
         updateLive({
           ...metadata,
           outcome: 'streaming',
           response: { requestId: id, documentId: source.documentId, text: '', reasoning: '', model: profile.model, elapsedMs: 0, usage: null, models: [] },
         });
-        response = await api.stream(request, chunk => {
-          if (!gate.current.accepts(generation, id) || chunk.requestId !== id || chunk.documentId !== source.documentId
-            || context.current.documentId !== source.documentId || settingsRef.current !== configSnapshot) return;
-          try {
-            if (accumulator.push(chunk)) {
-              updateLive({
-                ...metadata,
-                outcome: 'streaming',
-                response: { requestId: id, documentId: source.documentId, text: accumulator.text, reasoning: accumulator.reasoning, model: profile.model, elapsedMs: 0, usage: null, models: [] },
-              });
+        try {
+          response = await api.stream(request, chunk => {
+            if (!gate.current.accepts(generation, id) || chunk.requestId !== id || chunk.documentId !== source.documentId
+              || context.current.documentId !== source.documentId || settingsRef.current !== configSnapshot) return;
+            try {
+              if (accumulator.push(chunk) && !streamFrame) {
+                streamFrame = requestAnimationFrame(flushLive);
+              }
+            } catch (error) {
+              if (streamFrame) { cancelAnimationFrame(streamFrame); streamFrame = 0; }
+              gate.current.invalidate();
+              runLock.current = false;
+              setBusy('');
+              setError(String(error));
+              if (latestLive.current) {
+                const failed = { ...latestLive.current, outcome: 'error' as const };
+                updateLive(failed);
+                saveSnapshotFor(source.sourceId, failed);
+              }
             }
-          } catch (error) {
-            gate.current.invalidate();
-            runLock.current = false;
-            setBusy('');
-            setError(String(error));
-            if (latestLive.current) {
-              const failed = { ...latestLive.current, outcome: 'error' as const };
-              updateLive(failed);
-              saveSnapshotFor(source.sourceId, failed);
-            }
-          }
-        }, activeAiProvider ? undefined : profile);
+          }, activeAiProvider ? undefined : profile);
+        } finally {
+          if (streamFrame) { cancelAnimationFrame(streamFrame); streamFrame = 0; }
+        }
       } else {
         response = await api.request(request, activeAiProvider ? undefined : profile);
       }

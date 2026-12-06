@@ -40,7 +40,6 @@ export function FloatingActionDock({
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const [paneSize, setPaneSize] = useState<{ width: number; height: number } | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
   const pinnedRef = useRef(pinned);
@@ -77,19 +76,22 @@ export function FloatingActionDock({
   }, [disabled, open]);
 
   useEffect(() => {
-    const pane = dockRef.current?.closest<HTMLElement>('.document-pane');
-    if (!pane) return;
+    if (!open) return;
+    const dock = dockRef.current;
+    const pane = dock?.closest<HTMLElement>('.document-pane');
+    if (!dock || !pane) return;
     const measure = () => {
       const rect = pane.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setPaneSize({ width: Math.round(rect.width), height: Math.round(rect.height) });
+        dock.style.setProperty('--dock-pane-width', `${Math.round(rect.width)}px`);
+        dock.style.setProperty('--dock-pane-height', `${Math.round(rect.height)}px`);
       }
     };
     const observer = new ResizeObserver(measure);
     observer.observe(pane);
     measure();
     return () => observer.disconnect();
-  }, []);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -105,10 +107,6 @@ export function FloatingActionDock({
 
   const style: CSSProperties = {
     ['--pane-footer-height' as string]: `${footerOffset}px`,
-    ...(paneSize ? {
-      ['--dock-pane-width' as string]: `${paneSize.width}px`,
-      ['--dock-pane-height' as string]: `${paneSize.height}px`,
-    } : {}),
   };
 
   return <div

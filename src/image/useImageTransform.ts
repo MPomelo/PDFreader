@@ -7,9 +7,19 @@ export type ImageTransformOptions = {
   maxScale?: number;
   /** 返回当前视口内“适应窗口”时的基准缩放倍率（自然像素 -> 屏幕 CSS 像素） */
   getFitScale: () => number;
+  /** 可选：限制是否允许开始拖拽（例如 Lightbox 仅放大后允许拖拽） */
+  canDrag?: (scale: number) => boolean;
+  /** 可选：缩放回到 1 时是否自动归零偏移 */
+  resetOffsetAtUnit?: boolean;
 };
 
-export function useImageTransform({ minScale = 0.05, maxScale = 16, getFitScale }: ImageTransformOptions) {
+export function useImageTransform({
+  minScale = 0.05,
+  maxScale = 16,
+  getFitScale,
+  canDrag,
+  resetOffsetAtUnit = false,
+}: ImageTransformOptions) {
   const [fitMode, setFitMode] = useState(true);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -20,6 +30,8 @@ export function useImageTransform({ minScale = 0.05, maxScale = 16, getFitScale 
   const stateRef = useRef({ fitMode, scale, offset });
   stateRef.current = { fitMode, scale, offset };
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const dragFrameRef = useRef(0);
+  const pendingOffsetRef = useRef<{ x: number; y: number } | null>(null);
 
   const clampScale = useCallback((value: number) => Math.max(minScale, Math.min(maxScale, value)), [minScale, maxScale]);
 
@@ -31,6 +43,10 @@ export function useImageTransform({ minScale = 0.05, maxScale = 16, getFitScale 
     const clamped = clampScale(nextScale);
     setFitMode(false);
     setScale(clamped);
+    if (resetOffsetAtUnit && Math.abs(clamped - 1) < 0.01) {
+      setOffset({ x: 0, y: 0 });
+      return;
+    }
     if (anchor && prevScale > 0) {
       const ratio = clamped / prevScale;
       const cx = anchor.clientX - (anchor.rect.left + anchor.rect.width / 2);
@@ -40,7 +56,7 @@ export function useImageTransform({ minScale = 0.05, maxScale = 16, getFitScale 
         y: cy - (cy - previous.y) * ratio,
       }));
     }
-  }, [clampScale, getFitScale]);
+  }, [clampScale, getFitScale, resetOffsetAtUnit]);
 
   const zoomIn = useCallback(() => {
     const base = stateRef.current.fitMode ? getFitScale() : stateRef.current.scale;
@@ -100,6 +116,8 @@ export function useImageTransform({ minScale = 0.05, maxScale = 16, getFitScale 
   const onPointerDown = useCallback((event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     if ((event.target as Element).closest('.floating-action-dock, button')) return;
+    const currentScale = stateRef.current.fitMode ? getFitScale() : stateRef.current.scale;
+    if (canDrag && !canDrag(currentScale)) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
@@ -110,20 +128,37 @@ export function useImageTransform({ minScale = 0.05, maxScale = 16, getFitScale 
       originY: stateRef.current.offset.y,
     };
     setDragging(true);
-  }, []);
+  }, [canDrag, getFitScale]);
 
   const onPointerMove = useCallback((event: PointerEvent<HTMLElement>) => {
     const active = dragRef.current;
     if (!active || active.pointerId !== event.pointerId) return;
-    setOffset({
+    pendingOffsetRef.current = {
       x: active.originX + (event.clientX - active.startX),
       y: active.originY + (event.clientY - active.startY),
-    });
+    };
+    if (!dragFrameRef.current) {
+      dragFrameRef.current = requestAnimationFrame(() => {
+        dragFrameRef.current = 0;
+        if (pendingOffsetRef.current) {
+          setOffset(pendingOffsetRef.current);
+          pendingOffsetRef.current = null;
+        }
+      });
+    }
   }, []);
 
   const endDrag = useCallback((event: PointerEvent<HTMLElement>) => {
     if (dragRef.current?.pointerId !== event.pointerId) return;
     dragRef.current = null;
+    if (dragFrameRef.current) {
+      cancelAnimationFrame(dragFrameRef.current);
+      dragFrameRef.current = 0;
+    }
+    if (pendingOffsetRef.current) {
+      setOffset(pendingOffsetRef.current);
+      pendingOffsetRef.current = null;
+    }
     setDragging(false);
   }, []);
 
@@ -134,6 +169,7 @@ export function useImageTransform({ minScale = 0.05, maxScale = 16, getFitScale 
     rotation,
     pixelated,
     dragging,
+    setZoom,
     zoomIn,
     zoomOut,
     fit,

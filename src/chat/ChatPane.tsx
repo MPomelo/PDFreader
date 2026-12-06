@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { aiClient } from '../ai/client';
 import type { ModelOption } from '../ai/ModelSelector';
@@ -310,8 +310,12 @@ export function ChatPane({
     }
   };
 
-  useLayoutEffect(() => {
-    if (followReply.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  useEffect(() => {
+    if (!followReply.current) return;
+    const frame = requestAnimationFrame(() => {
+      if (followReply.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [turns]);
 
   function applyInitialSelection(cfg: AiProvidersConfig | null, restoredTurns: Turn[]) {
@@ -544,6 +548,31 @@ export function ChatPane({
     await persist(next);
     if (pending.current !== requestId) return;
     let sequence = 0;
+    let bufferedText = '';
+    let bufferedReasoning = '';
+    let flushFrame = 0;
+    const flushStreamBuffer = () => {
+      flushFrame = 0;
+      if (!bufferedText && !bufferedReasoning) return;
+      const textDelta = bufferedText;
+      const reasoningDelta = bufferedReasoning;
+      bufferedText = '';
+      bufferedReasoning = '';
+      if (pending.current !== requestId) return;
+      update(
+        turnsRef.current.map(item =>
+          item.id === turn.id
+            ? {
+                ...item,
+                text: item.text + textDelta,
+                reasoning: reasoningDelta
+                  ? (item.reasoning ?? '') + reasoningDelta
+                  : item.reasoning,
+              }
+            : item,
+        ),
+      );
+    };
     const onChunk = new Channel<Chunk>(chunk => {
       if (
         pending.current !== requestId ||
@@ -553,19 +582,9 @@ export function ChatPane({
       )
         return;
       sequence = chunk.sequence;
-      update(
-        turnsRef.current.map(item =>
-          item.id === turn.id
-            ? {
-                ...item,
-                text: item.text + chunk.text,
-                reasoning: chunk.reasoning
-                  ? (item.reasoning ?? '') + chunk.reasoning
-                  : item.reasoning,
-              }
-            : item,
-        ),
-      );
+      if (chunk.text) bufferedText += chunk.text;
+      if (chunk.reasoning) bufferedReasoning += chunk.reasoning;
+      if (!flushFrame) flushFrame = requestAnimationFrame(flushStreamBuffer);
     });
     try {
       const result = await invoke<Result>('chat_request', {
@@ -585,6 +604,9 @@ export function ChatPane({
         },
         onChunk,
       });
+      if (flushFrame) { cancelAnimationFrame(flushFrame); flushFrame = 0; }
+      bufferedText = '';
+      bufferedReasoning = '';
       if (pending.current !== requestId) return;
       update(
         turnsRef.current.map(item =>
@@ -601,6 +623,7 @@ export function ChatPane({
         ),
       );
     } catch (error) {
+      if (flushFrame) { cancelAnimationFrame(flushFrame); flushStreamBuffer(); }
       if (pending.current !== requestId) return;
       update(
         turnsRef.current.map(item =>

@@ -679,25 +679,28 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       return true;
     }
     if (!isTextTab(tab) || tab.readonlyPreview) return false;
-    if (!saveAs && (tab.path || tab.handle) && !textDirty(tab)) return true;
+    opts.current.editors.current.get(id)?.flush();
+    const latestTab = opts.current.tabsRef.current.find(item => item.id === id);
+    if (!latestTab || !isTextTab(latestTab)) return false;
+    if (!saveAs && (latestTab.path || latestTab.handle) && !textDirty(latestTab)) return true;
     setOperation('saving');
     if (isTauri()) {
-      const destination = saveAs || !tab.path ? await chooseTextDestination(tab) : { path: tab.path, revision: tab.revision };
+      const destination = saveAs || !latestTab.path ? await chooseTextDestination(latestTab) : { path: latestTab.path, revision: latestTab.revision };
       if (!destination) return false;
-      if (tab.recoveryCopy?.path.toLowerCase() === destination.path.toLowerCase()) {
+      if (latestTab.recoveryCopy?.path.toLowerCase() === destination.path.toLowerCase()) {
         throw Error('原文件已变更、无法读取或在其他标签中编辑。请为恢复副本选择其他路径。');
       }
       if (opts.current.tabsRef.current.some(item => item.id !== id && item.path && item.path.toLowerCase() === destination.path.toLowerCase())) {
         throw Error('目标文件已在另一个标签中打开，请选择其他文件。');
       }
-      if (destination.path.toLowerCase() === tab.path.toLowerCase()) destination.revision = tab.revision;
-      const saved = await saveNativeText(tab, destination);
+      if (destination.path.toLowerCase() === latestTab.path.toLowerCase()) destination.revision = latestTab.revision;
+      const saved = await saveNativeText(latestTab, destination);
       opts.current.editors.current.get(id)?.apply(saved.changes);
       opts.current.patchText(id, { ...saved.tab, recoveryCopy: undefined });
       opts.current.onNotice('已保存 ' + saved.tab.name);
-      await forgetTabDraft(tab).catch(error => opts.current.onError(`文档已保存，但清理恢复草稿失败：${String(error)}`));
+      await forgetTabDraft(latestTab).catch(error => opts.current.onError(`文档已保存，但清理恢复草稿失败：${String(error)}`));
     } else {
-      const saved = await saveBrowserText(tab, saveAs);
+      const saved = await saveBrowserText(latestTab, saveAs);
       if (!saved) return false;
       opts.current.patchText(id, saved);
       opts.current.onNotice('已保存 ' + saved.name);
@@ -706,31 +709,33 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
   }
 
   async function mayClose(tab: DocumentTab) {
-    const pane = opts.current.panes.current.get(tab.id);
-    if (isPdfTab(tab) && (!tab.state || !pane)) return true;
+    if (isTextTab(tab)) opts.current.editors.current.get(tab.id)?.flush();
+    const currentTab = opts.current.tabsRef.current.find(item => item.id === tab.id) ?? tab;
+    const pane = opts.current.panes.current.get(currentTab.id);
+    if (isPdfTab(currentTab) && (!currentTab.state || !pane)) return true;
     return mayLeaveDocument(
       async () => ({
-        dirty: isPdfTab(tab)
-          ? !!opts.current.pendingNote(tab.id) || (await pane!.flush()).dirty
-          : isTextTab(tab)
-            ? textDirty(tab)
-            : isSheetTab(tab)
-              ? Boolean(tab.dirty)
+        dirty: isPdfTab(currentTab)
+          ? !!opts.current.pendingNote(currentTab.id) || (await pane!.flush()).dirty
+          : isTextTab(currentTab)
+            ? textDirty(currentTab)
+            : isSheetTab(currentTab)
+              ? Boolean(currentTab.dirty)
               : false,
       }),
       () => {
-        opts.current.activate(tab.id, true);
+        opts.current.activate(currentTab.id, true);
         return new Promise<LeaveChoice>(resolve => {
           leaveAnswer.current = resolve;
           setPrompt({
-            id: tab.id,
-            name: tab.name,
-            kind: tab.kind,
-            saveAsOnly: isSheetTab(tab) && tab.editableMode === 'saveAsOnly',
+            id: currentTab.id,
+            name: currentTab.name,
+            kind: currentTab.kind,
+            saveAsOnly: isSheetTab(currentTab) && currentTab.editableMode === 'saveAsOnly',
           });
         });
       },
-      () => saveTab(tab.id),
+      () => saveTab(currentTab.id),
     );
   }
 

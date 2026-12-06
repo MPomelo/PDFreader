@@ -19,59 +19,130 @@ function closeAt(source: string, delimiter: string, start: number) {
   }
   return -1;
 }
+const FENCE_OPEN_RE = /( {0,3})(`{3,}|~{3,})[^\n]*(?:\n|$)/y;
+const INLINE_CODE_RE = /`+/y;
+const MONEY_RE = /\$[+-]?\d[\d,.]*(?=\s|$|[、，。;；:：!?！？)\]元美])/y;
+const MATH_OP_RE = /[+*/^_=\\{}<>-]/;
+
 /** Render-only normalization. The raw Markdown remains the authoritative value. */
 export function prepareMarkdown(source: string, complete = false): { markdown: string; tail: string } {
-  let markdown = '', i = 0;
-  while (i < source.length) {
-    if (i === 0 || source[i - 1] === '\n') {
-      const opening = /^( {0,3})(`{3,}|~{3,})[^\n]*(?:\n|$)/.exec(source.slice(i));
+  const parts: string[] = [];
+  let plainStart = 0;
+  let i = 0;
+  const len = source.length;
+  const flushPlain = (end: number) => {
+    if (end > plainStart) parts.push(source.slice(plainStart, end));
+  };
+
+  while (i < len) {
+    const ch = source[i];
+    if ((i === 0 || source[i - 1] === '\n') && (ch === ' ' || ch === '`' || ch === '~')) {
+      FENCE_OPEN_RE.lastIndex = i;
+      const opening = FENCE_OPEN_RE.exec(source);
       if (opening) {
-        const marker = opening[2]; const start = i; i += opening[0].length;
-        while (i < source.length) {
-          const end = source.indexOf('\n', i); const stop = end < 0 ? source.length : end + 1;
-          const line = source.slice(i, stop);
+        const marker = opening[2];
+        const markerChar = marker[0];
+        const markerLen = marker.length;
+        i += opening[0].length;
+        while (i < len) {
+          const nl = source.indexOf('\n', i);
+          const stop = nl < 0 ? len : nl + 1;
+          let p = i;
+          let spaces = 0;
+          while (p < stop && source[p] === ' ' && spaces < 3) { p++; spaces++; }
+          let count = 0;
+          while (p < stop && source[p] === markerChar) { p++; count++; }
+          if (count >= markerLen) {
+            while (p < stop && (source[p] === ' ' || source[p] === '\t' || source[p] === '\r' || source[p] === '\n')) p++;
+            if (p === stop) { i = stop; break; }
+          }
           i = stop;
-          if (new RegExp('^ {0,3}' + marker[0] + '{' + marker.length + ',}\\s*$').test(line)) break;
         }
-        markdown += source.slice(start, i); continue;
+        continue;
       }
     }
-    if (source[i] === '`') {
-      const marker = /^`+/.exec(source.slice(i))![0]; const end = source.indexOf(marker, i + marker.length);
-      if (end >= 0) { markdown += source.slice(i, end + marker.length); i = end + marker.length; continue; }
-    }
-    let opening = '', closing = '', block = false;
-    if (source.startsWith('\\(', i)) { opening = '\\('; closing = '\\)'; }
-    else if (source.startsWith('\\[', i)) { opening = '\\['; closing = '\\]'; block = true; }
-    else if (source.startsWith('$$', i)) { opening = closing = '$$'; block = true; }
-    else if (source[i] === '$' && source[i + 1] && !/\s/.test(source[i + 1])) {
-      const end = closeAt(source, '$', i + 1);
-      const money = /^\$[+-]?\d[\d,.]*(?=\s|$|[、，。;；:：!?！？)\]元美])/.test(source.slice(i));
-      if (!money || (end >= 0 && /[+*/^_=\\{}<>-]/.test(source.slice(i + 1, end)))) opening = closing = '$';
-    }
-    if (opening) {
-      const end = closeAt(source, closing, i + opening.length);
-      if (end < 0) {
-        // Once the answer is complete, a clearly separated later paragraph can
-        // still render. During streaming the entire unclosed tail stays raw.
-        const nextParagraph = complete ? source.indexOf('\n\n', i + opening.length) : -1;
-        if (nextParagraph >= 0) {
-          const raw = source.slice(i, nextParagraph);
-          const ticks = String.fromCharCode(96).repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), match => match[0].length + 1)));
-          markdown += '\n\n' + ticks + 'text\n' + raw + '\n' + ticks + '\n\n';
-          i = nextParagraph + 2; continue;
-        }
-        return { markdown, tail: source.slice(i) };
+    if (ch === '`') {
+      INLINE_CODE_RE.lastIndex = i;
+      const marker = INLINE_CODE_RE.exec(source)![0];
+      const end = source.indexOf(marker, i + marker.length);
+      if (end >= 0) {
+        i = end + marker.length;
+        continue;
       }
-      const math = source.slice(i + opening.length, end);
-      markdown += block ? '\n\n$$\n' + math + '\n$$\n\n' : '$' + math + '$';
-      i = end + closing.length; continue;
     }
-    if (source[i] === '\\' && i + 1 < source.length) { markdown += source.slice(i, i + 2); i += 2; continue; }
-    // Prevent the Markdown extension from interpreting two monetary $ as math.
-    markdown += source[i] === '$' ? '\\$' : source[i]; ++i;
+    if (ch === '\\') {
+      if (source.startsWith('\\(', i) || source.startsWith('\\[', i)) {
+        const block = source[i + 1] === '[';
+        const closing = block ? '\\]' : '\\)';
+        const end = closeAt(source, closing, i + 2);
+        flushPlain(i);
+        if (end < 0) {
+          const nextParagraph = complete ? source.indexOf('\n\n', i + 2) : -1;
+          if (nextParagraph >= 0) {
+            const raw = source.slice(i, nextParagraph);
+            const ticks = '`'.repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), m => m[0].length + 1)));
+            parts.push('\n\n', ticks, 'text\n', raw, '\n', ticks, '\n\n');
+            i = nextParagraph + 2;
+            plainStart = i;
+            continue;
+          }
+          return { markdown: parts.join(''), tail: source.slice(i) };
+        }
+        const math = source.slice(i + 2, end);
+        parts.push(block ? '\n\n$$\n' + math + '\n$$\n\n' : '$' + math + '$');
+        i = end + 2;
+        plainStart = i;
+        continue;
+      }
+      if (i + 1 < len) {
+        i += 2;
+        continue;
+      }
+    }
+    if (ch === '$') {
+      let opening = '', closing = '', block = false;
+      if (source[i + 1] === '$') {
+        opening = closing = '$$';
+        block = true;
+      } else if (i + 1 < len && !/\s/.test(source[i + 1])) {
+        const end = closeAt(source, '$', i + 1);
+        MONEY_RE.lastIndex = i;
+        const money = MONEY_RE.test(source);
+        if (!money || (end >= 0 && MATH_OP_RE.test(source.slice(i + 1, end)))) {
+          opening = closing = '$';
+        }
+      }
+      flushPlain(i);
+      if (opening) {
+        const end = closeAt(source, closing, i + opening.length);
+        if (end < 0) {
+          const nextParagraph = complete ? source.indexOf('\n\n', i + opening.length) : -1;
+          if (nextParagraph >= 0) {
+            const raw = source.slice(i, nextParagraph);
+            const ticks = '`'.repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), m => m[0].length + 1)));
+            parts.push('\n\n', ticks, 'text\n', raw, '\n', ticks, '\n\n');
+            i = nextParagraph + 2;
+            plainStart = i;
+            continue;
+          }
+          return { markdown: parts.join(''), tail: source.slice(i) };
+        }
+        const math = source.slice(i + opening.length, end);
+        parts.push(block ? '\n\n$$\n' + math + '\n$$\n\n' : '$' + math + '$');
+        i = end + closing.length;
+        plainStart = i;
+        continue;
+      }
+      // Prevent the Markdown extension from interpreting two monetary $ as math.
+      parts.push('\\$');
+      i += 1;
+      plainStart = i;
+      continue;
+    }
+    i += 1;
   }
-  return { markdown, tail: '' };
+  flushPlain(len);
+  return { markdown: parts.join(''), tail: '' };
 }
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 type Node = { type: string; value?: string; alt?: string; children?: Node[] };

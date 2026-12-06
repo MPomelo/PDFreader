@@ -1,30 +1,42 @@
-:root[data-overlay-scrollbars] :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup) {
-  scrollbar-width: none;
-  scrollbar-gutter: auto;
-}
+/* 纯原生 Chromium/WebView2 细滚动条，替代原 JS overlay-scrollbars 引擎（零回流、零全局监听）。 */
+@media not (forced-colors: active) {
+  :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup) {
+    scrollbar-gutter: auto;
+  }
 
-.overlay-scroll-thumb {
-  position: fixed;
-  z-index: 50;
-  padding: 0;
-  opacity: 0;
-  touch-action: none;
-  pointer-events: none;
-  transition: opacity 250ms ease-out;
+  /* 完全隐藏模式 */
+  :root[data-scrollbar-mode="hidden"] :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup) {
+    scrollbar-width: none;
+  }
+  :root[data-scrollbar-mode="hidden"] :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup)::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+  }
+
+  /* 始终显示 / 自动隐藏共用基础几何 */
+  :root:not([data-scrollbar-mode="hidden"]) :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup)::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+    background: transparent;
+  }
+  :root:not([data-scrollbar-mode="hidden"]) :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup)::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  :root:not([data-scrollbar-mode="hidden"]) :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup)::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+    background-color: color-mix(in srgb, var(--text) 28%, transparent);
+  }
+  :root:not([data-scrollbar-mode="hidden"]) :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup)::-webkit-scrollbar-thumb:hover,
+  :root:not([data-scrollbar-mode="hidden"]) :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup)::-webkit-scrollbar-thumb:active {
+    border-width: 1px;
+    background-color: color-mix(in srgb, var(--text) 52%, transparent);
+  }
+
+  /* 自动隐藏模式：常态透明，悬停容器时显现 */
+  :root:is(:not([data-scrollbar-mode]),[data-scrollbar-mode="auto-hide"]) :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup):not(:hover)::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
 }
-.overlay-scroll-thumb[data-visible] { opacity: 1; pointer-events: auto; }
-.overlay-scroll-thumb[data-axis="vertical"] { width: 11px; cursor: ns-resize; }
-.overlay-scroll-thumb[data-axis="horizontal"] { height: 11px; cursor: ew-resize; }
-.overlay-scroll-thumb::before {
-  content: "";
-  position: absolute;
-  inset: 0 1px 0 4px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--text) 28%, transparent);
-}
-.overlay-scroll-thumb[data-axis="horizontal"]::before { inset: 4px 0 1px; }
-:root[data-scrollbar-mode="always"] .overlay-scroll-thumb[data-axis="vertical"]::before { inset-inline-start: 2px; }
-:root[data-scrollbar-mode="always"] .overlay-scroll-thumb[data-axis="horizontal"]::before { inset-block-start: 2px; }
-.overlay-scroll-thumb:is(:hover,[data-dragging])::before { inset: 0; background: color-mix(in srgb, var(--text) 52%, transparent); }
-@media (prefers-reduced-motion: reduce) { .overlay-scroll-thumb { transition: none; } }
-@media (forced-colors: active) { .overlay-scroll-thumb { display: none; } }
