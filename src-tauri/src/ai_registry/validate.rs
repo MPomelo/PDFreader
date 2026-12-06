@@ -138,56 +138,48 @@ pub fn validate_provider(provider: &mut AiProvider) -> Result<(), String> {
         return Err("AI 服务配置字段无效。".into());
     }
 
-    match provider.protocol {
-        AiProtocol::ChatgptOauth => {
-            if provider.id != CHATGPT_OAUTH_PROVIDER_ID {
-                return Err("ChatGPT 订阅为内置系统服务，标识不可修改。".into());
-            }
-            provider.auth = AuthMode::None;
-            provider.base_url = "https://api.openai.com/v1".into();
-            provider.streaming = true;
-            provider.specialized = None;
+    if provider.protocol == AiProtocol::ChatgptOauth {
+        if provider.id != CHATGPT_OAUTH_PROVIDER_ID {
+            return Err("ChatGPT 订阅为内置系统服务，标识不可修改。".into());
         }
-        AiProtocol::OpenaiCompatible | AiProtocol::OpenaiResponses => {
-            if !matches!(provider.auth, AuthMode::Bearer | AuthMode::ApiKey | AuthMode::None) {
-                return Err("OpenAI 兼容服务仅支持 Bearer、api-key 或无鉴权方式。".into());
+        provider.auth = AuthMode::None;
+        provider.base_url = "https://api.openai.com/v1".into();
+        provider.streaming = true;
+        provider.specialized = None;
+    } else {
+        match provider.protocol {
+            AiProtocol::OpenaiCompatible | AiProtocol::OpenaiResponses => {
+                if !matches!(provider.auth, AuthMode::Bearer | AuthMode::ApiKey | AuthMode::None) {
+                    return Err("OpenAI 兼容服务仅支持 Bearer、api-key 或无鉴权方式。".into());
+                }
+                provider.specialized = None;
             }
-            let normalized = normalize_provider_base_url(provider.protocol, &provider.base_url)?;
-            provider.base_url = normalized.as_str().trim_end_matches('/').to_owned();
-            provider.specialized = None;
-        }
-        AiProtocol::Anthropic => {
-            if !matches!(
-                provider.auth,
-                AuthMode::Anthropic | AuthMode::Bearer | AuthMode::ApiKey | AuthMode::None
-            ) {
-                return Err("Anthropic 协议不支持所选鉴权方式。".into());
+            AiProtocol::Anthropic => {
+                if !matches!(provider.auth, AuthMode::Anthropic | AuthMode::Bearer | AuthMode::ApiKey | AuthMode::None) {
+                    return Err("Anthropic 协议不支持所选鉴权方式。".into());
+                }
+                provider.specialized = None;
             }
-            let normalized = normalize_provider_base_url(provider.protocol, &provider.base_url)?;
-            provider.base_url = normalized.as_str().trim_end_matches('/').to_owned();
-            provider.specialized = None;
-        }
-        AiProtocol::Ollama => {
-            if provider.auth != AuthMode::None {
-                return Err("Ollama 本地服务无需 API 密钥，鉴权方式须为 none。".into());
+            AiProtocol::Ollama => {
+                if provider.auth != AuthMode::None {
+                    return Err("Ollama 本地服务无需 API 密钥，鉴权方式须为 none。".into());
+                }
+                provider.specialized = None;
             }
-            let normalized = normalize_provider_base_url(provider.protocol, &provider.base_url)?;
-            provider.base_url = normalized.as_str().trim_end_matches('/').to_owned();
-            provider.specialized = None;
-        }
-        other => {
-            let dedicated_proto = other
-                .to_dedicated()
-                .ok_or_else(|| "不支持的服务协议。".to_string())?;
-            if !dedicated_proto.accepts_auth(provider.auth.as_str()) {
-                return Err("专用翻译协议与所选鉴权方式不匹配。".into());
-            }
-            let normalized = normalize_provider_base_url(other, &provider.base_url)?;
-            provider.base_url = normalized.as_str().trim_end_matches('/').to_owned();
-            if let Some(settings) = dedicated_settings(provider) {
-                settings.validate()?;
+            other => {
+                let dedicated_proto = other.to_dedicated().ok_or_else(|| "不支持的服务协议。".to_string())?;
+                if !dedicated_proto.accepts_auth(provider.auth.as_str()) {
+                    return Err("专用翻译协议与所选鉴权方式不匹配。".into());
+                }
+                if let Some(settings) = dedicated_settings(provider) {
+                    settings.validate()?;
+                }
             }
         }
+        provider.base_url = normalize_provider_base_url(provider.protocol, &provider.base_url)?
+            .as_str()
+            .trim_end_matches('/')
+            .to_owned();
     }
 
     let mut seen_models = HashSet::new();
@@ -198,12 +190,8 @@ pub fn validate_provider(provider: &mut AiProvider) -> Result<(), String> {
         }
         if let Some(label) = &mut model.label {
             *label = label.trim().to_owned();
-            if label.len() > 160 {
-                return Err("模型别名过长。".into());
-            }
-            if label.is_empty() {
-                model.label = None;
-            }
+            if label.len() > 160 { return Err("模型别名过长。".into()); }
+            if label.is_empty() { model.label = None; }
         }
         if !seen_models.insert(model.id.clone()) {
             return Err("同一服务下存在重复的模型标识。".into());
@@ -214,17 +202,12 @@ pub fn validate_provider(provider: &mut AiProvider) -> Result<(), String> {
     }
 
     if provider.protocol == AiProtocol::QwenMt {
-        if let Some(settings) = dedicated_settings(provider) {
-            if !settings.target_language.trim().is_empty() {
-                for model in &provider.models {
-                    if model.enabled {
-                        settings.qwen_mt_pair(&model.id)?;
-                    }
-                }
+        if let Some(settings) = dedicated_settings(provider).filter(|s| !s.target_language.trim().is_empty()) {
+            for model in provider.models.iter().filter(|m| m.enabled) {
+                settings.qwen_mt_pair(&model.id)?;
             }
         }
     }
-
     Ok(())
 }
 

@@ -1,25 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import {
-  ArrowClockwise16Regular,
-  ChevronDown16Regular,
-  ChevronRight16Regular,
-  Dismiss16Regular,
-  DocumentAdd16Regular,
-  Folder16Regular,
-  FolderAdd16Regular,
-  FolderOpen16Regular,
-  Link16Regular,
-  MoreHorizontal16Regular,
+  ArrowClockwise16Regular, ChevronDown16Regular, ChevronRight16Regular, Dismiss16Regular,
+  DocumentAdd16Regular, Folder16Regular, FolderAdd16Regular, FolderOpen16Regular,
+  Link16Regular, MoreHorizontal16Regular,
 } from '@fluentui/react-icons';
 import { CommandMenu } from '../ui/CommandMenu';
 import { DocumentKindIcon } from '../ui/DocumentKindIcon';
 import { FolderContextMenu, type ContextMenuState } from './FolderContextMenu';
 import { FolderInlineCreateRow, type CreateDraftState } from './FolderInlineCreateRow';
-import {
-  parentRelativePath,
-  type ActiveLocalDocument,
-  type FolderExplorerState,
-} from './useFolderExplorer';
+import { parentRelativePath, type ActiveLocalDocument, type FolderExplorerState } from './useFolderExplorer';
 import type { CreateEntryKind, FolderEntry } from './ipc';
 import './explorer.css';
 
@@ -31,63 +20,24 @@ type VisibleRow =
   | { kind: 'status'; id: string; dirPath: string; level: number; text: string; isError?: boolean };
 
 function entryIcon(entry: FolderEntry, expanded: boolean) {
-  if (entry.kind === 'directory') {
-    return expanded ? <FolderOpen16Regular className="explorer-icon-dir" /> : <Folder16Regular className="explorer-icon-dir" />;
-  }
-  if (entry.kind === 'link') {
-    return <Link16Regular className="explorer-icon-link" />;
-  }
-  if (entry.documentKind) return <DocumentKindIcon kind={entry.documentKind} />;
-  if (entry.capability === 'textPreview') return <DocumentKindIcon kind="textPreview" />;
-  return <DocumentKindIcon kind="other" />;
+  if (entry.kind === 'directory') return expanded ? <FolderOpen16Regular className="explorer-icon-dir" /> : <Folder16Regular className="explorer-icon-dir" />;
+  if (entry.kind === 'link') return <Link16Regular className="explorer-icon-link" />;
+  return <DocumentKindIcon kind={entry.documentKind ?? (entry.capability === 'textPreview' ? 'textPreview' : 'other')} />;
 }
 
 export function FolderPanel({
-  explorer,
-  activeDocument,
-  busy,
-  savedScrollTop,
-  onScrollChange,
-  onOpenCurrentFolder,
-  onCloseFolder,
-  onClosePanel,
+  explorer, activeDocument, busy, savedScrollTop, onScrollChange, onOpenCurrentFolder, onCloseFolder, onClosePanel,
 }: {
-  explorer: FolderExplorerState;
-  activeDocument: ActiveLocalDocument | null;
-  busy: boolean;
-  savedScrollTop: number;
-  onScrollChange: (scrollTop: number) => void;
-  onOpenCurrentFolder: () => void;
-  onCloseFolder: () => void;
-  onClosePanel: () => void;
+  explorer: FolderExplorerState; activeDocument: ActiveLocalDocument | null; busy: boolean;
+  savedScrollTop: number; onScrollChange: (scrollTop: number) => void;
+  onOpenCurrentFolder: () => void; onCloseFolder: () => void; onClosePanel: () => void;
 }) {
   const {
-    session,
-    branches,
-    expanded,
-    selectedPath,
-    focusedPath,
-    activeRelativePath,
-    locateSignal,
-    openingNotice,
-    feedback,
-    pendingPreview,
-    openingPreview,
-    hasExpandedSubdirs,
-    setSelectedPath: onSelectPath,
-    setFocusedPath: onFocusPath,
-    ensureDirectoryExpanded: onEnsureDirectoryExpanded,
-    createEntry: onCreateEntry,
-    collapseAll: onCollapseAll,
+    session, branches, expanded, selectedPath, focusedPath, activeRelativePath, locateSignal,
+    openingNotice, feedback, pendingPreview, openingPreview, hasExpandedSubdirs,
+    setSelectedPath: onSelectPath, setFocusedPath: onFocusPath,
+    ensureDirectoryExpanded: onEnsureDirectoryExpanded, createEntry: onCreateEntry, collapseAll: onCollapseAll,
   } = explorer;
-  const onChooseFolder = () => { void explorer.chooseFolder(); };
-  const onToggleDirectory = (path: string) => { void explorer.toggleDirectory(path); };
-  const onOpenEntry = (entry: FolderEntry) => { void explorer.openEntry(entry); };
-  const onOpenPreviewAsPlainText = (entry: FolderEntry) => { void explorer.openPreviewAsPlainText(entry); };
-  const onDismissPendingPreview = () => explorer.setPendingPreview(null);
-  const onLoadMore = (path: string) => { void explorer.loadMore(path); };
-  const onRefresh = (path?: string) => { void explorer.refresh(path); };
-  const onDismissFeedback = () => explorer.setFeedback(null);
   const scrollContainer = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
@@ -100,52 +50,38 @@ export function FolderPanel({
   const focusTreeItemById = useCallback((id: string) => {
     treeRef.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`)?.focus();
   }, []);
-
   const expandedSet = useMemo(() => new Set(expanded), [expanded]);
   const rootBranch = branches[''];
 
-  // 切换或关闭目录时取消进行中的行内新建与右键菜单
-  useEffect(() => {
-    setCreateDraft(null);
-    setContextMenu(null);
-    submittingCreateRef.current = false;
-  }, [session?.sessionId]);
-
-  function resolveCreateTargetDir(): string {
-    if (!selectedPath) return '';
-    const parent = parentRelativePath(selectedPath);
-    const entry = branches[parent]?.entries.find(item => item.relativePath === selectedPath);
-    if (entry?.kind === 'directory') return entry.relativePath;
-    return parent;
-  }
+  useEffect(() => { setCreateDraft(null); setContextMenu(null); submittingCreateRef.current = false; }, [session?.sessionId]);
 
   function startCreate(kind: CreateEntryKind, explicitParent?: string) {
     if (!session || busy) return;
-    const parentDir = explicitParent !== undefined ? explicitParent : resolveCreateTargetDir();
-    setContextMenu(null);
-    onDismissPendingPreview();
-    onDismissFeedback();
+    let parentDir = explicitParent;
+    if (parentDir === undefined) {
+      if (!selectedPath) parentDir = '';
+      else {
+        const parent = parentRelativePath(selectedPath);
+        const entry = branches[parent]?.entries.find(i => i.relativePath === selectedPath);
+        parentDir = entry?.kind === 'directory' ? entry.relativePath : parent;
+      }
+    }
+    setContextMenu(null); explorer.setPendingPreview(null); explorer.setFeedback(null);
     void onEnsureDirectoryExpanded(parentDir);
     setCreateDraft({ kind, parentRelativePath: parentDir, value: '', error: '', submitting: false });
-    requestAnimationFrame(() => {
-      createInputRef.current?.focus();
-      createInputRef.current?.scrollIntoView({ block: 'nearest' });
-    });
+    requestAnimationFrame(() => { createInputRef.current?.focus(); createInputRef.current?.scrollIntoView({ block: 'nearest' }); });
   }
 
   function cancelCreate() {
     if (submittingCreateRef.current) return;
     const returnId = createDraft?.parentRelativePath ?? '';
     setCreateDraft(null);
-    requestAnimationFrame(() => {
-      treeRef.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(returnId)}"]`)?.focus();
-    });
+    requestAnimationFrame(() => focusTreeItemById(returnId));
   }
 
   async function submitCreate() {
     if (!createDraft || submittingCreateRef.current) return;
-    const rawName = createDraft.value;
-    if (!rawName.trim()) {
+    if (!createDraft.value.trim()) {
       setCreateDraft(prev => prev ? { ...prev, error: '请输入名称。' } : null);
       createInputRef.current?.focus();
       return;
@@ -153,39 +89,25 @@ export function FolderPanel({
     submittingCreateRef.current = true;
     setCreateDraft(prev => prev ? { ...prev, submitting: true, error: '' } : null);
     try {
-      const outcome = await onCreateEntry(createDraft.parentRelativePath, rawName, createDraft.kind);
-      if (outcome.ok) {
-        setCreateDraft(null);
-      } else {
+      const outcome = await onCreateEntry(createDraft.parentRelativePath, createDraft.value, createDraft.kind);
+      if (outcome.ok) setCreateDraft(null);
+      else {
         setCreateDraft(prev => prev ? { ...prev, submitting: false, error: outcome.error.message } : null);
-        requestAnimationFrame(() => {
-          createInputRef.current?.focus();
-          createInputRef.current?.select();
-        });
+        requestAnimationFrame(() => { createInputRef.current?.focus(); createInputRef.current?.select(); });
       }
-    } finally {
-      submittingCreateRef.current = false;
-    }
+    } finally { submittingCreateRef.current = false; }
   }
 
-  // 构建扁平化的可见树行，供渲染与 WAI-ARIA 键盘导航共用
   const rows = useMemo<VisibleRow[]>(() => {
     if (!session) return [];
-    const list: VisibleRow[] = [
-      { kind: 'root', id: '', level: 1, parentId: null, expanded: expandedSet.has('') },
-    ];
+    const list: VisibleRow[] = [{ kind: 'root', id: '', level: 1, parentId: null, expanded: expandedSet.has('') }];
     if (!expandedSet.has('')) return list;
-
     const visit = (dirPath: string, level: number) => {
       const hasInlineCreate = createDraft?.parentRelativePath === dirPath;
-      if (hasInlineCreate) {
-        list.push({ kind: 'create', id: '__create', dirPath, level });
-      }
+      if (hasInlineCreate) list.push({ kind: 'create', id: '__create', dirPath, level });
       const branch = branches[dirPath];
       if (!branch || (branch.loading && branch.entries.length === 0)) {
-        if (!hasInlineCreate) {
-          list.push({ kind: 'status', id: `__loading:${dirPath}`, dirPath, level, text: '正在加载…' });
-        }
+        if (!hasInlineCreate) list.push({ kind: 'status', id: `__loading:${dirPath}`, dirPath, level, text: '正在加载…' });
         return;
       }
       if (branch.error && branch.entries.length === 0) {
@@ -193,37 +115,18 @@ export function FolderPanel({
         return;
       }
       if (branch.entries.length === 0) {
-        if (!hasInlineCreate) {
-          list.push({
-            kind: 'status',
-            id: `__empty:${dirPath}`,
-            dirPath,
-            level,
-            text: dirPath === '' ? '此文件夹为空' : '空文件夹',
-          });
-        }
+        if (!hasInlineCreate) list.push({ kind: 'status', id: `__empty:${dirPath}`, dirPath, level, text: dirPath === '' ? '此文件夹为空' : '空文件夹' });
         return;
       }
       for (const entry of branch.entries) {
-        const isDir = entry.kind === 'directory';
-        const isOpen = isDir && expandedSet.has(entry.relativePath);
+        const isOpen = entry.kind === 'directory' && expandedSet.has(entry.relativePath);
         list.push({ kind: 'entry', id: entry.relativePath, level, parentId: dirPath, entry, expanded: isOpen });
         if (isOpen) visit(entry.relativePath, level + 1);
       }
       if (branch.hasMore) {
-        list.push({
-          kind: 'more',
-          id: `__more:${dirPath}`,
-          dirPath,
-          level,
-          parentId: dirPath,
-          shown: branch.entries.length,
-          total: branch.total,
-          loading: branch.loadingMore,
-        });
+        list.push({ kind: 'more', id: `__more:${dirPath}`, dirPath, level, parentId: dirPath, shown: branch.entries.length, total: branch.total, loading: branch.loadingMore });
       }
     };
-
     visit('', 2);
     return list;
   }, [session, branches, expandedSet, createDraft?.parentRelativePath]);
@@ -233,104 +136,58 @@ export function FolderPanel({
     [rows],
   );
 
-  // 恢复上次滚动位置
-  useEffect(() => {
-    if (scrollContainer.current && savedScrollTop > 0) {
-      scrollContainer.current.scrollTop = savedScrollTop;
-    }
-  }, [session?.sessionId]);
-
-  // 定位目标条目并滚动到可见区
+  useEffect(() => { if (scrollContainer.current && savedScrollTop > 0) scrollContainer.current.scrollTop = savedScrollTop; }, [session?.sessionId]);
   useEffect(() => {
     if (!locateSignal || !treeRef.current) return;
-    const selector = `[data-tree-id="${CSS.escape(locateSignal.path)}"]`;
-    const element = treeRef.current.querySelector<HTMLElement>(selector);
-    element?.scrollIntoView({ block: 'nearest' });
+    treeRef.current.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(locateSignal.path)}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [locateSignal, rows]);
 
-  // 行内新建输入时的 Escape 优先取消行内输入，避免误关闭覆盖式抽屉
   useEffect(() => {
     if (!createDraft) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (event.isComposing || event.keyCode === 229 || composingRef.current) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      cancelCreate();
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || composingRef.current) return;
+      event.preventDefault(); event.stopImmediatePropagation(); cancelCreate();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [createDraft]);
 
-  useEffect(() => {
-    if (createDraft && !createDraft.submitting) {
-      createInputRef.current?.focus();
-    }
-  }, [createDraft?.kind, createDraft?.parentRelativePath]);
+  useEffect(() => { if (createDraft && !createDraft.submitting) createInputRef.current?.focus(); }, [createDraft?.kind, createDraft?.parentRelativePath]);
 
-  function focusRow(id: string) {
-    onFocusPath(id);
-    requestAnimationFrame(() => {
-      treeRef.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`)?.focus();
-    });
-  }
-
-  function openItemContextMenu(entry: FolderEntry, x: number, y: number) {
-    const clampedX = Math.max(8, Math.min(x, window.innerWidth - 200));
-    const clampedY = Math.max(8, Math.min(y, window.innerHeight - 170));
-    onSelectPath(entry.relativePath);
-    onFocusPath(entry.relativePath);
-    setContextMenu({ x: clampedX, y: clampedY, entry });
-  }
+  const focusRow = (id: string) => { onFocusPath(id); requestAnimationFrame(() => focusTreeItemById(id)); };
+  const openItemContextMenu = (entry: FolderEntry, x: number, y: number) => {
+    onSelectPath(entry.relativePath); onFocusPath(entry.relativePath);
+    setContextMenu({ x: Math.max(8, Math.min(x, window.innerWidth - 200)), y: Math.max(8, Math.min(y, window.innerHeight - 170)), entry });
+  };
 
   function handleTreeKeyDown(event: KeyboardEvent<HTMLDivElement>, row: Exclude<VisibleRow, { kind: 'status' | 'create' }>) {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
     const index = navigableRows.findIndex(item => item.id === row.id);
     if (index < 0) return;
-
-    if (event.key === 'ArrowDown') {
+    const { key } = event;
+    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
       event.preventDefault();
-      const next = navigableRows[Math.min(index + 1, navigableRows.length - 1)];
-      if (next) focusRow(next.id);
-    } else if (event.key === 'ArrowUp') {
+      const target = key === 'ArrowDown' ? navigableRows[Math.min(index + 1, navigableRows.length - 1)]
+        : key === 'ArrowUp' ? navigableRows[Math.max(index - 1, 0)]
+        : key === 'Home' ? navigableRows[0] : navigableRows.at(-1);
+      if (target) focusRow(target.id);
+    } else if (key === 'ArrowRight') {
       event.preventDefault();
-      const prev = navigableRows[Math.max(index - 1, 0)];
-      if (prev) focusRow(prev.id);
-    } else if (event.key === 'Home') {
-      event.preventDefault();
-      if (navigableRows[0]) focusRow(navigableRows[0].id);
-    } else if (event.key === 'End') {
-      event.preventDefault();
-      const last = navigableRows.at(-1);
-      if (last) focusRow(last.id);
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      if (row.kind === 'root') {
-        if (!row.expanded) onToggleDirectory('');
-        else if (navigableRows[index + 1]) focusRow(navigableRows[index + 1].id);
-      } else if (row.kind === 'entry' && row.entry.kind === 'directory') {
-        if (!row.expanded) onToggleDirectory(row.id);
-        else {
-          const next = navigableRows[index + 1];
-          if (next && next.level > row.level) focusRow(next.id);
-        }
+      if (row.kind === 'root' || (row.kind === 'entry' && row.entry.kind === 'directory')) {
+        if (!row.expanded) void explorer.toggleDirectory(row.id);
+        else { const next = navigableRows[index + 1]; if (next && (row.kind === 'root' || next.level > row.level)) focusRow(next.id); }
       }
-    } else if (event.key === 'ArrowLeft') {
+    } else if (key === 'ArrowLeft') {
       event.preventDefault();
-      if (row.kind === 'root') {
-        if (row.expanded) onToggleDirectory('');
-      } else if (row.kind === 'entry' && row.entry.kind === 'directory' && row.expanded) {
-        onToggleDirectory(row.id);
-      } else if (row.parentId !== null) {
-        focusRow(row.parentId);
-      }
-    } else if (!event.shiftKey && (event.key === 'Enter' || event.key === ' ')) {
+      if (row.kind === 'root') { if (row.expanded) void explorer.toggleDirectory(''); }
+      else if (row.kind === 'entry' && row.entry.kind === 'directory' && row.expanded) void explorer.toggleDirectory(row.id);
+      else if (row.parentId !== null) focusRow(row.parentId);
+    } else if (!event.shiftKey && (key === 'Enter' || key === ' ')) {
       event.preventDefault();
-      if (row.kind === 'root') onToggleDirectory('');
-      else if (row.kind === 'more') onLoadMore(row.dirPath);
-      else onOpenEntry(row.entry);
-    } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      if (row.kind === 'root') void explorer.toggleDirectory('');
+      else if (row.kind === 'more') void explorer.loadMore(row.dirPath);
+      else void explorer.openEntry(row.entry);
+    } else if (key === 'ContextMenu' || (event.shiftKey && key === 'F10')) {
       if (row.kind !== 'entry') return;
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
@@ -338,70 +195,55 @@ export function FolderPanel({
     }
   }
 
-  function handleContextMenu(event: MouseEvent<HTMLDivElement>, entry: FolderEntry) {
-    event.preventDefault();
-    openItemContextMenu(entry, event.clientX, event.clientY);
-  }
-
-  const effectiveFocused = navigableRows.some(row => row.id === focusedPath)
-    ? focusedPath
-    : navigableRows[0]?.id ?? '';
+  const effectiveFocused = navigableRows.some(row => row.id === focusedPath) ? focusedPath : navigableRows[0]?.id ?? '';
 
   return <aside className="folder-panel" aria-label="文件夹面板">
     <div className="panel-heading navigation-title folder-panel-title">
       <h2>文件夹</h2>
       <div className="folder-title-actions">
         <CommandMenu label="更多文件夹操作" disabled={busy} trigger={<MoreHorizontal16Regular />}>
-          <button type="button" onClick={onChooseFolder}>{session ? '切换文件夹…' : '打开文件夹…'}</button>
+          <button type="button" onClick={() => { void explorer.chooseFolder(); }}>{session ? '切换文件夹…' : '打开文件夹…'}</button>
           <button type="button" disabled={!activeDocument} title={activeDocument ? `定位 ${activeDocument.name} 所在目录` : '当前标签没有本地磁盘路径'}
             onClick={onOpenCurrentFolder}>打开当前文件所在文件夹</button>
           {session && <button type="button" disabled={!hasExpandedSubdirs} onClick={onCollapseAll}>全部折叠</button>}
           {session && <button type="button" onClick={onCloseFolder}>关闭文件夹</button>}
         </CommandMenu>
-        <button type="button" aria-label="收起文件夹面板" title="收起文件夹面板" onClick={onClosePanel}>
-          <Dismiss16Regular />
-        </button>
+        <button type="button" aria-label="收起文件夹面板" title="收起文件夹面板" onClick={onClosePanel}><Dismiss16Regular /></button>
       </div>
     </div>
 
     {openingNotice && <p className="folder-status-banner" role="status">{openingNotice}</p>}
 
     {pendingPreview && <div className="folder-preview-prompt" role="status">
-      <div className="folder-preview-prompt-text">
-        <span>“{pendingPreview.name}”此格式无法直接预览</span>
-      </div>
+      <div className="folder-preview-prompt-text"><span>“{pendingPreview.name}”此格式无法直接预览</span></div>
       <div className="folder-preview-prompt-actions">
-        <button type="button" className="btn-soft" disabled={busy || openingPreview}
-          onClick={() => onOpenPreviewAsPlainText(pendingPreview)}>
+        <button type="button" className="btn-soft" disabled={busy || openingPreview} onClick={() => { void explorer.openPreviewAsPlainText(pendingPreview); }}>
           {openingPreview ? '正在打开…' : '以纯文本打开'}
         </button>
-        <button type="button" aria-label="关闭纯文本提示" disabled={openingPreview}
-          onClick={onDismissPendingPreview}><Dismiss16Regular /></button>
+        <button type="button" aria-label="关闭纯文本提示" disabled={openingPreview} onClick={() => explorer.setPendingPreview(null)}><Dismiss16Regular /></button>
       </div>
     </div>}
 
     {feedback && <div className={`folder-feedback folder-feedback-${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>
       <span>{feedback.message}</span>
       <div className="folder-feedback-actions">
-        {feedback.canRefresh && session && <button type="button" onClick={() => onRefresh(selectedPath ? parentRelativePath(selectedPath) : '')}>刷新</button>}
-        <button type="button" aria-label="关闭提示" onClick={onDismissFeedback}><Dismiss16Regular /></button>
+        {feedback.canRefresh && session && <button type="button" onClick={() => { void explorer.refresh(selectedPath ? parentRelativePath(selectedPath) : ''); }}>刷新</button>}
+        <button type="button" aria-label="关闭提示" onClick={() => explorer.setFeedback(null)}><Dismiss16Regular /></button>
       </div>
     </div>}
 
     {!session ? <div className="folder-empty">
       <p>{openingNotice ? '' : '打开文件夹后，可在这里浏览和新建文件。'}</p>
       <div className="folder-empty-actions">
-        <button type="button" className="btn-soft" disabled={busy} onClick={onChooseFolder}>打开文件夹…</button>
-        {activeDocument && <button type="button" className="btn-secondary" disabled={busy} onClick={onOpenCurrentFolder}>
-          打开当前文件所在文件夹
-        </button>}
+        <button type="button" className="btn-soft" disabled={busy} onClick={() => { void explorer.chooseFolder(); }}>打开文件夹…</button>
+        {activeDocument && <button type="button" className="btn-secondary" disabled={busy} onClick={onOpenCurrentFolder}>打开当前文件所在文件夹</button>}
       </div>
-    </div> : <div className="folder-scroll" ref={scrollContainer} onScroll={event => onScrollChange(event.currentTarget.scrollTop)}>
+    </div> : <div className="folder-scroll" ref={scrollContainer} onScroll={e => onScrollChange(e.currentTarget.scrollTop)}>
       {rootBranch?.error && rootBranch.entries.length === 0 ? <div className="folder-root-error" role="alert">
         <p>{rootBranch.error.message}</p>
         <div className="folder-empty-actions">
-          <button type="button" className="btn-secondary" disabled={busy} onClick={() => onRefresh('')}>重试</button>
-          <button type="button" className="btn-soft" disabled={busy} onClick={onChooseFolder}>打开其他文件夹</button>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={() => { void explorer.refresh(''); }}>重试</button>
+          <button type="button" className="btn-soft" disabled={busy} onClick={() => { void explorer.chooseFolder(); }}>打开其他文件夹</button>
         </div>
       </div> : <div ref={treeRef} className="folder-tree" role="tree" aria-label={session.name}>
         {rows.map(row => {
@@ -409,79 +251,54 @@ export function FolderPanel({
             return <div key={row.id} className={'folder-tree-status' + (row.isError ? ' is-error' : '')}
               style={{ paddingInlineStart: `${Math.max(0, row.level - 2) * 12 + 12}px` }} role={row.isError ? 'alert' : 'status'}>
               <span>{row.text}</span>
-              {row.isError && <button type="button" onClick={() => onRefresh(row.dirPath)}>重试</button>}
+              {row.isError && <button type="button" onClick={() => { void explorer.refresh(row.dirPath); }}>重试</button>}
             </div>;
           }
-
           if (row.kind === 'create') {
-            if (!createDraft) return null;
-            return (
-              <FolderInlineCreateRow
-                key="__create"
-                draft={createDraft}
-                level={row.level}
-                inputRef={createInputRef}
-                composingRef={composingRef}
-                onChangeValue={value => setCreateDraft(prev => prev ? { ...prev, value, error: '' } : null)}
-                onSubmit={() => { void submitCreate(); }}
-                onCancel={cancelCreate}
-              />
-            );
+            return createDraft ? <FolderInlineCreateRow key="__create" draft={createDraft} level={row.level} inputRef={createInputRef}
+              composingRef={composingRef} onChangeValue={v => setCreateDraft(prev => prev ? { ...prev, value: v, error: '' } : null)}
+              onSubmit={() => { void submitCreate(); }} onCancel={cancelCreate} /> : null;
           }
-
           if (row.kind === 'root') {
             return <div key="__root" role="treeitem" data-tree-id="" aria-level={1} aria-expanded={row.expanded}
               aria-selected={selectedPath === ''} tabIndex={effectiveFocused === '' ? 0 : -1}
-              className={'folder-row folder-root-row' + (selectedPath === '' ? ' is-selected' : '')}
-              title={session.path}
-              onClick={() => { onSelectPath(''); onFocusPath(''); onToggleDirectory(''); }}
-              onKeyDown={event => handleTreeKeyDown(event, row)}>
-              <span className="folder-chevron" aria-hidden="true">
-                {row.expanded ? <ChevronDown16Regular /> : <ChevronRight16Regular />}
-              </span>
+              className={'folder-row folder-root-row' + (selectedPath === '' ? ' is-selected' : '')} title={session.path}
+              onClick={() => { onSelectPath(''); onFocusPath(''); void explorer.toggleDirectory(''); }}
+              onKeyDown={e => handleTreeKeyDown(e, row)}>
+              <span className="folder-chevron" aria-hidden="true">{row.expanded ? <ChevronDown16Regular /> : <ChevronRight16Regular />}</span>
               <span className="folder-root-name">{session.name}</span>
-              <span className="folder-row-tools" onClick={event => event.stopPropagation()}>
-                <button type="button" aria-label="新建文件" title="新建文件" disabled={busy}
-                  onClick={() => startCreate('file')}><DocumentAdd16Regular /></button>
-                <button type="button" aria-label="新建文件夹" title="新建文件夹" disabled={busy}
-                  onClick={() => startCreate('directory')}><FolderAdd16Regular /></button>
-                <button type="button" aria-label="刷新文件夹" title="刷新文件夹" disabled={busy}
-                  onClick={() => onRefresh()}><ArrowClockwise16Regular /></button>
+              <span className="folder-row-tools" onClick={e => e.stopPropagation()}>
+                <button type="button" aria-label="新建文件" title="新建文件" disabled={busy} onClick={() => startCreate('file')}><DocumentAdd16Regular /></button>
+                <button type="button" aria-label="新建文件夹" title="新建文件夹" disabled={busy} onClick={() => startCreate('directory')}><FolderAdd16Regular /></button>
+                <button type="button" aria-label="刷新文件夹" title="刷新文件夹" disabled={busy} onClick={() => { void explorer.refresh(); }}><ArrowClockwise16Regular /></button>
               </span>
             </div>;
           }
-
           if (row.kind === 'more') {
             return <div key={row.id} role="treeitem" data-tree-id={row.id} aria-level={row.level} aria-selected={false}
-              tabIndex={effectiveFocused === row.id ? 0 : -1}
-              className="folder-row folder-more-row"
+              tabIndex={effectiveFocused === row.id ? 0 : -1} className="folder-row folder-more-row"
               style={{ paddingInlineStart: `${Math.max(0, row.level - 2) * 12 + 12}px` }}
-              onClick={() => { if (!row.loading) onLoadMore(row.dirPath); }}
-              onKeyDown={event => handleTreeKeyDown(event, row)}>
+              onClick={() => { if (!row.loading) void explorer.loadMore(row.dirPath); }} onKeyDown={e => handleTreeKeyDown(e, row)}>
               <span>{row.loading ? '正在加载更多…' : `加载更多（已显示 ${row.shown} / ${row.total}）`}</span>
             </div>;
           }
-
           const { entry } = row;
           const isDir = entry.kind === 'directory';
           const isActiveDoc = activeRelativePath !== null && activeRelativePath.toLowerCase() === entry.relativePath.toLowerCase();
           const isSelected = selectedPath === entry.relativePath;
           const fullTitle = `${session.path}\\${entry.relativePath.replace(/\//g, '\\')}`;
-          const rowIndent = Math.max(0, row.level - 2) * 12 + (isDir ? 6 : 10);
           return <div key={entry.relativePath} role="treeitem" data-tree-id={entry.relativePath}
             data-entry-kind={entry.kind} data-capability={entry.capability}
             aria-level={row.level} aria-expanded={isDir ? row.expanded : undefined}
             aria-selected={isSelected} aria-current={isActiveDoc ? 'true' : undefined}
             tabIndex={effectiveFocused === entry.relativePath ? 0 : -1}
             className={'folder-row' + (isSelected ? ' is-selected' : '') + (isActiveDoc ? ' is-active-doc' : '') + (entry.kind === 'link' ? ' is-link' : '')}
-            style={{ paddingInlineStart: `${rowIndent}px` }}
+            style={{ paddingInlineStart: `${Math.max(0, row.level - 2) * 12 + (isDir ? 6 : 10)}px` }}
             title={entry.kind === 'link' ? `${fullTitle}（符号链接或目录联接，无法在目录树中打开）` : fullTitle}
-            onClick={() => onOpenEntry(entry)}
-            onContextMenu={event => handleContextMenu(event, entry)}
-            onKeyDown={event => handleTreeKeyDown(event, row)}>
-            {isDir && <span className="folder-chevron" aria-hidden="true">
-              {row.expanded ? <ChevronDown16Regular /> : <ChevronRight16Regular />}
-            </span>}
+            onClick={() => { void explorer.openEntry(entry); }}
+            onContextMenu={(e: MouseEvent<HTMLDivElement>) => { e.preventDefault(); openItemContextMenu(entry, e.clientX, e.clientY); }}
+            onKeyDown={e => handleTreeKeyDown(e, row)}>
+            {isDir && <span className="folder-chevron" aria-hidden="true">{row.expanded ? <ChevronDown16Regular /> : <ChevronRight16Regular />}</span>}
             <span className="folder-entry-icon" aria-hidden="true">{entryIcon(entry, row.expanded)}</span>
             <span className="folder-entry-name">{entry.name}</span>
             {entry.kind === 'link' && <span className="folder-entry-badge">链接</span>}
@@ -492,15 +309,12 @@ export function FolderPanel({
 
     {contextMenu && (
       <FolderContextMenu
-        contextMenu={contextMenu}
-        expandedSet={expandedSet}
-        onClose={closeContextMenu}
-        onFocusTreeItem={focusTreeItemById}
+        contextMenu={contextMenu} expandedSet={expandedSet} onClose={closeContextMenu} onFocusTreeItem={focusTreeItemById}
         onStartCreate={(kind, dir) => startCreate(kind, dir)}
-        onToggleDirectory={onToggleDirectory}
-        onRefresh={onRefresh}
-        onOpenPreviewAsPlainText={onOpenPreviewAsPlainText}
-        onOpenEntry={onOpenEntry}
+        onToggleDirectory={p => { void explorer.toggleDirectory(p); }}
+        onRefresh={p => { void explorer.refresh(p); }}
+        onOpenPreviewAsPlainText={e => { void explorer.openPreviewAsPlainText(e); }}
+        onOpenEntry={e => { void explorer.openEntry(e); }}
       />
     )}
   </aside>;

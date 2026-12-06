@@ -13,7 +13,7 @@ import type { ScrollbarMode } from '../local/repository';
 import { DocumentFind } from './DocumentFind';
 import { CommandMenu } from './CommandMenu';
 import { isImeComposing } from './format';
-import { scrollbarOptions } from './WorkspaceRail';
+import { ScrollbarMenu } from './WorkspaceRail';
 import { useToolbarWidth } from './useToolbarWidth';
 
 const zoomOptions = [['auto', '自动'], ['page-width', '适合页宽'], ['page-fit', '适合页面'], ['page-actual', '实际大小'],
@@ -222,9 +222,7 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
           <CommandMenu label="更多页面选项" disabled={disabled} closeParent trigger={<>更多页面选项</>}>
             {moreView.map(([action, label]) => <button key={action} onClick={() => onAction(action)}>{label}</button>)}
           </CommandMenu>
-          <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
-            {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={mode === scrollbarMode} onClick={() => onScrollbar(mode)}>{label}</button>)}
-          </CommandMenu>
+          <ScrollbarMenu scrollbarMode={scrollbarMode} onScrollbar={onScrollbar} />
         </CommandMenu>
         <button aria-label="折叠 PDF 工具栏" title="折叠工具栏" onClick={onCollapse}><ChevronUp16Regular /></button>
       </>}

@@ -8,7 +8,7 @@ import { copyText } from '../text/document';
 import { CommandMenu } from '../ui/CommandMenu';
 import { FloatingActionDock } from '../ui/FloatingActionDock';
 import { InlineFindBar } from '../ui/InlineFindBar';
-import { scrollbarOptions } from '../ui/WorkspaceRail';
+import { ScrollbarMenu } from '../ui/WorkspaceRail';
 import type { DocumentCommandHandle } from '../workspace/document-commands';
 import { renderWordContent } from './render';
 import {
@@ -452,10 +452,7 @@ export function WordPane({
       </section>
 
       <section aria-label="显示选项">
-        <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
-          {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={mode === scrollbarMode}
-            onClick={() => onScrollbar(mode)}>{label}</button>)}
-        </CommandMenu>
+        <ScrollbarMenu scrollbarMode={scrollbarMode} onScrollbar={onScrollbar} />
       </section>
     </FloatingActionDock>
   </div>;

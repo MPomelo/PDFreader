@@ -12,9 +12,8 @@ import { MarkdownRenderer } from '../translation/MarkdownRenderer';
 import { isImage, loadImage, relativePath } from './attachments';
 import { attachmentSource, copyText, supportsNativeAttachments, type TextTab } from './document';
 import { StatusBar } from '../ui/StatusBar';
-import { CommandMenu } from '../ui/CommandMenu';
 import { FloatingActionDock } from '../ui/FloatingActionDock';
-import { scrollbarOptions } from '../ui/WorkspaceRail';
+import { ScrollbarMenu } from '../ui/WorkspaceRail';
 import type { ScrollbarMode } from '../local/repository';
 import { EMPTY_HISTORY, type HistoryState } from '../workspace/document-commands';
 
@@ -370,10 +369,7 @@ export function TextPane({
       <section aria-label="文本视图选项">
         <button type="button" disabled={busy} aria-pressed={tab.wrap} onClick={onWrap}>自动换行</button>
         {showUtf8Convert && <button type="button" disabled={busy} onClick={onUtf8}>转换为 UTF-8</button>}
-        <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
-          {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={mode === scrollbarMode}
-            onClick={() => onScrollbar(mode)}>{label}</button>)}
-        </CommandMenu>
+        <ScrollbarMenu scrollbarMode={scrollbarMode} onScrollbar={onScrollbar} />
       </section>
     </FloatingActionDock>
   </div>;

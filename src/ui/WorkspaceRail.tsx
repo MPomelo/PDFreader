@@ -19,6 +19,12 @@ export type NavigationView = keyof typeof navigationViews;
 export type LayoutPreset = 'single' | 'translation' | 'stacked' | 'all';
 export const scrollbarOptions = Object.entries(SCROLLBAR_MODES) as [ScrollbarMode, string][];
 
+export function ScrollbarMenu({ scrollbarMode, onScrollbar }: { scrollbarMode: ScrollbarMode; onScrollbar: (mode: ScrollbarMode) => void }) {
+  return <CommandMenu label="滚动条显示" trigger={<>滚动条显示</>} closeParent>
+    {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={scrollbarMode === mode} onClick={() => onScrollbar(mode)}>{label}</button>)}
+  </CommandMenu>;
+}
+
 export function LayoutMenu({ busy, workspace, reading, maximized, nested = false, scrollbarMode,
   onPreset, onToggleColumn, onReset, onRestore, onReading, onScrollbar }: {
   busy: boolean; workspace: Workspace; reading: boolean; maximized: Column | null; nested?: boolean; scrollbarMode: ScrollbarMode;
@@ -41,9 +47,7 @@ export function LayoutMenu({ busy, workspace, reading, maximized, nested = false
       <button onClick={onReset}>恢复默认比例</button>
       <button aria-pressed={reading} onClick={onReading}>{reading ? '退出专注阅读' : '专注阅读'}<kbd>Alt+Z</kbd></button>
     </section>
-    <CommandMenu label="滚动条显示" trigger={<>滚动条显示</>} closeParent>
-      {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={scrollbarMode === mode} onClick={() => onScrollbar(mode)}>{label}</button>)}
-    </CommandMenu>
+    <ScrollbarMenu scrollbarMode={scrollbarMode} onScrollbar={onScrollbar} />
   </CommandMenu>;
 }
 

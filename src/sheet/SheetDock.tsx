@@ -1,8 +1,7 @@
 import { Add16Regular, Copy16Regular, Delete16Regular, Search20Regular } from '@fluentui/react-icons';
 import type { ScrollbarMode } from '../local/repository';
-import { CommandMenu } from '../ui/CommandMenu';
 import { FloatingActionDock } from '../ui/FloatingActionDock';
-import { scrollbarOptions } from '../ui/WorkspaceRail';
+import { ScrollbarMenu } from '../ui/WorkspaceRail';
 import { isDelimitedFormat, type SheetTab } from './sheet';
 
 type Props = {
@@ -95,17 +94,7 @@ export function SheetDock({
             <span>切换编码</span><kbd>{tab.encoding ?? 'UTF-8'}</kbd>
           </button>
         )}
-        <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
-          {scrollbarOptions.map(([mode, label]) => (
-            <button
-              key={mode}
-              aria-pressed={mode === scrollbarMode}
-              onClick={() => onScrollbar(mode)}
-            >
-              {label}
-            </button>
-          ))}
-        </CommandMenu>
+        <ScrollbarMenu scrollbarMode={scrollbarMode} onScrollbar={onScrollbar} />
       </section>
     </FloatingActionDock>
   );

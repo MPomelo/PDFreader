@@ -4,36 +4,29 @@ import { APP_EVENTS, onAppEvent } from '../local/events';
 import { aiClient } from './client';
 import type { ModelOption, ModelSelectorGroup } from './ModelSelector';
 import {
-  CHATGPT_OAUTH_PROVIDER_ID,
-  isDedicatedTranslationProtocol,
-  protocolRequiresModel,
-  type AiProvidersConfig,
+  CHATGPT_OAUTH_PROVIDER_ID, isDedicatedTranslationProtocol, protocolRequiresModel,
+  type AiProvider, type AiProvidersConfig, type AiSelection,
 } from './types';
 
 export function useAiProvidersConfig() {
   const [aiConfig, setAiConfig] = useState<AiProvidersConfig | null>(null);
-
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
-    const load = () => {
-      void aiClient
-        .loadConfig()
-        .then(cfg => {
-          if (active) setAiConfig(cfg);
-        })
-        .catch(() => {});
-    };
+    const load = () => { void aiClient.loadConfig().then(cfg => { if (active) setAiConfig(cfg); }).catch(() => {}); };
     load();
     const stop = onAppEvent(APP_EVENTS.aiConfigChanged, load);
-    return () => {
-      active = false;
-      stop();
-    };
+    return () => { active = false; stop(); };
   }, []);
-
   return [aiConfig, setAiConfig] as const;
 }
+
+const makeOption = (
+  p: AiProvider, modelId: string, displayLabel: string, defaultSel: AiSelection | null | undefined, reasoning?: boolean, isDefaultOverride?: boolean,
+): ModelOption => ({
+  providerId: p.id, providerName: p.name, protocol: p.protocol, modelId, displayLabel, reasoning,
+  isDefault: isDefaultOverride ?? (defaultSel?.providerId === p.id && defaultSel.modelId === modelId),
+});
 
 export function buildChatModelGroups(
   aiConfig: AiProvidersConfig | null,
@@ -45,142 +38,51 @@ export function buildChatModelGroups(
   },
 ): ModelSelectorGroup[] {
   if (!aiConfig) return [];
-  const groups: ModelSelectorGroup[] = [];
-  for (const p of aiConfig.providers) {
-    if (!p.enabled || isDedicatedTranslationProtocol(p.protocol)) continue;
-    if (p.protocol === 'chatgpt-oauth') {
-      const items: ModelOption[] = options.chatgptModels.map(item => ({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        modelId: item.slug,
-        displayLabel: item.name,
-        isDefault:
-          aiConfig.defaultChat?.providerId === p.id &&
-          (aiConfig.defaultChat.modelId === item.slug ||
-            (!aiConfig.defaultChat.modelId && item.slug === options.chatgptModels[0]?.slug)),
-      }));
-      groups.push({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        options: items,
-        emptyHint: options.chatgptError || '未登录 ChatGPT 订阅',
-        emptyActionLabel: '去登录',
-        onEmptyAction: () => options.onOpenSettings(CHATGPT_OAUTH_PROVIDER_ID),
-      });
-      continue;
-    }
-    if (p.protocol === 'ollama') {
-      const mergedIds = new Set<string>();
-      const items: ModelOption[] = [];
-      for (const m of p.models) {
-        if (!m.enabled || !m.forChat) continue;
-        mergedIds.add(m.id);
-        items.push({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          modelId: m.id,
-          displayLabel: m.label || m.id,
-          reasoning: m.reasoning,
-          isDefault:
-            aiConfig.defaultChat?.providerId === p.id && aiConfig.defaultChat.modelId === m.id,
-        });
+  const def = aiConfig.defaultChat;
+  return aiConfig.providers
+    .filter(p => p.enabled && !isDedicatedTranslationProtocol(p.protocol))
+    .map(p => {
+      const base = { providerId: p.id, providerName: p.name, protocol: p.protocol };
+      if (p.protocol === 'chatgpt-oauth') {
+        return {
+          ...base,
+          options: options.chatgptModels.map(item => makeOption(
+            p, item.slug, item.name, def, undefined,
+            def?.providerId === p.id && (def.modelId === item.slug || (!def.modelId && item.slug === options.chatgptModels[0]?.slug)),
+          )),
+          emptyHint: options.chatgptError || '未登录 ChatGPT 订阅',
+          emptyActionLabel: '去登录',
+          onEmptyAction: () => options.onOpenSettings(CHATGPT_OAUTH_PROVIDER_ID),
+        };
       }
-      for (const liveId of options.ollamaLiveModels[p.id] ?? []) {
-        if (mergedIds.has(liveId)) continue;
-        items.push({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          modelId: liveId,
-          displayLabel: liveId,
-          isDefault:
-            aiConfig.defaultChat?.providerId === p.id && aiConfig.defaultChat.modelId === liveId,
-        });
+      const items = p.models.filter(m => m.enabled && m.forChat).map(m => makeOption(p, m.id, m.label || m.id, def, m.reasoning));
+      if (p.protocol === 'ollama') {
+        const seen = new Set(items.map(i => i.modelId));
+        for (const liveId of options.ollamaLiveModels[p.id] ?? []) {
+          if (!seen.has(liveId)) items.push(makeOption(p, liveId, liveId, def));
+        }
+        return { ...base, options: items, emptyHint: '未检测到本地 Ollama 模型' };
       }
-      groups.push({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        options: items,
-        emptyHint: '未检测到本地 Ollama 模型',
-      });
-      continue;
-    }
-
-    const items: ModelOption[] = p.models
-      .filter(m => m.enabled && m.forChat)
-      .map(m => ({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        modelId: m.id,
-        displayLabel: m.label || m.id,
-        reasoning: m.reasoning,
-        isDefault:
-          aiConfig.defaultChat?.providerId === p.id && aiConfig.defaultChat.modelId === m.id,
-      }));
-    groups.push({
-      providerId: p.id,
-      providerName: p.name,
-      protocol: p.protocol,
-      options: items,
-      emptyHint: '尚未勾选启用的对话模型',
-      emptyActionLabel: '去勾选',
-      onEmptyAction: () => options.onOpenSettings(p.id),
+      return {
+        ...base, options: items, emptyHint: '尚未勾选启用的对话模型',
+        emptyActionLabel: '去勾选', onEmptyAction: () => options.onOpenSettings(p.id),
+      };
     });
-  }
-  return groups;
 }
 
-export function buildTranslationModelGroups(
-  aiConfig: AiProvidersConfig | null,
-): ModelSelectorGroup[] {
+export function buildTranslationModelGroups(aiConfig: AiProvidersConfig | null): ModelSelectorGroup[] {
   if (!aiConfig) return [];
+  const def = aiConfig.defaultTranslation;
   const groups: ModelSelectorGroup[] = [];
   for (const p of aiConfig.providers) {
     if (!p.enabled || p.protocol === 'chatgpt-oauth') continue;
+    const base = { providerId: p.id, providerName: p.name, protocol: p.protocol };
     if (!protocolRequiresModel(p.protocol)) {
-      groups.push({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        options: [
-          {
-            providerId: p.id,
-            providerName: p.name,
-            protocol: p.protocol,
-            modelId: '',
-            displayLabel: p.name,
-            isDefault: aiConfig.defaultTranslation?.providerId === p.id,
-          },
-        ],
-      });
+      groups.push({ ...base, options: [makeOption(p, '', p.name, def, undefined, def?.providerId === p.id)] });
       continue;
     }
-    const items: ModelOption[] = p.models
-      .filter(m => m.enabled && m.forTranslation)
-      .map(m => ({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        modelId: m.id,
-        displayLabel: m.label || m.id,
-        reasoning: m.reasoning,
-        isDefault:
-          aiConfig.defaultTranslation?.providerId === p.id &&
-          aiConfig.defaultTranslation.modelId === m.id,
-      }));
-    if (items.length > 0) {
-      groups.push({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        options: items,
-      });
-    }
+    const items = p.models.filter(m => m.enabled && m.forTranslation).map(m => makeOption(p, m.id, m.label || m.id, def, m.reasoning));
+    if (items.length) groups.push({ ...base, options: items });
   }
   return groups;
 }

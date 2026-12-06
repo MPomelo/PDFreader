@@ -1,210 +1,37 @@
-.word-pane {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  background: var(--canvas, var(--surface));
-  color: var(--text);
-  overflow: hidden;
-}
-
+.word-pane { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--canvas, var(--surface)); color: var(--text); overflow: hidden; }
 .word-status-banner {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--warning);
-  color: var(--warning-text);
-  font-size: var(--ui-compact-font-size);
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 12px;
+  border-bottom: 1px solid var(--border-subtle); background: var(--warning); color: var(--warning-text); font-size: var(--ui-compact-font-size);
+  & button { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; &:hover { background: color-mix(in srgb, currentColor 12%, transparent); } }
 }
-
-.word-status-banner button {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
+.word-viewport { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 18px 16px 48px; background: color-mix(in srgb, var(--panel) 72%, var(--surface)); }
+.word-stage { margin: 0 auto; width: fit-content; min-width: min(100%, 320px); max-width: 100%; transform-origin: top center; }
+.word-docx-host {
+  & .word-docx-wrapper {
+    background: transparent !important; padding: 0 !important; display: flex; flex-direction: column; align-items: center; gap: 16px;
+    & > section.word-docx { background: #ffffff !important; color: #1a1d21 !important; box-shadow: var(--shadow-md); border-radius: 4px; margin-bottom: 0 !important; max-width: 100%; box-sizing: border-box; overflow-x: auto; }
+  }
+  & a { color: #1d63c4; text-decoration: underline; cursor: pointer; }
+  & img { max-width: 100%; height: auto; }
 }
-
-.word-status-banner button:hover {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-
-.word-viewport {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding: 18px 16px 48px;
-  background: color-mix(in srgb, var(--panel) 72%, var(--surface));
-}
-
-.word-stage {
-  margin: 0 auto;
-  width: fit-content;
-  min-width: min(100%, 320px);
-  max-width: 100%;
-  transform-origin: top center;
-}
-
-/* 独立样式隔离的纸张容器：深浅双主题下保持文档原始黑字/图片/公式高可读性 */
-.word-docx-host .word-docx-wrapper {
-  background: transparent !important;
-  padding: 0 !important;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-}
-
-.word-docx-host .word-docx-wrapper > section.word-docx {
-  background: #ffffff !important;
-  color: #1a1d21 !important;
-  box-shadow: var(--shadow-md);
-  border-radius: 4px;
-  margin-bottom: 0 !important;
-  max-width: 100%;
-  box-sizing: border-box;
-  overflow-x: auto;
-}
-
-:root[data-theme="dark"] .word-docx-host .word-docx-wrapper > section.word-docx,
-:root[data-theme="dark"] .word-paper {
-  background: #f5f6f8 !important;
-  color: #1a1d21 !important;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-}
-
+:root[data-theme="dark"] :is(.word-docx-host .word-docx-wrapper > section.word-docx, .word-paper) { background: #f5f6f8 !important; color: #1a1d21 !important; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); }
 .word-paper {
-  width: min(820px, 100%);
-  min-height: 420px;
-  margin: 0 auto;
-  padding: 36px 44px;
-  border-radius: 4px;
-  background: #ffffff;
-  color: #1a1d21;
-  box-shadow: var(--shadow-md);
-  line-height: 1.75;
-  font-size: 14.5px;
-  box-sizing: border-box;
-  user-select: text;
+  width: min(820px, 100%); min-height: 420px; margin: 0 auto; padding: 36px 44px; border-radius: 4px;
+  background: #ffffff; color: #1a1d21; box-shadow: var(--shadow-md); line-height: 1.75; font-size: 14.5px; box-sizing: border-box; user-select: text;
+  & :is(h1, h2, h3, h4, h5, h6) { margin: 1.1em 0 0.45em; line-height: 1.35; color: #111418; }
+  & p { margin: 0.45em 0; white-space: pre-wrap; word-break: break-word; }
+  & table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  & :is(td, th) { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; }
+  & a { color: #1d63c4; text-decoration: underline; cursor: pointer; }
+  & img.word-embedded-img { max-width: 100%; height: auto; }
 }
-
-.word-paper h1,
-.word-paper h2,
-.word-paper h3,
-.word-paper h4,
-.word-paper h5,
-.word-paper h6 {
-  margin: 1.1em 0 0.45em;
-  line-height: 1.35;
-  color: #111418;
-}
-
-.word-paper p {
-  margin: 0.45em 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.word-paper table {
-  border-collapse: collapse;
-  width: 100%;
-  margin: 12px 0;
-}
-
-.word-paper td,
-.word-paper th {
-  border: 1px solid #cbd5e1;
-  padding: 6px 8px;
-  vertical-align: top;
-}
-
-.word-paper a,
-.word-docx-host a {
-  color: #1d63c4;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.word-paper img.word-embedded-img,
-.word-docx-host img {
-  max-width: 100%;
-  height: auto;
-}
-
-/* 原生 MathML 数学公式排版增强 */
-.word-math-inline {
-  display: inline-flex;
-  align-items: baseline;
-  vertical-align: baseline;
-  margin: 0 1px;
-  user-select: text;
-}
-
-.word-math-block {
-  display: block;
-  text-align: center;
-  margin: 10px 0;
-  overflow-x: auto;
-  user-select: text;
-}
-
-.word-math-inline math,
-.word-math-block math {
-  font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", serif;
-  font-size: 1.05em;
-  color: inherit;
-}
-
-.word-bookmark-flash {
-  animation: word-bookmark-pulse 1.6s ease;
-}
-
-@keyframes word-bookmark-pulse {
-  0% { background-color: rgba(250, 204, 21, 0.5); }
-  100% { background-color: transparent; }
-}
-
-/* CSS Custom Highlight API 零 DOM 破坏查找高亮 */
-::highlight(word-find-all) {
-  background-color: rgba(250, 204, 21, 0.42);
-  color: #111827;
-}
-
-::highlight(word-find-current) {
-  background-color: rgba(249, 115, 22, 0.72);
-  color: #ffffff;
-}
-
-.word-outline-popup {
-  max-height: 280px;
-  max-width: 280px;
-  overflow-y: auto;
-}
-
-.word-outline-item {
-  width: 100%;
-  justify-content: flex-start !important;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.word-empty-hint {
-  color: #64748b;
-  text-align: center;
-  padding: 24px 0;
-}
+.word-math-inline { display: inline-flex; align-items: baseline; vertical-align: baseline; margin: 0 1px; user-select: text; }
+.word-math-block { display: block; text-align: center; margin: 10px 0; overflow-x: auto; user-select: text; }
+:is(.word-math-inline, .word-math-block) math { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", serif; font-size: 1.05em; color: inherit; }
+.word-bookmark-flash { animation: word-bookmark-pulse 1.6s ease; }
+@keyframes word-bookmark-pulse { 0% { background-color: rgba(250, 204, 21, 0.5); } 100% { background-color: transparent; } }
+::highlight(word-find-all) { background-color: rgba(250, 204, 21, 0.42); color: #111827; }
+::highlight(word-find-current) { background-color: rgba(249, 115, 22, 0.72); color: #ffffff; }
+.word-outline-popup { max-height: 280px; max-width: 280px; overflow-y: auto; }
+.word-outline-item { width: 100%; justify-content: flex-start !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.word-empty-hint { color: #64748b; text-align: center; padding: 24px 0; }

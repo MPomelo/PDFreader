@@ -306,6 +306,24 @@ struct RequestOptions<'a> {
     download_limit: Option<usize>,
 }
 
+impl<'a> RequestOptions<'a> {
+    fn base(url: &'a url::Url, cancel: &'a AtomicBool, timeout: Duration) -> Self {
+        Self {
+            url,
+            auth: "none",
+            secret: None,
+            region: None,
+            body: None,
+            cancel,
+            timeout,
+            content_type: "application/json",
+            accept: "application/json",
+            consumer: StreamConsumer::None,
+            download_limit: None,
+        }
+    }
+}
+
 pub fn request(
     url: &url::Url,
     auth: &str,
@@ -314,20 +332,8 @@ pub fn request(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<Response, String> {
-    request_with(RequestOptions {
-        url,
-        auth,
-        secret,
-        region: None,
-        body,
-        cancel,
-        timeout,
-        content_type: "application/json",
-        accept: "application/json",
-        consumer: StreamConsumer::None,
-        download_limit: None,
-    })
-    .map(|(response, _)| response)
+    request_with(RequestOptions { auth, secret, body, ..RequestOptions::base(url, cancel, timeout) })
+        .map(|(r, _)| r)
 }
 
 pub fn request_azure(
@@ -338,20 +344,8 @@ pub fn request_azure(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<Response, String> {
-    request_with(RequestOptions {
-        url,
-        auth: "azure-key",
-        secret,
-        region,
-        body,
-        cancel,
-        timeout,
-        content_type: "application/json",
-        accept: "application/json",
-        consumer: StreamConsumer::None,
-        download_limit: None,
-    })
-    .map(|(response, _)| response)
+    request_with(RequestOptions { auth: "azure-key", secret, region, body, ..RequestOptions::base(url, cancel, timeout) })
+        .map(|(r, _)| r)
 }
 
 pub fn request_form(
@@ -361,19 +355,11 @@ pub fn request_form(
     timeout: Duration,
 ) -> Result<Response, String> {
     request_with(RequestOptions {
-        url,
-        auth: "none",
-        secret: None,
-        region: None,
         body: Some(body),
-        cancel,
-        timeout,
         content_type: "application/x-www-form-urlencoded",
-        accept: "application/json",
-        consumer: StreamConsumer::None,
-        download_limit: None,
+        ..RequestOptions::base(url, cancel, timeout)
     })
-    .map(|(response, _)| response)
+    .map(|(r, _)| r)
 }
 
 pub fn request_sse(
@@ -386,19 +372,14 @@ pub fn request_sse(
     on_event: &mut dyn FnMut(&str, &str, &str) -> Result<bool, String>,
 ) -> Result<Response, String> {
     request_with(RequestOptions {
-        url,
         auth,
         secret,
-        region: None,
         body,
-        cancel,
-        timeout,
-        content_type: "application/json",
         accept: "text/event-stream",
         consumer: StreamConsumer::Sse(on_event),
-        download_limit: None,
+        ..RequestOptions::base(url, cancel, timeout)
     })
-    .map(|(response, _)| response)
+    .map(|(r, _)| r)
 }
 
 pub fn request_ndjson(
@@ -409,19 +390,12 @@ pub fn request_ndjson(
     chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>,
 ) -> Result<Response, String> {
     request_with(RequestOptions {
-        url,
-        auth: "none",
-        secret: None,
-        region: None,
         body: Some(body),
-        cancel,
-        timeout,
-        content_type: "application/json",
         accept: "application/x-ndjson",
         consumer: StreamConsumer::Bytes(chunk),
-        download_limit: None,
+        ..RequestOptions::base(url, cancel, timeout)
     })
-    .map(|(response, _)| response)
+    .map(|(r, _)| r)
 }
 
 pub fn download(
@@ -432,19 +406,13 @@ pub fn download(
     chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>,
 ) -> Result<(u32, Option<String>), String> {
     request_with(RequestOptions {
-        url,
-        auth: "none",
-        secret: None,
-        region: None,
-        body: None,
-        cancel,
-        timeout,
         content_type: "application/octet-stream",
         accept: "application/octet-stream",
         consumer: StreamConsumer::Bytes(chunk),
         download_limit: Some(limit),
+        ..RequestOptions::base(url, cancel, timeout)
     })
-    .map(|(response, redirect)| (response.status, redirect))
+    .map(|(r, redirect)| (r.status, redirect))
 }
 
 fn request_with(options: RequestOptions<'_>) -> Result<(Response, Option<String>), String> {

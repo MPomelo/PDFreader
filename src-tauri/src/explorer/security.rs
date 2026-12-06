@@ -45,55 +45,34 @@ extern "system" {
 
 pub fn user_display_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
-    #[cfg(windows)]
-    {
-        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{unc}");
-        }
-        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
-            return stripped.to_string();
-        }
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    }
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        return stripped.to_string();
     }
     raw.into_owned()
 }
 
 pub(super) fn folder_display_name(canonical: &Path, display: &str) -> String {
-    if let Some(name) = canonical.file_name().and_then(|s| s.to_str()) {
-        if !name.is_empty() {
-            return name.to_string();
-        }
-    }
-    display.to_string()
+    canonical
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| display.to_string(), str::to_string)
 }
 
 pub(super) fn same_canonical_path(left: &Path, right: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
-    }
-    #[cfg(not(windows))]
-    {
-        left == right
-    }
+    left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
 }
 
-#[cfg(windows)]
 pub(super) fn has_reparse_attribute(attributes: u32) -> bool {
     (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
 }
 
 pub(super) fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if has_reparse_attribute(meta.file_attributes()) {
-            return true;
-        }
-    }
-    false
+    use std::os::windows::fs::MetadataExt;
+    meta.file_type().is_symlink() || has_reparse_attribute(meta.file_attributes())
 }
 
 pub fn classify_file_name(name: &str) -> (EntryCapability, Option<DocumentKind>) {
@@ -149,7 +128,6 @@ pub fn parse_relative_path(raw: &str, allow_empty: bool) -> Result<(String, Vec<
     Ok((segments.join("/"), segments))
 }
 
-#[cfg(windows)]
 pub(super) fn final_path_from_handle(file: &File) -> Result<PathBuf, ExplorerError> {
     use std::ffi::OsString;
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
@@ -167,48 +145,19 @@ pub(super) fn final_path_from_handle(file: &File) -> Result<PathBuf, ExplorerErr
     Ok(PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
 }
 
-#[cfg(not(windows))]
-pub(super) fn final_path_from_handle(_file: &File) -> Result<PathBuf, ExplorerError> {
-    Err(ExplorerError::new(ExplorerErrorCode::IoError, "非 Windows 平台路径句柄解析不可用。"))
-}
-
 pub(super) fn verify_within_root(final_path: &Path, canonical_root: &Path, expected_segments: &[String]) -> Result<(), ExplorerError> {
-    let root_components: Vec<Component<'_>> = canonical_root.components().collect();
-    let target_components: Vec<Component<'_>> = final_path.components().collect();
-    if target_components.len() != root_components.len() + expected_segments.len() {
-        return Err(ExplorerError::new(ExplorerErrorCode::OutsideRoot, "目标路径超出当前打开的文件夹范围。"));
+    let root_parts: Vec<Component<'_>> = canonical_root.components().collect();
+    let target_parts: Vec<Component<'_>> = final_path.components().collect();
+    let outside = || ExplorerError::new(ExplorerErrorCode::OutsideRoot, "目标路径超出当前打开的文件夹范围。");
+    if target_parts.len() != root_parts.len() + expected_segments.len() {
+        return Err(outside());
     }
-    for (root_part, target_part) in root_components.iter().zip(target_components.iter()) {
-        let matches = {
-            #[cfg(windows)]
-            {
-                root_part.as_os_str().to_string_lossy().eq_ignore_ascii_case(&target_part.as_os_str().to_string_lossy())
-            }
-            #[cfg(not(windows))]
-            {
-                root_part == target_part
-            }
-        };
-        if !matches {
-            return Err(ExplorerError::new(ExplorerErrorCode::OutsideRoot, "目标路径超出当前打开的文件夹范围。"));
-        }
+    if root_parts.iter().zip(&target_parts).any(|(r, t)| !r.as_os_str().to_string_lossy().eq_ignore_ascii_case(&t.as_os_str().to_string_lossy())) {
+        return Err(outside());
     }
-    for (expected, actual_part) in expected_segments.iter().zip(target_components[root_components.len()..].iter()) {
-        let Component::Normal(actual) = actual_part else {
-            return Err(ExplorerError::new(ExplorerErrorCode::OutsideRoot, "目标路径超出当前打开的文件夹范围。"));
-        };
-        let actual_str = actual.to_string_lossy();
-        let matches = {
-            #[cfg(windows)]
-            {
-                actual_str.eq_ignore_ascii_case(expected)
-            }
-            #[cfg(not(windows))]
-            {
-                actual_str == expected.as_str()
-            }
-        };
-        if !matches {
+    for (expected, actual_part) in expected_segments.iter().zip(&target_parts[root_parts.len()..]) {
+        let Component::Normal(actual) = actual_part else { return Err(outside()); };
+        if !actual.to_string_lossy().eq_ignore_ascii_case(expected) {
             return Err(ExplorerError::new(ExplorerErrorCode::OutsideRoot, "目标路径已变更或指向其他条目。"));
         }
     }
@@ -216,33 +165,37 @@ pub(super) fn verify_within_root(final_path: &Path, canonical_root: &Path, expec
 }
 
 pub(super) fn open_no_follow(path: &Path, directory: bool) -> Result<File, ExplorerError> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        let flags = if directory {
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
-        } else {
-            FILE_FLAG_OPEN_REPARSE_POINT
-        };
-        options.custom_flags(flags);
+    use std::os::windows::fs::OpenOptionsExt;
+    let flags = if directory { FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT } else { FILE_FLAG_OPEN_REPARSE_POINT };
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(path)
+        .map_err(|error| ExplorerError::from_io(error, if directory { "文件夹" } else { "文件" }))
+}
+
+fn verify_entry_meta(meta: &fs::Metadata, expect_directory: bool) -> Result<(), ExplorerError> {
+    if is_reparse_or_symlink(meta) {
+        return Err(ExplorerError::new(ExplorerErrorCode::ReparsePoint, "该条目是符号链接或目录联接，无法在目录树中打开。"));
     }
-    let context = if directory { "文件夹" } else { "文件" };
-    options.open(path).map_err(|error| ExplorerError::from_io(error, context))
+    if expect_directory && !meta.is_dir() {
+        return Err(ExplorerError::new(ExplorerErrorCode::NotADirectory, "目标不是文件夹。"));
+    }
+    if !expect_directory && !meta.is_file() {
+        return Err(ExplorerError::new(ExplorerErrorCode::NotAFile, "目标不是普通文件。"));
+    }
+    Ok(())
 }
 
 pub(super) fn validate_root_directory(raw_root: &Path) -> Result<PathBuf, ExplorerError> {
     let canonical = raw_root.canonicalize().map_err(|error| ExplorerError::from_io(error, "所选文件夹"))?;
-    let handle = open_no_follow(&canonical, true)?;
-    let meta = handle.metadata().map_err(|error| ExplorerError::from_io(error, "所选文件夹"))?;
+    let meta = open_no_follow(&canonical, true)?.metadata().map_err(|error| ExplorerError::from_io(error, "所选文件夹"))?;
     if is_reparse_or_symlink(&meta) {
         return Err(ExplorerError::new(ExplorerErrorCode::ReparsePoint, "所选路径是符号链接或目录联接，无法作为根目录打开。"));
     }
     if !meta.is_dir() {
         return Err(ExplorerError::new(ExplorerErrorCode::NotADirectory, "所选路径不是有效文件夹。"));
     }
-    // 确认根目录可读，避免提交无法列举的受限目录
     let _ = fs::read_dir(&canonical).map_err(|error| ExplorerError::from_io(error, "所选文件夹"))?;
     Ok(canonical)
 }
@@ -270,50 +223,22 @@ pub(super) fn resolve_verified_target(
         let is_last = index + 1 == segments.len();
         let meta = fs::symlink_metadata(&current)
             .map_err(|error| ExplorerError::from_io(error, if is_last && !expect_directory { "文件" } else { "文件夹" }))?;
-        if is_reparse_or_symlink(&meta) {
-            return Err(ExplorerError::new(
-                ExplorerErrorCode::ReparsePoint,
-                "该条目是符号链接或目录联接，无法在目录树中打开。",
-            ));
-        }
-        if !is_last && !meta.is_dir() {
-            return Err(ExplorerError::new(ExplorerErrorCode::NotADirectory, "路径中的父级不是文件夹。"));
-        }
-        if is_last {
-            if expect_directory && !meta.is_dir() {
-                return Err(ExplorerError::new(ExplorerErrorCode::NotADirectory, "目标不是文件夹。"));
+        if !is_last {
+            if is_reparse_or_symlink(&meta) {
+                return Err(ExplorerError::new(ExplorerErrorCode::ReparsePoint, "该条目是符号链接或目录联接，无法在目录树中打开。"));
             }
-            if !expect_directory && !meta.is_file() {
-                return Err(ExplorerError::new(ExplorerErrorCode::NotAFile, "目标不是普通文件。"));
+            if !meta.is_dir() {
+                return Err(ExplorerError::new(ExplorerErrorCode::NotADirectory, "路径中的父级不是文件夹。"));
             }
+        } else {
+            verify_entry_meta(&meta, expect_directory)?;
         }
     }
 
     let handle = open_no_follow(&current, expect_directory)?;
     let meta = handle.metadata().map_err(|error| ExplorerError::from_io(error, if expect_directory { "文件夹" } else { "文件" }))?;
-    if is_reparse_or_symlink(&meta) {
-        return Err(ExplorerError::new(
-            ExplorerErrorCode::ReparsePoint,
-            "该条目是符号链接或目录联接，无法在目录树中打开。",
-        ));
-    }
-    if expect_directory && !meta.is_dir() {
-        return Err(ExplorerError::new(ExplorerErrorCode::NotADirectory, "目标不是文件夹。"));
-    }
-    if !expect_directory && !meta.is_file() {
-        return Err(ExplorerError::new(ExplorerErrorCode::NotAFile, "目标不是普通文件。"));
-    }
-
-    let final_path = {
-        #[cfg(windows)]
-        {
-            final_path_from_handle(&handle)?
-        }
-        #[cfg(not(windows))]
-        {
-            current.canonicalize().map_err(|error| ExplorerError::from_io(error, "目标路径"))?
-        }
-    };
+    verify_entry_meta(&meta, expect_directory)?;
+    let final_path = final_path_from_handle(&handle)?;
     verify_within_root(&final_path, canonical_root, segments)?;
     Ok((final_path, handle, meta))
 }
@@ -591,87 +516,45 @@ pub(super) fn create_entry_in_root(
         format!("{normalized_parent}/{final_name}")
     };
 
-    match kind {
-        CreateEntryKind::File => {
-            let mut options = OpenOptions::new();
-            options.read(true).write(true).create_new(true);
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::OpenOptionsExt;
-                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-            }
-            let handle = options.open(&target_path).map_err(|error| match error.kind() {
-                io::ErrorKind::AlreadyExists => {
-                    ExplorerError::new(ExplorerErrorCode::AlreadyExists, "同名文件或文件夹已存在，请改名后重试。")
-                }
-                io::ErrorKind::PermissionDenied => {
-                    ExplorerError::new(ExplorerErrorCode::PermissionDenied, "没有写入权限，无法在此目录创建文件。")
-                }
-                _ => ExplorerError::from_io(error, "新建文件"),
-            })?;
-            let meta = handle.metadata().map_err(|error| ExplorerError::from_io(error, "新建文件"))?;
-            if is_reparse_or_symlink(&meta) || !meta.is_file() {
-                let _ = fs::remove_file(&target_path);
-                return Err(ExplorerError::new(ExplorerErrorCode::OutsideRoot, "创建目标校验失败，请重试。"));
-            }
-            let final_path = {
-                #[cfg(windows)]
-                {
-                    final_path_from_handle(&handle)?
-                }
-                #[cfg(not(windows))]
-                {
-                    target_path.canonicalize().map_err(|error| ExplorerError::from_io(error, "新建文件"))?
-                }
-            };
-            verify_within_root(&final_path, root, &target_segments)?;
-            let (capability, document_kind) = classify_file_name(final_name);
-            let entry = FolderEntry {
-                name: final_name.to_string(),
-                relative_path,
-                kind: EntryKind::File,
-                capability,
-                document_kind,
-                size: Some(0),
-            };
-            Ok((entry, final_path))
-        }
-        CreateEntryKind::Directory => {
-            fs::create_dir(&target_path).map_err(|error| match error.kind() {
-                io::ErrorKind::AlreadyExists => {
-                    ExplorerError::new(ExplorerErrorCode::AlreadyExists, "同名文件或文件夹已存在，请改名后重试。")
-                }
-                io::ErrorKind::PermissionDenied => {
-                    ExplorerError::new(ExplorerErrorCode::PermissionDenied, "没有写入权限，无法在此目录创建文件夹。")
-                }
-                _ => ExplorerError::from_io(error, "新建文件夹"),
-            })?;
-            let handle = open_no_follow(&target_path, true)?;
-            let meta = handle.metadata().map_err(|error| ExplorerError::from_io(error, "新建文件夹"))?;
-            if is_reparse_or_symlink(&meta) || !meta.is_dir() {
-                return Err(ExplorerError::new(ExplorerErrorCode::OutsideRoot, "创建的目录校验失败，请重试。"));
-            }
-            let final_path = {
-                #[cfg(windows)]
-                {
-                    final_path_from_handle(&handle)?
-                }
-                #[cfg(not(windows))]
-                {
-                    target_path.canonicalize().map_err(|error| ExplorerError::from_io(error, "新建文件夹"))?
-                }
-            };
-            verify_within_root(&final_path, root, &target_segments)?;
-            let entry = FolderEntry {
-                name: final_name.to_string(),
-                relative_path,
-                kind: EntryKind::Directory,
-                capability: EntryCapability::None,
-                document_kind: None,
-                size: None,
-            };
-            Ok((entry, final_path))
-        }
+    let is_file = kind == CreateEntryKind::File;
+    let label = if is_file { "新建文件" } else { "新建文件夹" };
+    let map_create_err = |error: io::Error| match error.kind() {
+        io::ErrorKind::AlreadyExists => ExplorerError::new(ExplorerErrorCode::AlreadyExists, "同名文件或文件夹已存在，请改名后重试。"),
+        io::ErrorKind::PermissionDenied => ExplorerError::new(
+            ExplorerErrorCode::PermissionDenied,
+            if is_file { "没有写入权限，无法在此目录创建文件。" } else { "没有写入权限，无法在此目录创建文件夹。" },
+        ),
+        _ => ExplorerError::from_io(error, label),
+    };
+    let handle = if is_file {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&target_path)
+            .map_err(map_create_err)?
+    } else {
+        fs::create_dir(&target_path).map_err(map_create_err)?;
+        open_no_follow(&target_path, true)?
+    };
+    let meta = handle.metadata().map_err(|error| ExplorerError::from_io(error, label))?;
+    if is_reparse_or_symlink(&meta) || (is_file && !meta.is_file()) || (!is_file && !meta.is_dir()) {
+        if is_file { let _ = fs::remove_file(&target_path); }
+        return Err(ExplorerError::new(
+            ExplorerErrorCode::OutsideRoot,
+            if is_file { "创建目标校验失败，请重试。" } else { "创建的目录校验失败，请重试。" },
+        ));
     }
+    let final_path = final_path_from_handle(&handle)?;
+    verify_within_root(&final_path, root, &target_segments)?;
+    let (entry_kind, capability, document_kind, size) = if is_file {
+        let (cap, doc) = classify_file_name(final_name);
+        (EntryKind::File, cap, doc, Some(0))
+    } else {
+        (EntryKind::Directory, EntryCapability::None, None, None)
+    };
+    Ok((FolderEntry { name: final_name.to_string(), relative_path, kind: entry_kind, capability, document_kind, size }, final_path))
 }
 

@@ -106,6 +106,71 @@ pub fn resolve_streaming(
 }
 
 
+fn ensure_not_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) { Err("已取消请求。".into()) } else { Ok(()) }
+}
+
+fn check_protocol_response(
+    url: &url::Url,
+    auth: &str,
+    response: &ai_http::Response,
+    protocol: AiProtocol,
+) -> Result<(), String> {
+    if protocol == AiProtocol::ChatgptOauth && !(200..300).contains(&response.status) {
+        let value: Value = serde_json::from_slice(&response.body).unwrap_or_default();
+        return Err(chatgpt::response_error(response.status, value["error"]["code"].as_str()));
+    }
+    if protocol == AiProtocol::Anthropic && response.status == 529 {
+        return Err("529：Anthropic 服务过载，可稍后手动重试。".into());
+    }
+    openai_compat::check_http_response_for_auth(Some(url), Some(auth), response)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_sse_or_json<P, FEvent, FJson, FFinish>(
+    protocol: AiProtocol,
+    url: &url::Url,
+    auth: &str,
+    secret: Option<&Secret>,
+    payload: Vec<u8>,
+    streaming: bool,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    on_delta: &mut dyn FnMut(StreamDelta<'_>) -> Result<(), String>,
+    mut parser: P,
+    mut on_sse: FEvent,
+    parse_json: FJson,
+    finish_stream: FFinish,
+) -> Result<ProtocolOutput, String>
+where
+    FEvent: FnMut(&mut P, &str, &str, &str) -> Result<(String, String, bool), String>,
+    FJson: FnOnce(&[u8]) -> Result<ProtocolOutput, String>,
+    FFinish: FnOnce(P) -> Result<ProtocolOutput, String>,
+{
+    if !streaming {
+        let response = ai_http::request(url, auth, secret, Some(payload), cancel, timeout)?;
+        ensure_not_cancelled(cancel)?;
+        check_protocol_response(url, auth, &response, protocol)?;
+        return parse_json(&response.body);
+    }
+
+    let response = ai_http::request_sse(url, auth, secret, Some(payload), cancel, timeout, &mut |event, id, data| {
+        let (dt, dr, done) = on_sse(&mut parser, event, id, data)?;
+        ensure_not_cancelled(cancel)?;
+        if !dt.is_empty() || !dr.is_empty() {
+            on_delta(StreamDelta { text: &dt, reasoning: &dr })?;
+        }
+        Ok(done)
+    })?;
+    ensure_not_cancelled(cancel)?;
+    check_protocol_response(url, auth, &response, protocol)?;
+    // 网关忽略 stream=true 返回 JSON 时自动回退为非流式解析
+    if response.is_json() && !response.body.is_empty() {
+        return parse_json(&response.body);
+    }
+    finish_stream(parser)
+}
+
 pub fn execute(
     req: &ProtocolRequest<'_>,
     secret: Option<&Secret>,
@@ -113,9 +178,7 @@ pub fn execute(
     timeout: Duration,
     on_delta: &mut dyn FnMut(StreamDelta<'_>) -> Result<(), String>,
 ) -> Result<ProtocolOutput, String> {
-    if cancel.load(Ordering::SeqCst) {
-        return Err("已取消请求。".into());
-    }
+    ensure_not_cancelled(cancel)?;
     let base = normalize_provider_base_url(req.provider.protocol, &req.provider.base_url)?;
     let model = req.model.trim();
     if model.is_empty() || model.len() > 256 {
@@ -127,175 +190,59 @@ pub fn execute(
     match req.provider.protocol {
         AiProtocol::OpenaiCompatible => {
             let url = openai_compat::endpoint_url(&base, "chat/completions")?;
-            let body = build_openai_compatible_body(req, &base, streaming);
-            let payload = serde_json::to_vec(&body).map_err(|_| "无法生成请求内容。")?;
-
-            if !streaming {
-                let response =
-                    ai_http::request(&url, auth, secret, Some(payload), cancel, timeout)?;
-                if cancel.load(Ordering::SeqCst) {
-                    return Err("已取消请求。".into());
-                }
-                openai_compat::check_http_response_for_auth(Some(&url), Some(auth), &response)?;
-                return parse_openai_compatible_json(&response.body, model, req.purpose);
-            }
-
-            let mut parser = Completion::default();
-            let response = ai_http::request_sse(
-                &url,
-                auth,
-                secret,
-                Some(payload),
-                cancel,
-                timeout,
-                &mut |event, id, data| {
-                    let delta = parser.push_event(event, (!id.is_empty()).then_some(id), data)?;
-                    if cancel.load(Ordering::SeqCst) {
-                        return Err("已取消请求。".into());
-                    }
-                    if !delta.content.is_empty() || !delta.reasoning.is_empty() {
-                        on_delta(StreamDelta {
-                            text: &delta.content,
-                            reasoning: &delta.reasoning,
-                        })?;
-                    }
-                    Ok(parser.is_done())
+            let payload = serde_json::to_vec(&build_openai_compatible_body(req, &base, streaming))
+                .map_err(|_| "无法生成请求内容。")?;
+            run_sse_or_json(
+                AiProtocol::OpenaiCompatible, &url, auth, secret, payload, streaming, cancel, timeout, on_delta,
+                Completion::default(),
+                |parser, event, id, data| {
+                    let d = parser.push_event(event, (!id.is_empty()).then_some(id), data)?;
+                    Ok((d.content, d.reasoning, parser.is_done()))
                 },
-            )?;
-            if cancel.load(Ordering::SeqCst) {
-                return Err("已取消请求。".into());
-            }
-            openai_compat::check_http_response_for_auth(Some(&url), Some(auth), &response)?;
-            // 网关忽略 stream=true 返回 JSON 时自动回退为非流式解析
-            if response.is_json() && !response.body.is_empty() {
-                return parse_openai_compatible_json(&response.body, model, req.purpose);
-            }
-            if req.purpose == RequestPurpose::Translation {
-                parser.complete()?;
-            } else {
-                parser.confirm_chat()?;
-            }
-            Ok(ProtocolOutput {
-                text: parser.text,
-                reasoning: parser.reasoning,
-                model: if parser.model.is_empty() {
-                    model.to_owned()
-                } else {
-                    parser.model
+                |body| parse_openai_compatible_json(body, model, req.purpose),
+                |parser| {
+                    if req.purpose == RequestPurpose::Translation { parser.complete()?; } else { parser.confirm_chat()?; }
+                    Ok(ProtocolOutput {
+                        text: parser.text,
+                        reasoning: parser.reasoning,
+                        model: if parser.model.is_empty() { model.to_owned() } else { parser.model },
+                        usage: parser.usage.as_ref().map_or(Value::Null, openai_compat::normalize_usage),
+                    })
                 },
-                usage: parser
-                    .usage
-                    .as_ref()
-                    .map_or(Value::Null, openai_compat::normalize_usage),
-            })
+            )
         }
         AiProtocol::OpenaiResponses | AiProtocol::ChatgptOauth => {
             let is_chatgpt = req.provider.protocol == AiProtocol::ChatgptOauth;
-            let streaming = if is_chatgpt { true } else { streaming };
+            let streaming = is_chatgpt || streaming;
             let auth = if is_chatgpt { "bearer" } else { auth };
             let url = openai_compat::endpoint_url(&base, "responses")?;
-            let body = build_openai_responses_body(req, &base, streaming);
-            let payload = serde_json::to_vec(&body).map_err(|_| "无法生成 Responses 请求。")?;
-
-            if !streaming {
-                let response =
-                    ai_http::request(&url, auth, secret, Some(payload), cancel, timeout)?;
-                if cancel.load(Ordering::SeqCst) {
-                    return Err("已取消请求。".into());
-                }
-                openai_compat::check_http_response_for_auth(Some(&url), Some(auth), &response)?;
-                return parse_responses_json(&response.body, model);
-            }
-
-            let mut parser = ResponsesSseParser::new(is_chatgpt);
-            let response = ai_http::request_sse(
-                &url,
-                auth,
-                secret,
-                Some(payload),
-                cancel,
-                timeout,
-                &mut |event, _id, data| {
+            let payload = serde_json::to_vec(&build_openai_responses_body(req, &base, streaming))
+                .map_err(|_| "无法生成 Responses 请求。")?;
+            run_sse_or_json(
+                req.provider.protocol, &url, auth, secret, payload, streaming, cancel, timeout, on_delta,
+                ResponsesSseParser::new(is_chatgpt),
+                |parser, event, _id, data| {
                     let (dt, dr) = parser.push_event(event, data)?;
-                    if cancel.load(Ordering::SeqCst) {
-                        return Err("已取消请求。".into());
-                    }
-                    if !dt.is_empty() || !dr.is_empty() {
-                        on_delta(StreamDelta {
-                            text: &dt,
-                            reasoning: &dr,
-                        })?;
-                    }
-                    Ok(parser.done)
+                    Ok((dt, dr, parser.done))
                 },
-            )?;
-            if cancel.load(Ordering::SeqCst) {
-                return Err("已取消请求。".into());
-            }
-            if is_chatgpt && !(200..300).contains(&response.status) {
-                let value: Value = serde_json::from_slice(&response.body).unwrap_or_default();
-                return Err(chatgpt::response_error(
-                    response.status,
-                    value["error"]["code"].as_str(),
-                ));
-            }
-            openai_compat::check_http_response_for_auth(Some(&url), Some(auth), &response)?;
-            if response.is_json() && !response.body.is_empty() {
-                return parse_responses_json(&response.body, model);
-            }
-            parser.finish(model)
+                |body| parse_responses_json(body, model),
+                |parser| parser.finish(model),
+            )
         }
         AiProtocol::Anthropic => {
             let url = anthropic_endpoint(&base, "messages")?;
-            let body = build_anthropic_body(req, &base, streaming);
-            let payload = serde_json::to_vec(&body).map_err(|_| "无法生成 Anthropic 请求。")?;
-
-            if !streaming {
-                let response =
-                    ai_http::request(&url, auth, secret, Some(payload), cancel, timeout)?;
-                if cancel.load(Ordering::SeqCst) {
-                    return Err("已取消请求。".into());
-                }
-                if response.status == 529 {
-                    return Err("529：Anthropic 服务过载，可稍后手动重试。".into());
-                }
-                openai_compat::check_http_response_for_auth(Some(&url), Some(auth), &response)?;
-                return parse_anthropic_json(&response.body, model, req.purpose);
-            }
-
-            let mut parser = AnthropicSseParser::default();
-            let response = ai_http::request_sse(
-                &url,
-                auth,
-                secret,
-                Some(payload),
-                cancel,
-                timeout,
-                &mut |event, _id, data| {
+            let payload = serde_json::to_vec(&build_anthropic_body(req, &base, streaming))
+                .map_err(|_| "无法生成 Anthropic 请求。")?;
+            run_sse_or_json(
+                AiProtocol::Anthropic, &url, auth, secret, payload, streaming, cancel, timeout, on_delta,
+                AnthropicSseParser::default(),
+                |parser, event, _id, data| {
                     let (dt, dr) = parser.push_event(event, data)?;
-                    if cancel.load(Ordering::SeqCst) {
-                        return Err("已取消请求。".into());
-                    }
-                    if !dt.is_empty() || !dr.is_empty() {
-                        on_delta(StreamDelta {
-                            text: &dt,
-                            reasoning: &dr,
-                        })?;
-                    }
-                    Ok(parser.done)
+                    Ok((dt, dr, parser.done))
                 },
-            )?;
-            if cancel.load(Ordering::SeqCst) {
-                return Err("已取消请求。".into());
-            }
-            if response.status == 529 {
-                return Err("529：Anthropic 服务过载，可稍后手动重试。".into());
-            }
-            openai_compat::check_http_response_for_auth(Some(&url), Some(auth), &response)?;
-            if response.is_json() && !response.body.is_empty() {
-                return parse_anthropic_json(&response.body, model, req.purpose);
-            }
-            parser.finish(model, req.purpose)
+                |body| parse_anthropic_json(body, model, req.purpose),
+                |parser| parser.finish(model, req.purpose),
+            )
         }
         AiProtocol::Ollama => {
             let tags_url = openai_compat::endpoint_url(&base, "api/tags")?;

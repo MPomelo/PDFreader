@@ -4,7 +4,7 @@ mod session;
 mod types;
 
 #[cfg(test)]
-pub use security::{classify_file_name, parse_relative_path, user_display_path};
+pub use security::{classify_file_name, parse_relative_path};
 pub use session::WorkspaceExplorer;
 pub use types::DocumentKind;
 #[cfg(test)]
@@ -22,171 +22,55 @@ pub(super) const MAX_NAME_CHARS: usize = 200;
 pub(super) const MAX_DISPLAY_PATH_CHARS: usize = 248;
 
 #[cfg(test)]
-use crate::{allow, AllowedFiles};
-#[cfg(test)]
-use security::{
-    create_entry_in_root, normalize_create_name, read_directory_entries,
-    read_text_preview_from_root, resolve_verified_target, validate_root_directory,
-    verify_allowed_document,
-};
-#[cfg(test)]
-use std::path::Path;
-
-#[cfg(test)]
-pub(crate) fn open_root_dir_internal(
-    explorer: &WorkspaceExplorer,
-    raw_root: &Path,
-    request_id: Option<u64>,
-    reuse_if_same: bool,
-) -> Result<WorkspaceFolderSession, ExplorerError> {
-    let reserved = explorer.reserve_request(request_id)?;
-    let canonical = validate_root_directory(raw_root)?;
-    explorer.commit_root(canonical, reserved, reuse_if_same)
-}
-
-#[cfg(test)]
-pub(crate) fn open_document_parent_internal(
-    explorer: &WorkspaceExplorer,
-    allowed_files: &AllowedFiles,
-    document_path: &str,
-    request_id: Option<u64>,
-) -> Result<ParentFolderResult, ExplorerError> {
-    let reserved = explorer.reserve_request(request_id)?;
-    let canonical_doc = verify_allowed_document(document_path, allowed_files)?;
-    let parent = canonical_doc
-        .parent()
-        .ok_or_else(|| ExplorerError::new(ExplorerErrorCode::NotADirectory, "无法确定当前文档所在的文件夹。"))?;
-    let target_relative_path = canonical_doc
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| ExplorerError::new(ExplorerErrorCode::InvalidPath, "当前文档文件名无效。"))?
-        .to_string();
-    let canonical_parent = validate_root_directory(parent)?;
-    let session = explorer.commit_root(canonical_parent, reserved, true)?;
-    Ok(ParentFolderResult {
-        session,
-        target_relative_path,
-        target_path: canonical_doc.to_string_lossy().into_owned(),
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn list_folder_internal(
-    explorer: &WorkspaceExplorer,
-    session_id: &str,
-    relative_path: Option<&str>,
-    cursor: Option<&str>,
-    limit: Option<usize>,
-    refresh: bool,
-) -> Result<FolderPage, ExplorerError> {
-    let (normalized_rel, segments) = parse_relative_path(relative_path.unwrap_or(""), true)?;
-    let page_size = limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
-    if !refresh {
-        if let Some(cursor_id) = cursor {
-            return explorer.take_cursor_page(session_id, &normalized_rel, cursor_id, page_size);
-        }
-    }
-    let root = explorer.active_root(session_id)?;
-    let (verified_dir, _handle, _meta) = resolve_verified_target(&root, &segments, true)?;
-    let entries = read_directory_entries(&verified_dir, &normalized_rel)?;
-    explorer.store_listing_page(session_id, &normalized_rel, entries, page_size, refresh)
-}
-
-#[cfg(test)]
-pub(crate) fn open_file_internal(
-    explorer: &WorkspaceExplorer,
-    allowed_files: &AllowedFiles,
-    session_id: &str,
-    relative_path: &str,
-) -> Result<OpenedWorkspaceFile, ExplorerError> {
-    let (normalized_rel, segments) = parse_relative_path(relative_path, false)?;
-    let root = explorer.active_root(session_id)?;
-    let (verified_file, _handle, meta) = resolve_verified_target(&root, &segments, false)?;
-    let name = segments
-        .last()
-        .cloned()
-        .ok_or_else(|| ExplorerError::new(ExplorerErrorCode::InvalidPath, "目标文件名无效。"))?;
-    let (capability, document_kind) = classify_file_name(&name);
-    let size = meta.len();
-    match capability {
-        EntryCapability::Document => {
-            let authorized_path = allow(verified_file.clone(), allowed_files)
-                .map_err(|message| ExplorerError::new(ExplorerErrorCode::IoError, message))?;
-            Ok(OpenedWorkspaceFile {
-                capability,
-                document_kind,
-                name,
-                relative_path: normalized_rel,
-                path: Some(authorized_path),
-                display_path: Some(user_display_path(&verified_file)),
-                size,
-            })
-        }
-        EntryCapability::TextPreview | EntryCapability::Unsupported => Ok(OpenedWorkspaceFile {
-            capability,
-            document_kind: None,
-            name,
-            relative_path: normalized_rel,
-            path: None,
-            display_path: None,
-            size,
-        }),
-        EntryCapability::None => Err(ExplorerError::new(ExplorerErrorCode::NotAFile, "目标不是可打开的文件。")),
-    }
-}
-
-
-#[cfg(test)]
-pub(crate) fn read_text_preview_internal(
-    explorer: &WorkspaceExplorer,
-    session_id: &str,
-    relative_path: &str,
-    encoding: Option<&str>,
-) -> Result<WorkspaceTextPreview, ExplorerError> {
-    let (normalized_rel, segments) = parse_relative_path(relative_path, false)?;
-    let root = explorer.active_root(session_id)?;
-    read_text_preview_from_root(&root, &normalized_rel, &segments, encoding)
-}
-
-#[cfg(test)]
-pub(crate) fn create_entry_internal(
-    explorer: &WorkspaceExplorer,
-    allowed_files: &AllowedFiles,
-    session_id: &str,
-    parent_relative_path: Option<&str>,
-    name: &str,
-    kind: CreateEntryKind,
-) -> Result<CreatedWorkspaceEntry, ExplorerError> {
-    let (normalized_parent, parent_segments) = parse_relative_path(parent_relative_path.unwrap_or(""), true)?;
-    let final_name = normalize_create_name(name, kind)?;
-    let root = explorer.active_root(session_id)?;
-    let (entry, final_path) = create_entry_in_root(&root, &normalized_parent, &parent_segments, &final_name, kind)?;
-    explorer.invalidate_directory_cursors(session_id, &normalized_parent);
-    if kind == CreateEntryKind::File {
-        let _ = explorer.active_root(session_id)?;
-        let authorized = allow(final_path.clone(), allowed_files)
-            .map_err(|message| ExplorerError::new(ExplorerErrorCode::IoError, message))?;
-        Ok(CreatedWorkspaceEntry {
-            entry,
-            path: Some(authorized),
-            display_path: Some(user_display_path(&final_path)),
-        })
-    } else {
-        Ok(CreatedWorkspaceEntry {
-            entry,
-            path: None,
-            display_path: None,
-        })
-    }
-}
-
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use super::security::{has_reparse_attribute, verify_within_root, FILE_ATTRIBUTE_REPARSE_POINT};
-    use std::{fs, path::PathBuf};
+    use super::commands::{finalize_create_entry, finalize_open_file, prepare_document_parent};
+    use super::security::{
+        create_entry_in_root, has_reparse_attribute, normalize_create_name, read_directory_entries,
+        read_text_preview_from_root, resolve_verified_target, validate_root_directory,
+        verify_allowed_document, verify_within_root, FILE_ATTRIBUTE_REPARSE_POINT,
+    };
+    use crate::{allow, AllowedFiles};
+    use std::{fs, path::{Path, PathBuf}};
     use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+    fn open_root_dir_internal(explorer: &WorkspaceExplorer, raw_root: &Path, request_id: Option<u64>, reuse_if_same: bool) -> Result<WorkspaceFolderSession, ExplorerError> {
+        let reserved = explorer.reserve_request(request_id)?;
+        explorer.commit_root(validate_root_directory(raw_root)?, reserved, reuse_if_same)
+    }
+    fn open_document_parent_internal(explorer: &WorkspaceExplorer, allowed_files: &AllowedFiles, document_path: &str, request_id: Option<u64>) -> Result<ParentFolderResult, ExplorerError> {
+        let reserved = explorer.reserve_request(request_id)?;
+        let (canonical_doc, parent, target_relative_path) = prepare_document_parent(document_path, allowed_files)?;
+        let session = explorer.commit_root(validate_root_directory(&parent)?, reserved, true)?;
+        Ok(ParentFolderResult { session, target_relative_path, target_path: canonical_doc.to_string_lossy().into_owned() })
+    }
+    fn list_folder_internal(explorer: &WorkspaceExplorer, session_id: &str, relative_path: Option<&str>, cursor: Option<&str>, limit: Option<usize>, refresh: bool) -> Result<FolderPage, ExplorerError> {
+        let (normalized_rel, segments) = parse_relative_path(relative_path.unwrap_or(""), true)?;
+        let page_size = limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+        if !refresh { if let Some(c) = cursor { return explorer.take_cursor_page(session_id, &normalized_rel, c, page_size); } }
+        let root = explorer.active_root(session_id)?;
+        let (verified_dir, _, _) = resolve_verified_target(&root, &segments, true)?;
+        let entries = read_directory_entries(&verified_dir, &normalized_rel)?;
+        explorer.store_listing_page(session_id, &normalized_rel, entries, page_size, refresh)
+    }
+    fn open_file_internal(explorer: &WorkspaceExplorer, allowed_files: &AllowedFiles, session_id: &str, relative_path: &str) -> Result<OpenedWorkspaceFile, ExplorerError> {
+        let (normalized_rel, segments) = parse_relative_path(relative_path, false)?;
+        let root = explorer.active_root(session_id)?;
+        let (verified_file, _, meta) = resolve_verified_target(&root, &segments, false)?;
+        let name = segments.last().cloned().ok_or_else(|| ExplorerError::new(ExplorerErrorCode::InvalidPath, "目标文件名无效。"))?;
+        finalize_open_file(explorer, allowed_files, session_id, name, normalized_rel, verified_file, meta.len())
+    }
+    fn read_text_preview_internal(explorer: &WorkspaceExplorer, session_id: &str, relative_path: &str, encoding: Option<&str>) -> Result<WorkspaceTextPreview, ExplorerError> {
+        let (normalized_rel, segments) = parse_relative_path(relative_path, false)?;
+        read_text_preview_from_root(&explorer.active_root(session_id)?, &normalized_rel, &segments, encoding)
+    }
+    fn create_entry_internal(explorer: &WorkspaceExplorer, allowed_files: &AllowedFiles, session_id: &str, parent_relative_path: Option<&str>, name: &str, kind: CreateEntryKind) -> Result<CreatedWorkspaceEntry, ExplorerError> {
+        let (normalized_parent, parent_segments) = parse_relative_path(parent_relative_path.unwrap_or(""), true)?;
+        let final_name = normalize_create_name(name, kind)?;
+        let root = explorer.active_root(session_id)?;
+        let (entry, final_path) = create_entry_in_root(&root, &normalized_parent, &parent_segments, &final_name, kind)?;
+        finalize_create_entry(explorer, allowed_files, session_id, &normalized_parent, kind, entry, final_path)
+    }
 
     static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 

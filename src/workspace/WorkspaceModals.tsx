@@ -24,8 +24,8 @@ const SettingsDialog = lazy(() => import('../ui/SettingsDialog').then(m => ({ de
 const CitationDialog = lazy(() => import('../citation/CitationDialog').then(m => ({ default: m.CitationDialog })));
 const MaterialSourceDialog = lazy(() => import('../chat/MaterialSourceDialog').then(m => ({ default: m.MaterialSourceDialog })));
 const EncodingDialog = lazy(() => import('../text/EncodingDialog').then(m => ({ default: m.EncodingDialog })));
-const DraftRecoveryDialog = lazy(() => import('../text/DraftRecoveryDialog').then(m => ({ default: m.DraftRecoveryDialog })));
-const PdfRecoveryDialog = lazy(() => import('../reader/PdfRecoveryDialog').then(m => ({ default: m.PdfRecoveryDialog })));
+const DraftRecoveryDialog = lazy(() => import('../ui/ModalDialog').then(m => ({ default: m.DraftRecoveryDialog })));
+const PdfRecoveryDialog = lazy(() => import('../ui/ModalDialog').then(m => ({ default: m.PdfRecoveryDialog })));
 const OcrDialog = lazy(() => import('../reader/OcrDialog').then(m => ({ default: m.OcrDialog })));
 const ImageLightbox = lazy(() => import('../image/ImageLightbox').then(m => ({ default: m.ImageLightbox })));
 const ConfirmDialogs = lazy(() => import('../ui/ConfirmDialogs').then(m => ({ default: m.ConfirmDialogs })));

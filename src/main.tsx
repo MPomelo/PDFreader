@@ -289,32 +289,21 @@ function App() {
     return focusedDocument ? current.focus : fallback;
   }
 
-  async function openDocumentFromExplorer(path: string): Promise<boolean> {
-    if (workspaceBusy || exclusive.current || splitterMoving()) return false;
-    const targetColumn = targetDocumentColumn();
-    const openedId = await runOperation('opening', () => openPath(path, '', undefined, targetColumn));
-    if (!openedId) return false;
+  const settleExplorerDrawer = (openedId: string) => {
     const target = columnOf(workspaceRef.current, openedId);
     if (target === 'right' && rightDrawer) setDrawer('right');
     else if (folderDrawer && drawer === 'folder') setDrawer(null);
-    return true;
-  }
+  };
 
-  async function openCreatedDocumentFromExplorer(path: string): Promise<boolean> {
+  async function openDocumentFromExplorer(path: string, initialMode?: 'edit'): Promise<boolean> {
     if (workspaceBusy || exclusive.current || splitterMoving()) return false;
     const targetColumn = targetDocumentColumn();
-    let openedId = '';
-    await runOperation('opening', async () => {
-      try {
-        openedId = await openPath(path, '', undefined, targetColumn, undefined, 'edit');
-      } catch {
-        openedId = '';
-      }
+    const openedId = await runOperation('opening', async () => {
+      if (!initialMode) return openPath(path, '', undefined, targetColumn);
+      try { return await openPath(path, '', undefined, targetColumn, undefined, initialMode); } catch { return ''; }
     });
     if (!openedId) return false;
-    const target = columnOf(workspaceRef.current, openedId);
-    if (target === 'right' && rightDrawer) setDrawer('right');
-    else if (folderDrawer && drawer === 'folder') setDrawer(null);
+    settleExplorerDrawer(openedId);
     return true;
   }
 
@@ -329,17 +318,10 @@ function App() {
           { sessionId: request.sessionId, relativePath: request.relativePath, key: request.key },
           targetColumn,
         );
-        if (!openedId) {
-          outcome = { status: 'cancelled' };
-          return;
-        }
-        const target = columnOf(workspaceRef.current, openedId);
-        if (target === 'right' && rightDrawer) setDrawer('right');
-        else if (folderDrawer && drawer === 'folder') setDrawer(null);
+        if (!openedId) return;
+        settleExplorerDrawer(openedId);
         outcome = { status: 'opened' };
-      } catch (error) {
-        outcome = { status: 'error', error: parseExplorerError(error) };
-      }
+      } catch (error) { outcome = { status: 'error', error: parseExplorerError(error) }; }
     });
     return outcome;
   }
@@ -348,20 +330,15 @@ function App() {
     const preview = tab.readonlyPreview;
     if (!preview || workspaceBusy || exclusive.current || splitterMoving()) return;
     await runOperation('opening', () =>
-      changeReadonlyPreviewEncoding(tab.id, encoding =>
-        readWorkspaceTextPreview(preview.sessionId, preview.relativePath, encoding),
-      ),
+      changeReadonlyPreviewEncoding(tab.id, encoding => readWorkspaceTextPreview(preview.sessionId, preview.relativePath, encoding)),
     );
   }
 
   const explorer = useFolderExplorer({
-    panelVisible: shownFolder,
-    followActiveDocument: preferences.folderFollowActiveDocument,
-    localDocumentCount,
-    activeDocument: activeDiskDocument,
-    busy: workspaceBusy,
-    onOpenDocument: openDocumentFromExplorer,
-    onOpenCreatedDocument: openCreatedDocumentFromExplorer,
+    panelVisible: shownFolder, followActiveDocument: preferences.folderFollowActiveDocument,
+    localDocumentCount, activeDocument: activeDiskDocument, busy: workspaceBusy,
+    onOpenDocument: path => openDocumentFromExplorer(path),
+    onOpenCreatedDocument: path => openDocumentFromExplorer(path, 'edit'),
     onOpenTextPreview: openTextPreviewFromExplorer,
   });
 
@@ -1134,61 +1111,27 @@ function App() {
       </section>
     </main>
     <WorkspaceModals
-      workspace={workspace}
-      activeDocumentKey={active?.kind === 'pdf' ? active.fingerprint : ''}
-      installUpdateDisabled={!!operation || !layoutReady}
-      settingsOpen={settingsOpen}
-      settingsSection={settingsSection}
-      settingsProviderId={settingsProviderId}
-      theme={theme}
-      accent={accent}
-      palette={palette}
-      density={density}
-      preferences={preferences}
-      automatic={automatic}
-      recoverableDrafts={recoverableDrafts}
-      recoverablePdfs={recoverablePdfs}
-      recoveryOpen={recoveryOpen}
-      pdfRecoveryOpen={pdfRecoveryOpen}
-      citationTab={citationTab}
-      citationAdapter={citationAdapter}
-      missingSource={missingSource}
-      encodingPrompt={encodingPrompt}
-      encodingError={encodingError}
-      ocr={ocr}
-      lightboxImage={lightboxImage}
-      translationConflict={translationConflict}
-      prompt={prompt}
-      fallbackIsText={!!text}
-      dragging={dragging}
+      workspace={workspace} activeDocumentKey={active?.kind === 'pdf' ? active.fingerprint : ''} installUpdateDisabled={!!operation || !layoutReady}
+      settingsOpen={settingsOpen} settingsSection={settingsSection} settingsProviderId={settingsProviderId}
+      theme={theme} accent={accent} palette={palette} density={density} preferences={preferences} automatic={automatic}
+      recoverableDrafts={recoverableDrafts} recoverablePdfs={recoverablePdfs} recoveryOpen={recoveryOpen} pdfRecoveryOpen={pdfRecoveryOpen}
+      citationTab={citationTab} citationAdapter={citationAdapter} missingSource={missingSource}
+      encodingPrompt={encodingPrompt} encodingError={encodingError} ocr={ocr} lightboxImage={lightboxImage}
+      translationConflict={translationConflict} prompt={prompt} fallbackIsText={!!text} dragging={dragging}
       onClearChat={() => { void clearChatHistory().catch(error => setError(String(error))); }}
-      onInstallUpdate={() => closeWindow(true)}
-      onCloseSettings={() => setSettingsOpen(false)}
-      onTheme={setTheme}
-      onAccent={setAccent}
-      onPalette={setPalette}
-      onDensity={setDensity}
-      onPreferences={value => { void changePreferences(value); }}
-      onAutomatic={setAutomatic}
+      onInstallUpdate={() => closeWindow(true)} onCloseSettings={() => setSettingsOpen(false)}
+      onTheme={setTheme} onAccent={setAccent} onPalette={setPalette} onDensity={setDensity}
+      onPreferences={value => { void changePreferences(value); }} onAutomatic={setAutomatic}
       onOpenRecovery={() => { setSettingsOpen(false); setRecoveryOpen(true); }}
       onOpenPdfRecovery={() => { setSettingsOpen(false); setPdfRecoveryOpen(true); }}
-      onCloseRecovery={() => setRecoveryOpen(false)}
-      onClosePdfRecovery={() => setPdfRecoveryOpen(false)}
-      onRecoverTextDraft={recoverTextDraft}
-      onDiscardTextDraft={discardTextDraft}
-      onRecoverPdfDraft={recoverPdfDraft}
-      onDiscardPdfDraft={discardPdfDraft}
-      onUpdateAvailable={setUpdateAvailable}
-      onCloseCitation={() => setCitationId('')}
-      onChooseCitationSource={chooseCitationSource}
-      onCloseMissingSource={closeMissingSource}
-      onAnswerEncoding={answerEncoding}
-      onCloseOcr={() => setOcr(null)}
-      onRequestTranslation={requestTranslation}
-      onEnqueueMaterial={enqueueMaterial}
-      onCloseLightbox={() => setLightboxImage(null)}
-      onAnswerTranslationConflict={answerTranslationConflict}
-      onAnswerLeave={answerLeave}
+      onCloseRecovery={() => setRecoveryOpen(false)} onClosePdfRecovery={() => setPdfRecoveryOpen(false)}
+      onRecoverTextDraft={recoverTextDraft} onDiscardTextDraft={discardTextDraft}
+      onRecoverPdfDraft={recoverPdfDraft} onDiscardPdfDraft={discardPdfDraft}
+      onUpdateAvailable={setUpdateAvailable} onCloseCitation={() => setCitationId('')}
+      onChooseCitationSource={chooseCitationSource} onCloseMissingSource={closeMissingSource}
+      onAnswerEncoding={answerEncoding} onCloseOcr={() => setOcr(null)}
+      onRequestTranslation={requestTranslation} onEnqueueMaterial={enqueueMaterial}
+      onCloseLightbox={() => setLightboxImage(null)} onAnswerTranslationConflict={answerTranslationConflict} onAnswerLeave={answerLeave}
     />
   </div>;
 }

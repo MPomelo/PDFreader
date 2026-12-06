@@ -434,6 +434,72 @@ fn perform_with(config: Config, mut p: Profile, req: ApiRequest, credentials: Cr
     Ok(ApiResult { text, model: if model.is_empty() { p.model } else { model }, usage, models, reasoning,
         output_format: qwen_mt.is_some().then_some("plain"), ..ApiResult::new(req, started) })
 }
+struct StreamThrottle {
+    request_id: String,
+    document_id: String,
+    channel: Option<tauri::ipc::Channel<StreamUpdate>>,
+    seq: u64,
+    last: Instant,
+}
+impl StreamThrottle {
+    fn new(req: &ApiRequest, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Self {
+        Self { request_id: req.request_id.clone(), document_id: req.document_id.clone(), channel, seq: 0, last: Instant::now() }
+    }
+    fn emit_buf(&mut self, cancel: &AtomicBool, content: &mut String, reasoning: &mut String, force: bool) -> Result<bool, String> {
+        if content.is_empty() && reasoning.is_empty() { return Ok(false); }
+        let Some(ch) = self.channel.as_ref().filter(|_| force || self.last.elapsed() >= Duration::from_millis(80)) else { return Ok(false); };
+        if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
+        self.seq += 1;
+        ch.send(StreamUpdate {
+            request_id: self.request_id.clone(),
+            document_id: self.document_id.clone(),
+            seq: self.seq,
+            content: std::mem::take(content),
+            reasoning: std::mem::take(reasoning),
+        }).map_err(|_| "翻译接收窗口已关闭。")?;
+        self.last = Instant::now();
+        Ok(true)
+    }
+    fn emit(&mut self, cancel: &AtomicBool, mut content: String, mut reasoning: String, force: bool) -> Result<bool, String> {
+        self.emit_buf(cancel, &mut content, &mut reasoning, force)
+    }
+}
+
+fn remaining_timeout(timeout: Duration, started: Instant) -> Result<Duration, String> {
+    timeout.checked_sub(started.elapsed()).filter(|t| !t.is_zero()).ok_or_else(|| "请求超时。".into())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_machine_translation(
+    settings: &dedicated::Settings,
+    base: &url::Url,
+    auth: &str,
+    secret: Option<&Secret>,
+    req: ApiRequest,
+    started: Instant,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    response_mode: Option<ResponseMode>,
+) -> Result<ApiResult, String> {
+    let protocol = settings.protocol;
+    let listing = req.kind == "languages";
+    let is_test = matches!(req.kind.as_str(), "test" | "math-test");
+    let text = request_text(&req);
+    if !listing { validate_text(text)?; }
+    if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
+    if protocol == Protocol::Libretranslate {
+        let lang_req = settings.request(base, "languages", "", "none", None)?;
+        let available = dedicated::languages(lang_req.send(None, cancel, remaining_timeout(timeout, started)?)?)?;
+        if listing { return Ok(ApiResult { languages: available, ..ApiResult::new(req, started) }); }
+        settings.validate_libre_pair(&available, is_test)?;
+    }
+    let request = settings.request(base, &req.kind, text, auth, secret)?;
+    let response = request.send(secret, cancel, remaining_timeout(timeout, started)?)?;
+    let (text, detected_language, billed_characters) = dedicated::machine_response(protocol, response)?;
+    if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
+    Ok(ApiResult { text, detected_language, billed_characters, output_format: Some("plain"), response_mode, ..ApiResult::new(req, started) })
+}
+
 fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials: CredentialSource<'_>,
     cancel: &AtomicBool, mode: ResponseMode, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Result<ApiResult, String> {
     let started = Instant::now();
@@ -441,7 +507,6 @@ fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials:
     let protocol = settings.protocol;
     let base = request_base(&p)?;
     let timeout = Duration::from_secs(config.timeout_seconds);
-    let remaining = || timeout.checked_sub(started.elapsed()).filter(|time| !time.is_zero()).ok_or_else(|| "请求超时。".to_string());
     let models = req.kind == "models";
     let listing = req.kind == "languages";
     let is_test = matches!(req.kind.as_str(), "test" | "math-test");
@@ -450,30 +515,20 @@ fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials:
         return Err("此翻译协议不支持所选操作。".into());
     }
     if protocol == Protocol::QwenMt { return perform_with(config, p, req, credentials, cancel, ai_http::request); }
-    let text = request_text(&req);
-    if !listing && !models { validate_text(text)?; }
-    if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
     let secret = if listing { None } else { credentials.secret(&p)? };
-    if protocol == Protocol::Libretranslate {
-        let request = settings.request(&base, "languages", "", "none", None)?;
-        let available = dedicated::languages(request.send(None, cancel, remaining()?)?)?;
-        if listing { return Ok(ApiResult { languages: available, ..ApiResult::new(req, started) }); }
-        settings.validate_libre_pair(&available, is_test)?;
-    }
     if !protocol.requires_model() {
-        let request = settings.request(&base, &req.kind, text, &p.auth, secret.as_ref())?;
-        let response = request.send(secret.as_ref(), cancel, remaining()?)?;
-        let (text, detected_language, billed_characters) = dedicated::machine_response(protocol, response)?;
-        if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
-        return Ok(ApiResult { text, detected_language, billed_characters, output_format: Some("plain"), ..ApiResult::new(req, started) });
+        return run_machine_translation(settings, &base, &p.auth, secret.as_ref(), req, started, timeout, cancel, None);
     }
     if models {
         let mut url = openai_compat::endpoint_url(&base, "v1/models")?;
         url.query_pairs_mut().append_pair("limit", "100");
-        let response = ai_http::request(&url, "anthropic", secret.as_ref(), None, cancel, remaining()?)?;
+        let response = ai_http::request(&url, "anthropic", secret.as_ref(), None, cancel, remaining_timeout(timeout, started)?)?;
         dedicated::check_status(protocol, &response)?;
         return Ok(ApiResult { models: openai_compat::parse_models_response(&response.body)?, ..ApiResult::new(req, started) });
     }
+    let text = request_text(&req);
+    validate_text(text)?;
+    if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
     let model = p.model.trim();
     if model.is_empty() { return Err("请填写模型名称。".into()); }
     let url = openai_compat::endpoint_url(&base, "v1/messages")?;
@@ -481,19 +536,12 @@ fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials:
     let body = anthropic_body(&config, model, text, is_test, streaming)?;
     let (text, reply_model, usage) = if streaming {
         let mut parser = ai_protocol::AnthropicSseParser::default();
-        let mut seq = 0;
         let mut sent = 0;
-        let mut last = Instant::now();
-        let response = ai_http::request_sse(&url, "anthropic", secret.as_ref(), Some(body), cancel, remaining()?, &mut |event, _id, data| {
+        let mut throttle = StreamThrottle::new(&req, channel);
+        let response = ai_http::request_sse(&url, "anthropic", secret.as_ref(), Some(body), cancel, remaining_timeout(timeout, started)?, &mut |event, _id, data| {
             parser.push_event(event, data)?;
-            let text = parser.text.as_str();
-            if let Some(channel) = channel.as_ref().filter(|_| text.len() != sent && (parser.done || last.elapsed() >= Duration::from_millis(80))) {
-                if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
-                seq += 1;
-                channel.send(StreamUpdate { request_id: req.request_id.clone(), document_id: req.document_id.clone(), seq,
-                    content: text[sent..].into(), reasoning: String::new() }).map_err(|_| "翻译接收窗口已关闭。")?;
-                sent = text.len();
-                last = Instant::now();
+            if parser.text.len() != sent && throttle.emit(cancel, parser.text[sent..].into(), String::new(), parser.done)? {
+                sent = parser.text.len();
             }
             Ok(parser.done)
         })?;
@@ -501,7 +549,7 @@ fn perform_specialized(config: Config, p: Profile, req: ApiRequest, credentials:
         let result = parser.finish(model, RequestPurpose::Translation)?;
         (result.text, result.model, dedicated::anthropic_usage(&result.usage))
     } else {
-        let response = ai_http::request(&url, "anthropic", secret.as_ref(), Some(body), cancel, remaining()?)?;
+        let response = ai_http::request(&url, "anthropic", secret.as_ref(), Some(body), cancel, remaining_timeout(timeout, started)?)?;
         dedicated::anthropic_response(response)?
     };
     if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
@@ -516,35 +564,24 @@ fn anthropic_body(config: &Config, model: &str, text: &str, is_test: bool, strea
 
 fn perform_stream(config: Config, p: Profile, req: ApiRequest, credentials: CredentialSource<'_>,
     cancel: &AtomicBool, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Result<ApiResult, String> {
-    let id = req.request_id.clone(); let doc = req.document_id.clone();
+    let mut throttle = StreamThrottle::new(&req, channel);
     perform_with(config, p, req, credentials, cancel, |url, auth, secret, body, flag, timeout| {
         let mut body: Value = serde_json::from_slice(&body.ok_or("流式请求缺少正文")?).map_err(|_| "流式请求正文无效")?;
         body["stream"] = json!(true);
         let mut parser = crate::sse::Completion::default();
-        let mut seq = 0; let mut sent_text = 0; let mut sent_thought = 0; let mut last = Instant::now();
+        let (mut sent_text, mut sent_thought) = (0, 0);
         if url.host_str() == Some("api.openai.com") && url.scheme() == "https" && url.port().is_none() &&
             url.path() == "/v1/chat/completions" { body["stream_options"] = json!({"include_usage":true}); }
         let response = ai_http::request_sse(url, auth, secret, Some(serde_json::to_vec(&body).map_err(|_| "流式请求正文无效")?), flag, timeout, &mut |event, event_id, data| {
             let result = parser.push_event(event, (!event_id.is_empty()).then_some(event_id), data);
-            let changed = sent_text != parser.text.len() || sent_thought != parser.reasoning.len();
-            if let Some(channel) = channel.as_ref().filter(|_| changed && (last.elapsed() >= Duration::from_millis(80) || parser.is_done() || result.is_err())) {
-                if flag.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
-                seq += 1;
-                channel.send(StreamUpdate { request_id: id.clone(), document_id: doc.clone(), seq,
-                    content: parser.text[sent_text..].into(), reasoning: parser.reasoning[sent_thought..].into() }).map_err(|_| "翻译接收窗口已关闭。")?;
-                sent_text = parser.text.len(); sent_thought = parser.reasoning.len(); last = Instant::now();
+            if (sent_text != parser.text.len() || sent_thought != parser.reasoning.len())
+                && throttle.emit(flag, parser.text[sent_text..].into(), parser.reasoning[sent_thought..].into(), parser.is_done() || result.is_err())? {
+                sent_text = parser.text.len(); sent_thought = parser.reasoning.len();
             }
             result?; Ok(parser.is_done())
         })?;
-        if !(200..300).contains(&response.status) { return Ok(response); }
-        // 若第三方服务忽略 stream=true 直接返回普通 JSON，原样交给 parse_response 按非流式解析。
-        if response.is_json() && !response.body.is_empty() { return Ok(response); }
-        if let Some(channel) = channel.as_ref().filter(|_| sent_text != parser.text.len() || sent_thought != parser.reasoning.len()) {
-            if flag.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
-            seq += 1;
-            channel.send(StreamUpdate { request_id: id.clone(), document_id: doc.clone(), seq,
-                content: parser.text[sent_text..].into(), reasoning: parser.reasoning[sent_thought..].into() }).map_err(|_| "翻译接收窗口已关闭。")?;
-        }
+        if !(200..300).contains(&response.status) || (response.is_json() && !response.body.is_empty()) { return Ok(response); }
+        let _ = throttle.emit(flag, parser.text[sent_text..].into(), parser.reasoning[sent_thought..].into(), true)?;
         let complete = parser.complete()?;
         Ok(ai_http::Response { status: 200, body: serde_json::to_vec(&complete).map_err(|_| "无法生成流式结果")?, content_type: "application/json".into(), location: None, www_authenticate: None })
     })
@@ -584,302 +621,112 @@ fn perform_unified_translation(
     channel: Option<tauri::ipc::Channel<StreamUpdate>>,
 ) -> Result<ApiResult, String> {
     let started = Instant::now();
-    if req.document_id.len() > 128
-        || !matches!(req.kind.as_str(), "translate" | "test" | "math-test" | "languages")
-    {
+    if req.document_id.len() > 128 || !matches!(req.kind.as_str(), "translate" | "test" | "math-test" | "languages") {
         return Err("请求类型或文档标识无效。".into());
     }
     if ai_provider.protocol == AiProtocol::ChatgptOauth {
         return Err("ChatGPT 订阅暂不支持作为翻译引擎。".into());
     }
-
     let timeout = Duration::from_secs(config.timeout_seconds);
-    let remaining = || {
-        timeout
-            .checked_sub(started.elapsed())
-            .filter(|time| !time.is_zero())
-            .ok_or_else(|| "请求超时。".to_string())
-    };
     let is_test = matches!(req.kind.as_str(), "test" | "math-test");
     let base = ai_registry::normalize_provider_base_url(ai_provider.protocol, &ai_provider.base_url)?;
+    let model_id = req.ai_model_id.as_deref().map(str::trim).filter(|m| !m.is_empty())
+        .or_else(|| ai_provider.models.iter().find(|m| m.enabled && m.for_translation)
+            .or_else(|| ai_provider.models.iter().find(|m| m.enabled))
+            .or_else(|| ai_provider.models.first()).map(|m| m.id.as_str()))
+        .unwrap_or("").to_owned();
 
-    let model_id = req
-        .ai_model_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .or_else(|| {
-            ai_provider
-                .models
-                .iter()
-                .find(|m| m.enabled && m.for_translation)
-                .or_else(|| ai_provider.models.iter().find(|m| m.enabled))
-                .or_else(|| ai_provider.models.first())
-                .map(|m| m.id.as_str())
-        })
-        .unwrap_or("")
-        .to_owned();
-
-    // 1. 专用机器翻译协议（保持 Qwen-MT / Google Cloud / Azure / DeepL / LibreTranslate 零破坏）
     if ai_provider.protocol.is_dedicated_translation() {
-        if channel.is_some() {
-            return Err("当前请求使用完整响应，请刷新翻译设置后重试。".into());
-        }
-        let settings = ai_registry::dedicated_settings(&ai_provider)
-            .ok_or("服务缺少专用翻译协议配置。")?;
-        let protocol = settings.protocol;
-        let listing = req.kind == "languages";
-        if listing && protocol != Protocol::Libretranslate {
+        if channel.is_some() { return Err("当前请求使用完整响应，请刷新翻译设置后重试。".into()); }
+        let settings = ai_registry::dedicated_settings(&ai_provider).ok_or("服务缺少专用翻译协议配置。")?;
+        if req.kind == "languages" && settings.protocol != Protocol::Libretranslate {
             return Err("此翻译协议不支持语言列表。".into());
         }
-        if protocol == Protocol::QwenMt {
-            if !matches!(req.kind.as_str(), "test" | "translate") {
-                return Err("Qwen-MT 只支持固定短句测试和选区翻译。".into());
-            }
-            if model_id.is_empty() {
-                return Err("请选择 Qwen-MT 模型。".into());
-            }
-            let text = if req.kind == "test" {
-                settings.qwen_mt_sample()
-            } else {
-                request_text(&req)
-            };
+        if settings.protocol == Protocol::QwenMt {
+            if !matches!(req.kind.as_str(), "test" | "translate") { return Err("Qwen-MT 只支持固定短句测试和选区翻译。".into()); }
+            if model_id.is_empty() { return Err("请选择 Qwen-MT 模型。".into()); }
+            let text = if req.kind == "test" { settings.qwen_mt_sample() } else { request_text(&req) };
             validate_text(text)?;
             let (source, target) = settings.qwen_mt_pair(&model_id)?;
-            let source = if req.kind == "test" {
-                "auto"
-            } else {
-                source.unwrap_or("auto")
-            };
             let url = openai_compat::endpoint_url(&base, "chat/completions")?;
             let payload = serde_json::to_vec(&json!({
-                "model": model_id,
-                "messages": [{"role": "user", "content": text}],
-                "stream": false,
-                "translation_options": {"source_lang": source, "target_lang": target}
-            }))
-            .map_err(|_| "请求生成失败")?;
-            let response = ai_http::request(
-                &url,
-                ai_provider.auth.as_str(),
-                secret.as_ref(),
-                Some(payload),
-                cancel,
-                remaining()?,
-            )?;
-            if cancel.load(Ordering::SeqCst) {
-                return Err("已取消请求。".into());
-            }
-            let (text, reply_model, usage, _) =
-                parse_response(Some(&url), Some(ai_provider.auth.as_str()), response, false)?;
-            return Ok(ApiResult {
-                text,
-                model: if reply_model.is_empty() {
-                    model_id
-                } else {
-                    reply_model
-                },
-                usage,
-                output_format: Some("plain"),
-                response_mode: Some(ResponseMode::Full),
-                ..ApiResult::new(req, started)
-            });
+                "model": model_id, "messages": [{"role": "user", "content": text}], "stream": false,
+                "translation_options": {"source_lang": if req.kind == "test" { "auto" } else { source.unwrap_or("auto") }, "target_lang": target}
+            })).map_err(|_| "请求生成失败")?;
+            let response = ai_http::request(&url, ai_provider.auth.as_str(), secret.as_ref(), Some(payload), cancel, remaining_timeout(timeout, started)?)?;
+            if cancel.load(Ordering::SeqCst) { return Err("已取消请求。".into()); }
+            let (text, reply_model, usage, _) = parse_response(Some(&url), Some(ai_provider.auth.as_str()), response, false)?;
+            return Ok(ApiResult { text, model: if reply_model.is_empty() { model_id } else { reply_model }, usage,
+                output_format: Some("plain"), response_mode: Some(ResponseMode::Full), ..ApiResult::new(req, started) });
         }
-
-        let text = request_text(&req);
-        if !listing {
-            validate_text(text)?;
-        }
-        if cancel.load(Ordering::SeqCst) {
-            return Err("已取消请求。".into());
-        }
-        if protocol == Protocol::Libretranslate {
-            let lang_req = settings.request(&base, "languages", "", "none", None)?;
-            let available = dedicated::languages(lang_req.send(None, cancel, remaining()?)?)?;
-            if listing {
-                return Ok(ApiResult {
-                    languages: available,
-                    ..ApiResult::new(req, started)
-                });
-            }
-            settings.validate_libre_pair(&available, is_test)?;
-        }
-        let request = settings.request(&base, &req.kind, text, ai_provider.auth.as_str(), secret.as_ref())?;
-        let response = request.send(secret.as_ref(), cancel, remaining()?)?;
-        let (text, detected_language, billed_characters) =
-            dedicated::machine_response(protocol, response)?;
-        if cancel.load(Ordering::SeqCst) {
-            return Err("已取消请求。".into());
-        }
-        return Ok(ApiResult {
-            text,
-            detected_language,
-            billed_characters,
-            output_format: Some("plain"),
-            response_mode: Some(ResponseMode::Full),
-            ..ApiResult::new(req, started)
-        });
+        return run_machine_translation(&settings, &base, ai_provider.auth.as_str(), secret.as_ref(), req, started, timeout, cancel, Some(ResponseMode::Full));
     }
 
-    // 2. 通用大模型翻译协议（OpenAI 兼容 / Responses / Anthropic / Ollama 统一走 ai_protocol）
-    if model_id.is_empty() {
-        return Err("请选择或填写模型名称。".into());
-    }
+    if model_id.is_empty() { return Err("请选择或填写模型名称。".into()); }
     let text = request_text(&req);
     validate_text(text)?;
     let streaming = ai_protocol::resolve_streaming(&ai_provider, &base, &model_id, config.streaming);
-    let mode = if streaming {
-        ResponseMode::Stream
-    } else {
-        ResponseMode::Full
-    };
+    let mode = if streaming { ResponseMode::Stream } else { ResponseMode::Full };
     if channel.is_some() && mode != ResponseMode::Stream {
         return Err("当前请求使用完整响应，请刷新翻译设置后重试。".into());
     }
-
     let system_prompt = translation_instruction(&config, is_test);
-    let messages = [ProtocolMessage {
-        role: MessageRole::User,
-        content: text.to_owned(),
-    }];
-    let req_id = req.request_id.clone();
-    let doc_id = req.document_id.clone();
+    let messages = [ProtocolMessage { role: MessageRole::User, content: text.to_owned() }];
     let protocol_req = ProtocolRequest {
-        provider: &ai_provider,
-        model: &model_id,
-        system_prompt: &system_prompt,
-        messages: &messages,
-        max_tokens: Some(if is_test { 1024 } else { config.max_tokens }),
-        purpose: RequestPurpose::Translation,
-        streaming,
-        reasoning_effort: None,
-        chatgpt_supported_efforts: None,
+        provider: &ai_provider, model: &model_id, system_prompt: &system_prompt, messages: &messages,
+        max_tokens: Some(if is_test { 1024 } else { config.max_tokens }), purpose: RequestPurpose::Translation,
+        streaming, reasoning_effort: None, chatgpt_supported_efforts: None,
     };
-
-    let mut pending_text = String::new();
-    let mut pending_reasoning = String::new();
-    let mut seq = 0u64;
-    let mut last = Instant::now();
-
-    let out = ai_protocol::execute(
-        &protocol_req,
-        secret.as_ref(),
-        cancel,
-        remaining()?,
-        &mut |delta| {
-            pending_text.push_str(delta.text);
-            pending_reasoning.push_str(delta.reasoning);
-            if let Some(ch) = channel.as_ref().filter(|_| {
-                (!pending_text.is_empty() || !pending_reasoning.is_empty())
-                    && last.elapsed() >= Duration::from_millis(80)
-            }) {
-                if cancel.load(Ordering::SeqCst) {
-                    return Err("已取消请求。".into());
-                }
-                seq += 1;
-                ch.send(StreamUpdate {
-                    request_id: req_id.clone(),
-                    document_id: doc_id.clone(),
-                    seq,
-                    content: std::mem::take(&mut pending_text),
-                    reasoning: std::mem::take(&mut pending_reasoning),
-                })
-                .map_err(|_| "翻译接收窗口已关闭。")?;
-                last = Instant::now();
-            }
-            Ok(())
-        },
-    )?;
-
-    if let Some(ch) = channel
-        .as_ref()
-        .filter(|_| !pending_text.is_empty() || !pending_reasoning.is_empty())
-    {
-        if cancel.load(Ordering::SeqCst) {
-            return Err("已取消请求。".into());
-        }
-        seq += 1;
-        ch.send(StreamUpdate {
-            request_id: req_id,
-            document_id: doc_id,
-            seq,
-            content: pending_text,
-            reasoning: pending_reasoning,
-        })
-        .map_err(|_| "翻译接收窗口已关闭。")?;
-    }
+    let (mut pending_text, mut pending_reasoning) = (String::new(), String::new());
+    let mut throttle = StreamThrottle::new(&req, channel);
+    let out = ai_protocol::execute(&protocol_req, secret.as_ref(), cancel, remaining_timeout(timeout, started)?, &mut |delta| {
+        pending_text.push_str(delta.text);
+        pending_reasoning.push_str(delta.reasoning);
+        throttle.emit_buf(cancel, &mut pending_text, &mut pending_reasoning, false)?;
+        Ok(())
+    })?;
+    let _ = throttle.emit_buf(cancel, &mut pending_text, &mut pending_reasoning, true)?;
 
     let usage = if ai_provider.protocol == AiProtocol::Anthropic {
         dedicated::anthropic_usage(&out.usage)
     } else if out.usage.is_object() {
-        Some(json!({
-            "prompt_tokens": out.usage["input_tokens"].as_u64().or_else(|| out.usage["prompt_tokens"].as_u64()),
-            "completion_tokens": out.usage["output_tokens"].as_u64().or_else(|| out.usage["completion_tokens"].as_u64()),
-            "total_tokens": out.usage["total_tokens"].as_u64().or_else(|| {
-                let i = out.usage["input_tokens"].as_u64().or_else(|| out.usage["prompt_tokens"].as_u64())?;
-                let o = out.usage["output_tokens"].as_u64().or_else(|| out.usage["completion_tokens"].as_u64())?;
-                i.checked_add(o)
-            }),
-        }))
-    } else {
-        None
-    };
+        let prompt = out.usage["input_tokens"].as_u64().or_else(|| out.usage["prompt_tokens"].as_u64());
+        let completion = out.usage["output_tokens"].as_u64().or_else(|| out.usage["completion_tokens"].as_u64());
+        let total = out.usage["total_tokens"].as_u64().or_else(|| prompt?.checked_add(completion?));
+        Some(json!({ "prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total }))
+    } else { None };
+    Ok(ApiResult { text: out.text, reasoning: out.reasoning, model: out.model, usage, response_mode: Some(mode), ..ApiResult::new(req, started) })
+}
 
-    Ok(ApiResult {
-        text: out.text,
-        reasoning: out.reasoning,
-        model: out.model,
-        usage,
-        response_mode: Some(mode),
-        ..ApiResult::new(req, started)
-    })
+async fn run_job(state: &tauri::State<'_, ApiState>, id: &str, work: impl FnOnce(Arc<AtomicBool>) -> Result<ApiResult, String> + Send + 'static) -> Result<ApiResult, String> {
+    let cancel = state.start_job(id)?;
+    let result = tauri::async_runtime::spawn_blocking(move || work(cancel)).await.map_err(|_| "请求工作线程异常结束。".to_string());
+    state.finish_job(id)?;
+    result?
 }
 
 async fn execute(app: tauri::AppHandle, state: tauri::State<'_, ApiState>, request: ApiRequest, expected_profile: Option<Profile>, channel: Option<tauri::ipc::Channel<StreamUpdate>>) -> Result<ApiResult, String> {
     let config = { let _guard = state.config_lock.lock().map_err(|_| "设置正在使用")?; read_config(&config_path(&app)?)? };
     let id = request.request_id.clone();
     if id.is_empty() || id.len() > 128 { return Err("请求标识无效".into()); }
-
-    // 统一 AI 注册表路由分支（同时完整保留下方旧 profile_id 分支，确保过渡期零破坏）
-    if let Some(ai_provider_id) = request
-        .ai_provider_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-    {
-        let cancel = {
-            let mut jobs = state.jobs.lock().map_err(|_| "任务状态不可用")?;
-            jobs.start(&id)?
-        };
-        let app_for_job = app.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            let (ai_provider, secret) = ai_registry::resolve_saved_provider(&app_for_job, &ai_provider_id)?;
+    if let Some(ai_provider_id) = request.ai_provider_id.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned) {
+        let app_job = app.clone();
+        return run_job(&state, &id, move |cancel| {
+            let (ai_provider, secret) = ai_registry::resolve_saved_provider(&app_job, &ai_provider_id)?;
             perform_unified_translation(config, ai_provider, secret, request, &cancel, channel)
-        })
-        .await
-        .map_err(|_| "请求工作线程异常结束。".to_string());
-        state.jobs.lock().map_err(|_| "任务状态不可用")?.running.remove(&id);
-        return result?;
+        }).await;
     }
-
     let p = profile(&config, &request.profile_id)?;
     if expected_profile.as_ref().is_some_and(|expected| *expected != p) || request.kind == "translate" && p.id != config.active_id {
         return Err("翻译服务配置已更改，请确认当前服务后重试。".into());
     }
     request_base(&p)?;
-    let cancel = {
-        let mut jobs = state.jobs.lock().map_err(|_| "任务状态不可用")?;
-        jobs.start(&id)?
-    };
-    let app_for_job = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let app_job = app.clone();
+    run_job(&state, &id, move |cancel| {
         use tauri::Manager;
-        let state = app_for_job.state::<ApiState>();
+        let state = app_job.state::<ApiState>();
         perform_request(config, p, request, CredentialSource::Saved(&state), &cancel, channel)
-    }).await.map_err(|_| "请求工作线程异常结束。".to_string());
-    state.jobs.lock().map_err(|_| "任务状态不可用")?.running.remove(&id);
-    result?
+    }).await
 }
 
 fn translation_link(id: &str) -> Option<&'static str> {
