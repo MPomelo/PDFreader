@@ -739,9 +739,18 @@ function App() {
     if (!tab || !isPdfTab(tab)) return null;
     const id = tab.id;
     const translationColumn = translation && columnOf(workspace, translation.id);
+    const activeChat = extras.find(item => {
+      if (item.kind !== 'chat') return false;
+      const col = columnOf(workspace, item.id);
+      return !!col && visibleColumns.includes(col) && workspace.selected[col] === item.id;
+    });
+    const chatOpen = !!activeChat;
+    const ocrOpen = ocr?.kind === 'pdf' && ocr.tab.id === id;
+    const citationOpen = citationId === id;
     return <DocumentToolbar reader={tab.state} fontSize={preferences.uiFontSize} findAdapter={panes.current.get(id)} density={density}
       keyboardActive={column === (readingColumn ?? workspace.focus)} busy={workspaceBusy}
       right={!!translationColumn && visibleColumns.includes(translationColumn) && workspace.selected[translationColumn] === translation?.id}
+      chatOpen={chatOpen} ocrOpen={ocrOpen} citationOpen={citationOpen}
       reading={readingColumn === column} collapsed={!!collapsedTools[column]} scrollbarMode={preferences.scrollbarMode}
       onCollapse={() => setCollapsedTools(previous => ({ ...previous, [column]: !previous[column] }))}
       onScrollbar={setScrollbarMode}
@@ -751,7 +760,14 @@ function App() {
       onReading={toggleReading}
       onAsk={() => {
         if (tab.state?.selection) { void attachMaterial(id, 'selection'); return; }
-        const existing = extrasRef.current.find(item => item.kind === 'chat' && columnOf(workspaceRef.current, item.id) === 'right');
+        if (!reading && activeChat) {
+          const chatColumn = columnOf(workspaceRef.current, activeChat.id);
+          if (chatColumn === 'right' && rightDrawer) setDrawer(null);
+          else if (chatColumn) collapseColumn(chatColumn);
+          return;
+        }
+        const existing = extrasRef.current.find(item => item.kind === 'chat' && columnOf(workspaceRef.current, item.id) === 'right')
+          ?? extrasRef.current.find(item => item.kind === 'chat');
         setDrawer('right'); setReading(false);
         if (existing) activate(existing.id); else addFeature('chat', 'right');
       }}
@@ -929,7 +945,7 @@ function App() {
         folderActive={shownFolder} onToggleFolder={folderEnabled ? toggleFolderPanel : undefined}
         busy={workspaceBusy}
         pending={!!(navigationReader?.dirty || pendingNote(navigationTabId))} updateAvailable={updateAvailable} onView={view => showNavigation(view, true)}
-        layoutMenu={<LayoutMenu {...layoutMenuProps} />} onSettings={() => openSettings()} />}
+        settingsOpen={settingsOpen} layoutMenu={<LayoutMenu {...layoutMenuProps} />} onSettings={() => openSettings()} />}
       {shownFolder && <div id="folder-panel" className={'panel-shell folder-shell' + (folderDrawer ? ' folder-drawer' : '')} style={{ width: folderWidth }}>
         {!folderDrawer && <ResizeHandle side="left" width={folderWidth} min={MIN_FOLDER_WIDTH} max={folderMax} defaultWidth={DEFAULT_FOLDER_WIDTH}
           label="调整文件夹面板宽度" controlsId="folder-panel" onResize={handleResizeFolder} disabled={workspaceBusy} />}

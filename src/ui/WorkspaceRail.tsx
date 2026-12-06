@@ -51,8 +51,8 @@ export function LayoutMenu({ busy, workspace, reading, maximized, nested = false
   </CommandMenu>;
 }
 
-export function WorkspaceRail({ selected, folderActive = false, onToggleFolder, busy, pending, updateAvailable, onView, layoutMenu, onSettings }: {
-  selected: NavigationView | null; folderActive?: boolean; onToggleFolder?: () => void;
+export function WorkspaceRail({ selected, folderActive = false, settingsOpen = false, onToggleFolder, busy, pending, updateAvailable, onView, layoutMenu, onSettings }: {
+  selected: NavigationView | null; folderActive?: boolean; settingsOpen?: boolean; onToggleFolder?: () => void;
   busy: boolean; pending: boolean; updateAvailable: boolean;
   onView: (view: NavigationView) => void; layoutMenu: ReactNode; onSettings: () => void;
 }) {
@@ -75,7 +75,7 @@ export function WorkspaceRail({ selected, folderActive = false, onToggleFolder, 
     </button>}
     <div className="activity-spacer" />
     {layoutMenu}
-    <button type="button" aria-label="设置" aria-description={updateAvailable ? '有可用更新' : undefined}
+    <button type="button" aria-label="设置" aria-pressed={settingsOpen} aria-description={updateAvailable ? '有可用更新' : undefined}
       title={updateAvailable ? '设置 · 有可用更新' : '设置 (Ctrl+,)'} disabled={busy} onClick={onSettings}>
       <Settings20Regular />{updateAvailable && <span className="activity-update" />}
     </button>

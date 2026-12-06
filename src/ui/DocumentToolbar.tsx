@@ -33,11 +33,11 @@ const moreView: ReadonlyArray<[ReaderAction, string]> = [
   ['scroll-wrapped', '多页滚动'], ['spread-even', '双页（偶数页在左）'],
 ];
 
-export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize, density, busy, right, reading,
+export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize, density, busy, right, chatOpen, ocrOpen, citationOpen, reading,
   collapsed, scrollbarMode, onCollapse, onExport, onRight, onReading, onCitation, onAsk, onAction,
   onPosition, onZoom, onComment, onComments, onOcr, onScrollbar, onHighlightColor }: {
   reader: ReaderState | null; findAdapter?: ReaderAdapter; keyboardActive: boolean; fontSize: number; density: Density;
-  busy: boolean; right: boolean; reading: boolean; collapsed: boolean; scrollbarMode: ScrollbarMode;
+  busy: boolean; right: boolean; chatOpen: boolean; ocrOpen: boolean; citationOpen: boolean; reading: boolean; collapsed: boolean; scrollbarMode: ScrollbarMode;
   onCollapse: () => void; onExport: () => void; onRight: () => void; onReading: () => void;
   onCitation: () => void; onAsk: () => void; onAction: (action: ReaderAction) => void;
   onPosition: (page: number) => void; onZoom: (change: ZoomChange) => void; onComment: () => void; onComments: () => void;
@@ -147,8 +147,8 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
         {!reader?.selection && <p className="muted">请先选中文字以使用选区工具</p>}
       </section>
       <section aria-label="页面标注"><p>页面标注</p>
-        <button onClick={() => onAction('text')}><TextT20Regular />添加文本框</button>
-        <button onClick={() => onAction('ink')}><InkingTool20Regular />自由画笔</button>
+        <button aria-pressed={reader?.annotationMode === 'text'} onClick={() => onAction('text')}><TextT20Regular />添加文本框</button>
+        <button aria-pressed={reader?.annotationMode === 'ink'} onClick={() => onAction('ink')}><InkingTool20Regular />自由画笔</button>
       </section>
       <section aria-label="管理与历史">
         <button onClick={onComments}><Comment20Regular />管理批注</button>
@@ -192,10 +192,10 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
         <Translate20Regular />{labelled && <span>译文</span>}
       </button>
       {inlineResearch && <>
-        <button disabled={disabled} title="问 AI" onClick={onAsk}><ChatBubblesQuestion20Regular /><span>问 AI</span></button>
+        <button disabled={disabled} aria-label="问 AI" title="问 AI" aria-pressed={chatOpen && !reading} onClick={onAsk}><ChatBubblesQuestion20Regular /><span>问 AI</span></button>
         {onOcr && <button disabled={disabled} className={reader?.pageHasText === false ? 'btn-soft' : undefined} aria-label="离线识别当前页"
-          title="离线识别当前页" onClick={onOcr}><ScanText20Regular /><span>OCR</span></button>}
-        <button disabled={disabled} aria-label="生成引文" title="生成引文" onClick={onCitation}><TextQuote20Regular /><span>引文</span></button>
+          title="离线识别当前页" aria-pressed={ocrOpen} onClick={onOcr}><ScanText20Regular /><span>OCR</span></button>}
+        <button disabled={disabled} aria-label="生成引文" title="生成引文" aria-pressed={citationOpen} onClick={onCitation}><TextQuote20Regular /><span>引文</span></button>
       </>}
     </div>
     <div className="toolbar-group utilities-group">
@@ -213,9 +213,9 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
           <section aria-label="文档"><p>文档</p>
             <button disabled={disabled} onClick={onExport}><SaveArrowRight20Regular />导出 PDF 副本</button>
             <button disabled={disabled} onClick={() => onAction('print')}><Print20Regular />打印</button>
-            {!inlineResearch && <><button disabled={disabled} onClick={onAsk}>问 AI</button>
-              {onOcr && <button disabled={disabled} onClick={onOcr}>离线识别当前页</button>}
-              <button disabled={disabled} onClick={onCitation}>生成引文</button></>}
+            {!inlineResearch && <><button disabled={disabled} aria-pressed={chatOpen && !reading} onClick={onAsk}>问 AI</button>
+              {onOcr && <button disabled={disabled} aria-pressed={ocrOpen} onClick={onOcr}>离线识别当前页</button>}
+              <button disabled={disabled} aria-pressed={citationOpen} onClick={onCitation}>生成引文</button></>}
             <button disabled={disabled} onClick={() => onAction('document-properties')}>文档属性</button>
             <button disabled={disabled} onClick={onReading}>专注阅读<kbd>Alt+Z</kbd></button>
           </section>
