@@ -65,11 +65,6 @@ button:disabled {
   cursor: default;
 }
 
-.btn-ghost {
-  background: transparent;
-  border-color: transparent;
-}
-
 .btn-primary,
 .primary {
   background: var(--accent-solid);
@@ -407,16 +402,6 @@ nav button {
   flex-shrink: 0;
 }
 
-.heading-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.heading-actions button {
-  flex-shrink: 0;
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -481,6 +466,61 @@ nav button {
   margin: 12px 0;
 }
 
+.prompt-preset-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.prompt-preset-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-style: dashed;
+}
+
+.prompt-preset-editor-bar {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  margin-bottom: 10px;
+}
+
+.prompt-preset-editor-bar .field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.prompt-preset-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.prompt-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.prompt-reset-btn {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--accent);
+  font-size: calc(var(--ui-font-size) - 1px);
+  cursor: pointer;
+}
+
+.prompt-reset-btn:hover {
+  text-decoration: underline;
+}
+
 .api-settings {
   border: 0;
   margin: 0;
@@ -499,17 +539,22 @@ nav button {
   cursor: pointer;
 }
 
-.key-settings {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px;
-  margin: 16px 0;
-  min-width: 0;
+.translation-preferences {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 12px 0;
+  font-size: var(--ui-font-size);
 }
 
-.key-settings legend {
-  font-size: var(--ui-font-size);
-  padding: 0 4px;
+.translation-preferences select {
+  font: inherit;
+  max-width: 100%;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
 }
 
 .checkbox {
@@ -792,49 +837,6 @@ nav button {
 .note-sheet .selection {
   max-height: 180px;
   overflow: auto;
-}
-
-/* Markdown 与译文主题令牌适配 */
-.markdown-body {
-  color: var(--text);
-}
-
-.markdown-body blockquote {
-  color: var(--muted);
-  border-left-color: var(--accent);
-}
-
-.markdown-body pre,
-.markdown-body th {
-  background: var(--code);
-}
-
-.markdown-body .katex-error {
-  background: var(--warning);
-  color: var(--warning-text) !important;
-}
-
-.math-pending {
-  color: var(--muted);
-}
-
-.thinking {
-  background: var(--code);
-}
-
-.thinking pre {
-  font-family: inherit;
-  font-size: var(--ui-font-size);
-  line-height: 1.7;
-}
-
-.translation-source {
-  background: var(--panel);
-  color: var(--text);
-}
-
-.stream-incomplete {
-  color: var(--warning-text);
 }
 
 .translation button,

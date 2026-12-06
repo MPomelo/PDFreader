@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { TextEncoding } from '../text/document';
+import { downloadBlob } from '../ui/format';
 
 export type SheetFormat = 'xlsx' | 'xlsm' | 'xls' | 'ods' | 'csv' | 'tsv';
 export type SheetEditableMode = 'direct' | 'saveAsOnly';
@@ -720,12 +721,7 @@ export async function saveBrowserSheet(tab: SheetTab, saveAs: boolean): Promise<
 
   const picker = (window as any).showSaveFilePicker;
   if (!picker) {
-    const url = URL.createObjectURL(new Blob([content], { type: mime }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = suggestedName;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    downloadBlob(new Blob([content], { type: mime }), suggestedName, 60000);
     return {
       name: suggestedName,
       dirty: false,

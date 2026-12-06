@@ -1,4 +1,4 @@
-:root[data-overlay-scrollbars] :is(#viewerContainer,.cm-scroller,.text-preview,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.welcome,dialog,.note-sheet,.command-popup) {
+:root[data-overlay-scrollbars] :is(#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup) {
   scrollbar-width: none;
   scrollbar-gutter: auto;
 }

@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashSet, fs::{self, OpenOptions}, io::Write, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
+use std::{collections::HashSet, fs::{self, OpenOptions}, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 use tauri::Manager;
-static NEXT: AtomicU64 = AtomicU64::new(0);
 #[derive(Default)] pub struct LocalState(pub Arc<Mutex<()>>);
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -22,15 +21,6 @@ pub(crate) fn read(path: &Path) -> Result<Record, String> {
     if record.version != 1 { return Err("本地数据版本不支持，未覆盖原文件".into()); }
     Ok(record)
 }
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let temp = path.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
-        file.write_all(bytes)?; file.sync_all()?; drop(file); fs::rename(&temp, path)
-    })();
-    if let Err(error) = result { let _ = fs::remove_file(temp); return Err(format!("本地数据保存失败，原文件未改动：{error}")); }
-    Ok(())
-}
 pub(crate) fn write(path: &Path, expected: u64, data: Value, verify: impl FnOnce(&Value, &Value) -> Result<(), String>) -> Result<Record, String> {
     let current = read(path)?;
     if current.revision != expected { return Err("另一窗口已更新本地数据，请重新载入后重试；未覆盖其修改".into()); }
@@ -38,7 +28,7 @@ pub(crate) fn write(path: &Path, expected: u64, data: Value, verify: impl FnOnce
     let record = Record { version: 1, revision: expected.checked_add(1).ok_or("数据版本已达上限")?, data };
     let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
     if bytes.len() > 2 * 1024 * 1024 { return Err("本地数据达到 2 MiB 上限，请先导出并整理笔记；未删除已有内容".into()); }
-    atomic_write(path, &bytes)?; Ok(record)
+    crate::files::atomic_write_checked(path, &bytes, || Ok(()))?; Ok(record)
 }
 
 fn chat_source_paths(data: &Value) -> impl Iterator<Item = (&str, &str)> {
@@ -169,7 +159,7 @@ pub async fn export_notes(markdown: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new().add_filter("Markdown", &["md"]).set_file_name("PDFreader-翻译笔记.md").save_file() else { return Ok(None); };
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md")) { return Err("笔记导出必须使用 .md 扩展名".into()); }
-        atomic_write(&path, markdown.as_bytes())?; Ok(Some(path.to_string_lossy().into_owned()))
+        crate::files::atomic_write_checked(&path, markdown.as_bytes(), || Ok(()))?; Ok(Some(path.to_string_lossy().into_owned()))
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
@@ -182,12 +172,14 @@ pub async fn export_chat(markdown: String, files: tauri::State<'_, crate::Allowe
         if path.canonicalize().ok().is_some_and(|target| originals.contains(&target)) {
             return Err("请另选导出路径，避免覆盖已打开的文档。".into());
         }
-        atomic_write(&path, markdown.as_bytes())?;
+        crate::files::atomic_write_checked(&path, markdown.as_bytes(), || Ok(()))?;
         Ok(Some(path.to_string_lossy().into_owned()))
     }).await.map_err(|_| "无法启动对话导出")?
 }
 #[cfg(test)] mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     #[test] fn chat_sources_require_open_permission_when_new_or_reassigned() {
         let history = |id, path| serde_json::json!({"conversations":[{"turns":[{"materials":[{"id":id,"source":{"path":path}}]}]}]});
         let original = "C:/papers/source.md";

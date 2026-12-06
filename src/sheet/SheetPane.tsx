@@ -1,24 +1,21 @@
 import {
-  Add16Regular, Copy16Regular, Delete16Regular, Search20Regular,
-} from '@fluentui/react-icons';
-import {
   useCallback, useEffect, useMemo, useRef, useState,
   type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { ScrollbarMode } from '../local/repository';
 import { copyText } from '../text/document';
-import { CommandMenu } from '../ui/CommandMenu';
-import { FloatingActionDock } from '../ui/FloatingActionDock';
-import { scrollbarOptions } from '../ui/WorkspaceRail';
+import { InlineFindBar } from '../ui/InlineFindBar';
 import { EMPTY_HISTORY, type DocumentCommandHandle, type HistoryState } from '../workspace/document-commands';
-import { SheetFindBar } from './SheetFindBar';
+import { SheetDock } from './SheetDock';
+import { SheetFooter } from './SheetFooter';
+import { SheetFormulaBar } from './SheetFormulaBar';
 import {
   COL_HEADER_HEIGHT, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, MAX_COL_WIDTH, MIN_COL_WIDTH, ROW_HEADER_WIDTH,
   SheetHistoryStack, applyCellDeltas, cellAddress, cellKey, columnLabel, deleteSheetRow, formatDisplayName,
   getCellFormula, getCellValue, insertSheetRow, isDelimitedFormat, normalizeRange, parseClipboardGrid,
   restoreDeletedRow, serializeRangeAsCsv, serializeRangeAsMarkdown, serializeRangeAsTsv, sheetDisplayCols,
   sheetDisplayRows,
-  type CellCoord, type CellRange, type SheetCellDelta, type SheetData, type SheetHistoryEntry, type SheetMerge,
+  type CellCoord, type SheetCellDelta, type SheetData, type SheetHistoryEntry, type SheetMerge,
   type SheetTab,
 } from './sheet';
 import './sheet.css';
@@ -902,55 +899,45 @@ export function SheetPane({
     aria-hidden={!active}
     inert={!active}
   >
-    <div className="sheet-formula-bar" role="region" aria-label="单元格编辑栏">
-      <span className="sheet-cell-badge" title="当前选区">{selectionLabel}</span>
-      <span className="sheet-fx-tag" data-formula={activeFormula ? 'true' : 'false'} title={activeFormula ? `公式：${activeFormula}` : '单元格内容'}>
-        fx
-      </span>
-      <input
-        type="text"
-        className="sheet-formula-input"
-        aria-label="单元格内容编辑栏"
-        disabled={editingBlocked}
-        value={formulaDraft !== null ? formulaDraft : (editing ? editing.value : activeValue)}
-        placeholder={activeFormula ? `值：${activeValue}（公式 ${activeFormula}）` : '双击单元格或在此输入内容…'}
-        onFocus={() => {
-          if (editing) finishEditing(true);
-          setFormulaDraft(activeValue);
-        }}
-        onChange={event => setFormulaDraft(event.target.value)}
-        onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            if (formulaDraft !== null) {
-              commitCellValue(activeCell.row, activeCell.col, formulaDraft);
-              setFormulaDraft(null);
-            }
-            viewportRef.current?.focus({ preventScroll: true });
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            setFormulaDraft(null);
-            viewportRef.current?.focus({ preventScroll: true });
-          }
-        }}
-        onBlur={() => {
-          if (formulaDraft !== null) {
-            commitCellValue(activeCell.row, activeCell.col, formulaDraft);
-            setFormulaDraft(null);
-          }
-        }}
-      />
-      {activeFormula && <span className="sheet-formula-hint" title={`原公式：${activeFormula}；直接修改将覆盖公式为纯值`}>
-        {activeFormula} · 修改将覆盖公式
-      </span>}
-    </div>
+    <SheetFormulaBar
+      selectionLabel={selectionLabel}
+      activeFormula={activeFormula}
+      activeValue={activeValue}
+      editingValue={editing ? editing.value : null}
+      formulaDraft={formulaDraft}
+      disabled={editingBlocked}
+      onFocus={() => {
+        if (editing) finishEditing(true);
+        setFormulaDraft(activeValue);
+      }}
+      onChange={setFormulaDraft}
+      onCommit={() => {
+        if (formulaDraft !== null) {
+          commitCellValue(activeCell.row, activeCell.col, formulaDraft);
+          setFormulaDraft(null);
+        }
+        viewportRef.current?.focus({ preventScroll: true });
+      }}
+      onCancel={() => {
+        setFormulaDraft(null);
+        viewportRef.current?.focus({ preventScroll: true });
+      }}
+      onBlur={() => {
+        if (formulaDraft !== null) {
+          commitCellValue(activeCell.row, activeCell.col, formulaDraft);
+          setFormulaDraft(null);
+        }
+      }}
+    />
 
     {sheet.truncated && <div className="sheet-readonly-banner" role="status">
       当前工作表超出单次加载保护上限（实际 {sheet.totalRows} 行 × {sheet.totalCols} 列，当前展示前 {sheet.rows} 行 × {sheet.cols} 列），已自动启用只读保护。
     </div>}
 
-    {findOpen && <SheetFindBar
+    {findOpen && <InlineFindBar
+      ariaLabel="表格内查找"
+      placeholder="在当前工作表中查找…"
+      classPrefix="sheet"
       query={findQuery}
       caseSensitive={findCaseSensitive}
       matchIndex={findIndex}
@@ -1026,75 +1013,36 @@ export function SheetPane({
       </div>
     </div>
 
-    <footer className="sheet-footer" role="region" aria-label="工作表切换栏">
-      <div className="sheet-tabs" role="tablist" aria-label="工作表列表">
-        {tab.sheets.map((item, idx) => <button
-          key={`${item.name}-${idx}`}
-          type="button"
-          role="tab"
-          className="sheet-tab-btn"
-          aria-selected={idx === sheetIndex}
-          onClick={() => switchSheet(idx)}
-        >
-          {item.name}
-        </button>)}
-      </div>
-      <div className="sheet-footer-meta">
-        <span>{sheet.rows} 行 × {sheet.cols} 列</span>
-        <span>{formatLabel}{tab.encoding ? ` · ${tab.encoding}` : ''}{isSaveAsOnly ? ' · 只读' : ''}</span>
-      </div>
-    </footer>
+    <SheetFooter
+      sheets={tab.sheets}
+      sheetIndex={sheetIndex}
+      rows={sheet.rows}
+      cols={sheet.cols}
+      formatLabel={formatLabel}
+      encoding={tab.encoding}
+      isSaveAsOnly={isSaveAsOnly}
+      onSwitchSheet={switchSheet}
+    />
 
-    <FloatingActionDock
-      label="表格操作"
-      disabled={busy}
+    <SheetDock
+      tab={tab}
+      busy={busy}
       footerOffset={FOOTER_HEIGHT}
-      badge={<div className="sheet-dock-meta">
-        <strong>{formatLabel} · {isSaveAsOnly ? '受保护只读' : '可编辑'}</strong>
-        <span>{statusSubtitle}</span>
-      </div>}
-    >
-      <button type="button" disabled={busy} onClick={openFind}>
-        <Search20Regular /><span>查找</span><kbd>Ctrl+F</kbd>
-      </button>
-      {!editingBlocked && <section aria-label="行操作">
-        <button type="button" disabled={busy} onClick={appendRowAtEnd}>
-          <Add16Regular /><span>末尾新增行</span>
-        </button>
-        <button type="button" disabled={busy} onClick={insertRowAboveCurrent}>
-          <Add16Regular /><span>在当前行上方插入行</span>
-        </button>
-        <button
-          type="button"
-          disabled={busy || Math.max(sheet.rows, sheet.cells.length) === 0 || selectedRange.startRow >= Math.max(sheet.rows, sheet.cells.length)}
-          onClick={deleteCurrentRow}
-        >
-          <Delete16Regular /><span>删除当前行（第 {selectedRange.startRow + 1} 行）</span>
-        </button>
-      </section>}
-      <section aria-label="复制选区">
-        <button type="button" disabled={busy} onClick={() => copySelection('markdown')}>
-          <Copy16Regular /><span>复制选区为 Markdown</span>
-        </button>
-        <button type="button" disabled={busy} onClick={() => copySelection('csv')}>
-          <Copy16Regular /><span>复制选区为 CSV</span>
-        </button>
-      </section>
-      <section aria-label="显示与编码">
-        {isDelimitedFormat(tab.format) && onChangeEncoding && <button
-          type="button"
-          disabled={busy || Boolean(tab.dirty)}
-          title={tab.dirty ? '请先保存当前修改后再切换编码' : '使用其他字符编码重新读取此表格'}
-          onClick={onChangeEncoding}
-        >
-          <span>切换编码</span><kbd>{tab.encoding ?? 'UTF-8'}</kbd>
-        </button>}
-        <CommandMenu label="滚动条显示" closeParent trigger={<>滚动条显示</>}>
-          {scrollbarOptions.map(([mode, label]) => <button key={mode} aria-pressed={mode === scrollbarMode}
-            onClick={() => onScrollbar(mode)}>{label}</button>)}
-        </CommandMenu>
-      </section>
-    </FloatingActionDock>
+      formatLabel={formatLabel}
+      isSaveAsOnly={isSaveAsOnly}
+      statusSubtitle={statusSubtitle}
+      editingBlocked={editingBlocked}
+      canDeleteCurrentRow={Math.max(sheet.rows, sheet.cells.length) > 0 && selectedRange.startRow < Math.max(sheet.rows, sheet.cells.length)}
+      currentRowNumber={selectedRange.startRow + 1}
+      scrollbarMode={scrollbarMode}
+      onOpenFind={openFind}
+      onAppendRow={appendRowAtEnd}
+      onInsertRowAbove={insertRowAboveCurrent}
+      onDeleteCurrentRow={deleteCurrentRow}
+      onCopySelection={copySelection}
+      onChangeEncoding={onChangeEncoding}
+      onScrollbar={onScrollbar}
+    />
   </div>;
 }
 

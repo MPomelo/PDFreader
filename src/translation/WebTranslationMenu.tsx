@@ -1,7 +1,12 @@
 import { Globe20Regular } from '@fluentui/react-icons';
 import { CommandMenu } from '../ui/CommandMenu';
 import { api } from './client';
-import { WEB_TRANSLATORS, type WebTranslator } from './presets';
+
+export const WEB_TRANSLATORS = [
+  { id: 'google-web', name: 'Google 翻译', url: 'https://translate.google.com/' },
+  { id: 'bing-web', name: '必应翻译', url: 'https://www.bing.com/translator' },
+] as const;
+export type WebTranslator = (typeof WEB_TRANSLATORS)[number];
 
 export async function copyAndOpenTranslator(text: string, service: WebTranslator) {
   try { await navigator.clipboard.writeText(text); }

@@ -2,8 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import type { ReaderAdapter } from './ReaderAdapter';
 import { binaryCommand } from './pdfDrafts';
-import { WebTranslationMenu, copyAndOpenTranslator } from '../translation/WebTranslationMenu';
-import type { WebTranslator } from '../translation/presets';
+import { WebTranslationMenu, copyAndOpenTranslator, type WebTranslator } from '../translation/WebTranslationMenu';
 
 type Languages = { languages: [string, string][]; max_dimension: number };
 

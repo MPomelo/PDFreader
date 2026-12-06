@@ -5,12 +5,7 @@ pub fn export_target(target: &Path, originals: &[PathBuf]) -> Result<PathBuf, St
     if !target.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("pdf")) {
         return Err("导出文件必须使用 .pdf 扩展名".into());
     }
-    let resolved = if target.exists() {
-        target.canonicalize().map_err(|e| e.to_string())?
-    } else {
-        let parent = target.parent().ok_or("导出目录无效")?.canonicalize().map_err(|e| e.to_string())?;
-        parent.join(target.file_name().ok_or("导出文件名无效")?)
-    };
+    let resolved = crate::core::fs::canonicalize_save_target(target)?;
     if originals.iter().any(|original| original == &resolved) {
         return Err("请另选文件名导出，不能覆盖已打开的原 PDF。".into());
     }

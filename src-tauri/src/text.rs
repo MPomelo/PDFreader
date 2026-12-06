@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
+use encoding_rs::{Encoding, UTF_8};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -67,11 +67,7 @@ fn markdown(path: &Path) -> Result<(), String> {
 }
 
 fn allowed(path: &Path, files: &AllowedFiles) -> Result<PathBuf, String> {
-    let resolved = path.canonicalize().map_err(|error| error.to_string())?;
-    if !files.0.lock().map_err(|error| error.to_string())?.contains(&resolved) {
-        return Err("文件未经打开操作授权".into());
-    }
-    Ok(resolved)
+    files.authorize(path)
 }
 
 pub(crate) fn read_handle_bytes(file: &mut File, limit: usize) -> io::Result<Vec<u8>> {
@@ -104,12 +100,7 @@ fn current_revision(path: &Path) -> Result<Option<String>, String> {
 }
 
 fn encoding_for(label: &str) -> Result<&'static Encoding, String> {
-    match label {
-        "UTF-8" | "UTF-16LE" | "UTF-16BE" | "GB18030" | "Big5" | "windows-1252" => {
-            Encoding::for_label(label.as_bytes()).ok_or_else(|| "无法识别该编码".into())
-        }
-        _ => Err("请选择支持的文件编码".into()),
-    }
+    crate::core::encoding::encoding_for(label)
 }
 
 pub(crate) fn decode_bytes(bytes: &[u8], chosen: Option<&str>) -> Result<(Option<&'static str>, bool, Option<String>), String> {
@@ -124,35 +115,14 @@ fn decode(bytes: &[u8], chosen: Option<&str>) -> Result<(Option<&'static str>, b
     };
     let skip = signature.filter(|(found, _)| *found == encoding).map_or(0, |(_, len)| len);
     match encoding.decode_without_bom_handling_and_without_replacement(&bytes[skip..]) {
-        Some(content) => Ok((Some(if encoding == encoding_rs::GB18030 { "GB18030" } else { encoding.name() }), skip > 0, Some(content.into_owned()))),
+        Some(content) => Ok((Some(crate::core::encoding::canonical_encoding_name(encoding)), skip > 0, Some(content.into_owned()))),
         None if chosen.is_none() => Ok((None, false, None)),
         None => Err("无法用所选编码读取此文件，请选择其他编码。".into()),
     }
 }
 
 fn encode(content: &str, label: &str, bom: bool) -> Result<Vec<u8>, String> {
-    let encoding = encoding_for(label)?;
-    if encoding == UTF_16LE || encoding == UTF_16BE {
-        let mut bytes = Vec::new();
-        let little = encoding == UTF_16LE;
-        if bom {
-            bytes.extend(if little { [0xff, 0xfe] } else { [0xfe, 0xff] });
-        }
-        for unit in content.encode_utf16() {
-            bytes.extend(if little { unit.to_le_bytes() } else { unit.to_be_bytes() });
-        }
-        return Ok(bytes);
-    }
-    let (encoded, _, errors) = encoding.encode(content);
-    if errors {
-        return Err(format!("部分字符无法用 {label} 保存。请改用 UTF-8，或编辑这些字符后重试。"));
-    }
-    if bom && encoding == UTF_8 {
-        let mut bytes = vec![0xef, 0xbb, 0xbf];
-        bytes.extend_from_slice(&encoded);
-        return Ok(bytes);
-    }
-    Ok(encoded.into_owned())
+    crate::core::encoding::encode_text(content, label, bom)
 }
 
 #[tauri::command]

@@ -1,24 +1,13 @@
+use crate::core::win32::WinRtScope;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tauri::{ipc::Request, State};
 use windows::{
     core::HSTRING, Globalization::Language, Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
     Media::Ocr::OcrEngine, Security::Cryptography::CryptographicBuffer,
-    Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
 };
 
 const MAX_PIXELS: usize = 12_000_000;
-
-struct Runtime;
-impl Runtime {
-    fn start() -> windows::core::Result<Self> {
-        unsafe { RoInitialize(RO_INIT_MULTITHREADED)?; }
-        Ok(Self)
-    }
-}
-impl Drop for Runtime {
-    fn drop(&mut self) { unsafe { RoUninitialize(); } }
-}
 
 #[derive(Serialize)]
 pub struct Languages {
@@ -47,7 +36,7 @@ pub struct OcrState(Arc<Mutex<Option<Job>>>);
 #[tauri::command]
 pub async fn ocr_languages() -> Result<Languages, String> {
     tauri::async_runtime::spawn_blocking(|| -> windows::core::Result<Languages> {
-        let _runtime = Runtime::start()?;
+        let _runtime = WinRtScope::start()?;
         let languages = OcrEngine::AvailableRecognizerLanguages()?.into_iter()
             .map(|language| Ok((language.LanguageTag()?.to_string(), language.DisplayName()?.to_string()))).collect::<windows::core::Result<_>>()?;
         Ok(Languages { languages, max_dimension: OcrEngine::MaxImageDimension()? })
@@ -90,7 +79,7 @@ pub async fn ocr_recognize(request: Request<'_>, state: State<'_, OcrState>) -> 
     let worker = state.clone();
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let run = || -> windows::core::Result<String> {
-            let _runtime = Runtime::start()?;
+            let _runtime = WinRtScope::start()?;
             let max = OcrEngine::MaxImageDimension()?;
             if image.width > max || image.height > max {
                 return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057_u32 as i32)));

@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { downloadBlob } from '../ui/format';
 import { defaultChat, validateChat, type ChatData } from '../chat/model';
 import type { SavedWorkspace } from '../workspace/layout';
 import { translationResponseMode, usesServiceLanguages, type ApiConfig, type ApiResult, type Profile } from '../translation/client';
@@ -199,6 +200,6 @@ export const repository = new LocalRepository();
 export async function exportNotes(notes: Note[]) {
   const markdown = notesMarkdown(notes);
   if (isTauri()) return invoke<string | null>('export_notes', { markdown });
-  const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
-  const a = document.createElement('a'); a.href = url; a.download = 'PDFreader-翻译笔记.md'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); return 'PDFreader-翻译笔记.md';
+  downloadBlob(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), 'PDFreader-翻译笔记.md');
+  return 'PDFreader-翻译笔记.md';
 }

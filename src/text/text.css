@@ -1,17 +1,4 @@
 .text-pane { display: flex; flex-direction: column; background: var(--panel); }
-.readonly-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 0 8px;
-  border-radius: 4px;
-  background: var(--soft-bg);
-  border: 1px solid var(--soft-border);
-  color: var(--soft-text);
-  font-size: var(--ui-compact-font-size);
-  font-weight: 500;
-  white-space: nowrap;
-}
 .text-content { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .text-status { flex: none; min-height: 24px; display: flex; align-items: center; justify-content: end; padding-inline: 10px; background: var(--surface); color: var(--muted); border-block-start: 1px solid var(--border-subtle); font-size: var(--ui-compact-font-size); }
 .text-editor, .text-preview { flex: 1 1 0; min-width: 0; }

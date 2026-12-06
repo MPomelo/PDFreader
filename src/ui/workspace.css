@@ -53,28 +53,6 @@
   border-bottom: 1px solid var(--border);
 }
 
-.workspace-brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  margin-inline-end: 8px;
-  font-size: var(--ui-font-size);
-}
-
-.workspace-brand > * {
-  pointer-events: none;
-}
-
-.workspace-brand strong {
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.workspace-brand svg {
-  color: var(--accent);
-}
-
 .workspace-title-bar .window-command,
 .workspace-layout-menu > .command-trigger {
   display: flex;
@@ -333,16 +311,6 @@ details[open] > .disclosure-label > svg {
   border-radius: 5px;
   text-align: start;
   overflow-wrap: anywhere;
-}
-
-.more-pdf-tools section + section {
-  margin-top: 8px;
-}
-
-.more-pdf-tools p {
-  margin: 4px 10px;
-  color: var(--muted);
-  font-size: var(--ui-font-size);
 }
 
 /* 文档内查找浮层 */
@@ -647,28 +615,6 @@ details[open] > .disclosure-label > svg {
   height: 16px;
 }
 
-.compact-document-popup {
-  width: 290px;
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: var(--shadow-md);
-}
-
-.compact-document-popup > .toolbar-group {
-  min-height: 0;
-  height: auto;
-  border: 0;
-  flex-wrap: wrap;
-  margin: 0;
-  padding: 0;
-}
-
 .workspace-slot[data-column="upper"],
 .workspace-column[data-column="upper"] > .welcome {
   margin-top: var(--workspace-header-upper, var(--tab-height));
@@ -831,17 +777,6 @@ details[open] > .disclosure-label > svg {
 
 .workspace .translation .panel-heading h2 {
   font-size: var(--ui-heading-font-size);
-}
-
-.workspace .translation .heading-actions button {
-  padding: 5px;
-  min-width: 28px;
-  min-height: 28px;
-}
-
-.workspace .translation .heading-actions svg {
-  width: 17px;
-  height: 17px;
 }
 
 .translation-empty {
@@ -1180,10 +1115,6 @@ details[open] > .disclosure-label > svg {
   color: var(--text);
 }
 
-.settings-content .key-settings {
-  background: var(--surface);
-}
-
 .settings-content > [hidden] {
   display: none;
 }
@@ -1282,17 +1213,6 @@ details[open] > .disclosure-label > svg {
 }
 
 /* 响应式窄宽适配 */
-@media (max-width: 1100px) {
-  .workspace-brand strong {
-    display: none;
-  }
-
-  .workspace-brand {
-    padding-right: 8px;
-  }
-
-}
-
 @media (max-width: 780px) {
   .settings-nav {
     flex-basis: 132px;
@@ -1302,12 +1222,6 @@ details[open] > .disclosure-label > svg {
   .settings-content {
     padding: 18px;
   }
-
-  .workspace-brand {
-    padding-left: 0;
-  }
-
-  .window-settings span { display: none; }
 
   .settings-dialog {
     width: calc(100vw - 20px);

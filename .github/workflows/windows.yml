@@ -36,8 +36,10 @@ jobs:
       - run: npm run test:stage04
       - run: npm run test:stage05
       - run: npm run test:workspace
+      - run: npm run test:sheet
       - run: npm run test:annotation-workspace
-      - run: npm run test:workspace-browser
+      - run: npm run test:workspace
+      - run: npm run test:sheet-browser
       - run: npm run test:native
       - name: Verify in-app update download against GitHub
         timeout-minutes: 4
@@ -47,6 +49,10 @@ jobs:
       - run: npm run desktop:bundle
       - run: npm run test:link-preview
       - run: npm run test:text-browser
+      - run: npm run test:sheet-browser
+      - run: npm run test:word-browser
+      - run: npm run test:multiformat-browser
+      - run: npm run test:zoom
       - name: Configure WebView2 debugging for desktop tests
         shell: pwsh
         run: |

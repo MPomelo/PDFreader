@@ -1,8 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { ReasoningEffort } from './reasoning';
 
 export type ChatGptAccount = { id: string; email: string | null; connected: boolean; planEnabled: boolean };
 export type ChatGptStatus = { activeId: string | null; accounts: ChatGptAccount[]; signingIn: boolean };
-export type ChatGptCatalog = { accountId: string; models: { slug: string; name: string }[] };
+export type ChatGptCatalogModel = { slug: string; name: string; reasoningEfforts?: ReasoningEffort[] };
+export type ChatGptCatalog = { accountId: string; models: ChatGptCatalogModel[] };
 export type ChatGptSignIn = { status: ChatGptStatus; firstPlanUse: boolean };
 export type ChatGptSignOut = { status: ChatGptStatus; revoked: boolean };
 

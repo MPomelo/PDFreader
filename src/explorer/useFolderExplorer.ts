@@ -688,3 +688,5 @@ export function useFolderExplorer({
     createEntry,
   };
 }
+
+export type FolderExplorerState = ReturnType<typeof useFolderExplorer>;

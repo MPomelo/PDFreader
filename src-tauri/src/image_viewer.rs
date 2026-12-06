@@ -7,25 +7,11 @@ use windows::{
         BitmapTransform, ColorManagementMode, ExifOrientationMode,
     },
     Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream},
-    Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
 };
 
-use crate::{document_kind_for_path, explorer::DocumentKind, AllowedFiles};
+use crate::{core::win32::WinRtScope, explorer::DocumentKind, AllowedFiles};
 
 const MAX_IMAGE_BYTES: u64 = 128 * 1024 * 1024;
-
-struct WinRtScope;
-impl WinRtScope {
-    fn start() -> windows::core::Result<Self> {
-        unsafe { RoInitialize(RO_INIT_MULTITHREADED)?; }
-        Ok(Self)
-    }
-}
-impl Drop for WinRtScope {
-    fn drop(&mut self) {
-        unsafe { RoUninitialize(); }
-    }
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,14 +45,7 @@ fn image_format_info(path: &Path) -> Option<(&'static str, &'static str, bool)> 
 }
 
 fn authorized_image_path(path: &str, state: &AllowedFiles) -> Result<PathBuf, String> {
-    let canonical = PathBuf::from(path).canonicalize().map_err(|e| e.to_string())?;
-    if !state.0.lock().map_err(|e| e.to_string())?.contains(&canonical) {
-        return Err("图片未经打开操作授权".into());
-    }
-    if document_kind_for_path(&canonical) != Some(DocumentKind::Image) {
-        return Err("请选择支持的图片文件".into());
-    }
-    Ok(canonical)
+    state.authorize_kind(path, DocumentKind::Image, "请选择支持的图片文件")
 }
 
 fn stream_from_bytes(bytes: &[u8]) -> windows::core::Result<InMemoryRandomAccessStream> {

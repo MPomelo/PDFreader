@@ -8,6 +8,7 @@ use std::{
     time::SystemTime,
 };
 
+mod core;
 mod files;
 mod explorer;
 mod image_viewer;
@@ -23,7 +24,6 @@ mod translation;
 mod translation_protocol;
 mod chat;
 mod chat_history;
-mod chat_api;
 mod chatgpt;
 mod chatgpt_oauth;
 mod local;
@@ -37,6 +37,29 @@ const PDF_LAYOUT_CACHE_CAPACITY: usize = 4;
 
 #[derive(Default)]
 struct AllowedFiles(Mutex<HashSet<PathBuf>>);
+
+impl AllowedFiles {
+    pub(crate) fn authorize(&self, path: &Path) -> Result<PathBuf, String> {
+        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+        if !self.0.lock().map_err(|e| e.to_string())?.contains(&canonical) {
+            return Err("文件未经打开操作授权".into());
+        }
+        Ok(canonical)
+    }
+
+    pub(crate) fn authorize_kind(
+        &self,
+        path: &str,
+        expected: explorer::DocumentKind,
+        wrong_kind_error: &str,
+    ) -> Result<PathBuf, String> {
+        let canonical = self.authorize(Path::new(path))?;
+        if document_kind_for_path(&canonical) != Some(expected) {
+            return Err(wrong_kind_error.into());
+        }
+        Ok(canonical)
+    }
+}
 
 #[derive(Serialize)]
 struct PdfMeta {
@@ -100,14 +123,7 @@ impl PdfLayoutCache {
 }
 
 fn authorized_pdf_path(path: &str, state: &AllowedFiles) -> Result<PathBuf, String> {
-    let canonical = PathBuf::from(path).canonicalize().map_err(|e| e.to_string())?;
-    if !state.0.lock().map_err(|e| e.to_string())?.contains(&canonical) {
-        return Err("文件未经打开操作授权".into());
-    }
-    if document_extension(&canonical) != Some("pdf") {
-        return Err("请选择 PDF 文件".into());
-    }
-    Ok(canonical)
+    state.authorize_kind(path, explorer::DocumentKind::Pdf, "请选择 PDF 文件")
 }
 
 fn read_validated_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
@@ -313,9 +329,9 @@ fn main() {
             image_viewer::read_image_meta, image_viewer::read_image_bytes,
             sheet::read_sheet, sheet::choose_sheet_destination, sheet::save_sheet,
             word::read_word_document, word::read_word_docx_bytes, word::open_external_url,
-            explorer::choose_workspace_folder, explorer::open_document_parent_folder, explorer::list_workspace_folder,
-            explorer::open_workspace_file, explorer::read_workspace_text_preview, explorer::create_workspace_entry,
-            explorer::close_workspace_folder,
+            explorer::commands::choose_workspace_folder, explorer::commands::open_document_parent_folder, explorer::commands::list_workspace_folder,
+            explorer::commands::open_workspace_file, explorer::commands::read_workspace_text_preview, explorer::commands::create_workspace_entry,
+            explorer::commands::close_workspace_folder,
             native_page_layout, text::read_text, text::choose_text_destination, text::save_text,
             text_drafts::text_draft_list, text_drafts::text_draft_read, text_drafts::text_draft_write,
             text_drafts::text_draft_store_asset, text_drafts::text_draft_read_asset,
@@ -325,13 +341,11 @@ fn main() {
             text::store_text_image, text::read_text_image, text::read_dropped_image,
             local::local_read, local::local_write, local::local_recover, local::reopen_pdf, local::reopen_workspace_document, local::reopen_chat_source, local::export_notes, local::export_chat,
             translation::api_load, translation::api_save, translation::api_secret_status,
-            translation::api_secret_save, translation::api_secret_delete, translation::api_request, translation::api_stream_request, translation::api_cancel,
-            translation::api_test_profile, translation::open_translation_link,
-            chat::chat_secret_status, chat::chat_secret_save, chat::chat_secret_delete, chat::chat_ollama_models, chat::chat_request,
+            translation::api_request, translation::api_stream_request, translation::api_cancel,
+            translation::open_translation_link,
+            chat::chat_request,
             chat_history::chat_history_preferences, chat_history::chat_history_save_preferences, chat_history::chat_history_read,
             chat_history::chat_history_list, chat_history::chat_history_save, chat_history::chat_history_delete, chat_history::chat_history_release_sources,
-            chat_api::chat_api_profiles, chat_api::chat_api_save_profile, chat_api::chat_api_delete_profile,
-            chat_api::chat_api_secret_status, chat_api::chat_api_secret_save, chat_api::chat_api_secret_delete, chat_api::chat_api_models, chat_api::chat_api_test,
             ai_registry::ai_config_load, ai_registry::ai_provider_save, ai_registry::ai_provider_delete,
             ai_registry::ai_provider_secret_status, ai_registry::ai_provider_secret_delete,
             ai_registry::ai_provider_models, ai_registry::ai_provider_test, ai_registry::ai_set_defaults,

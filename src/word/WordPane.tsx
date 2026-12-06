@@ -2,19 +2,18 @@ import {
   ChatBubblesQuestion16Regular, Copy16Regular, Dismiss16Regular, List16Regular, Search20Regular,
   Translate16Regular, ZoomIn16Regular, ZoomOut16Regular,
 } from '@fluentui/react-icons';
-import { renderAsync } from 'docx-preview';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScrollbarMode } from '../local/repository';
 import { copyText } from '../text/document';
 import { CommandMenu } from '../ui/CommandMenu';
 import { FloatingActionDock } from '../ui/FloatingActionDock';
+import { InlineFindBar } from '../ui/InlineFindBar';
 import { scrollbarOptions } from '../ui/WorkspaceRail';
 import type { DocumentCommandHandle } from '../workspace/document-commands';
-import { WordFindBar } from './WordFindBar';
-import { hydrateOmmlPlaceholders, preprocessDocxOmml } from './omml';
+import { renderWordContent } from './render';
 import {
-  collectTextMatchRanges, extractWordHeadings, formatWordSize, isSafeBookmarkHref, isSafeExternalUrl,
-  openSafeExternalUrl, readNativeWordDocxBytes, sanitizeWordHtmlToFragment,
+  collectTextMatchRanges, formatWordSize, isSafeBookmarkHref, isSafeExternalUrl,
+  openSafeExternalUrl,
   type WordDocumentHandle, type WordHeading, type WordTab,
 } from './word';
 import './word.css';
@@ -201,77 +200,10 @@ export function WordPane({
     setFindCount(0);
 
     const run = async () => {
-      if (tab.mode === 'docx' || tab.mode === 'converted_docx') {
-        const rawBuffer = tab.file
-          ? await tab.file.arrayBuffer()
-          : await readNativeWordDocxBytes(tab.path, tab.token);
-        if (cancelled) return;
-
-        const { buffer, formulas } = await preprocessDocxOmml(rawBuffer);
-        if (cancelled) return;
-
-        await renderAsync(buffer, container, styleHost, {
-          className: 'word-docx',
-          inWrapper: true,
-          ignoreWidth: false,
-          ignoreHeight: true,
-          ignoreFonts: false,
-          breakPages: true,
-          ignoreLastRenderedPageBreak: true,
-          useBase64URL: false,
-          renderHeaders: true,
-          renderFooters: true,
-          renderFootnotes: true,
-          renderEndnotes: true,
-        });
-        if (cancelled) return;
-
-        if (formulas.size > 0) {
-          hydrateOmmlPlaceholders(container, formulas);
-        }
-        // 为所有链接附加目标地址 Tooltip
-        container.querySelectorAll<HTMLAnchorElement>('a[href]').forEach(anchor => {
-          const href = anchor.getAttribute('href')?.trim() ?? '';
-          if (href && !anchor.title) anchor.title = href;
-        });
-        plainTextRef.current = (container.innerText ?? '').trim();
-        setHeadings(extractWordHeadings(container));
-        setLoading(false);
-        restoreScroll();
-        return;
-      }
-
-      if (tab.mode === 'html_safe') {
-        const paper = document.createElement('article');
-        paper.className = 'word-paper';
-        paper.appendChild(sanitizeWordHtmlToFragment(tab.html ?? ''));
-        container.appendChild(paper);
-        plainTextRef.current = tab.plainText || (paper.innerText ?? '').trim();
-        setHeadings(extractWordHeadings(paper));
-        setLoading(false);
-        restoreScroll();
-        return;
-      }
-
-      // plain_fallback (.doc 未安装 Office 降级纯文本视图)
-      const paper = document.createElement('article');
-      paper.className = 'word-paper';
-      const paragraphs = (tab.plainText ?? '').split(/\r?\n/).filter(line => line.trim().length > 0);
-      if (paragraphs.length === 0) {
-        const empty = document.createElement('p');
-        empty.className = 'word-empty-hint';
-        empty.textContent = '该旧版 .doc 文档未能提取出可显示文本。';
-        paper.appendChild(empty);
-      } else {
-        for (const text of paragraphs) {
-          const p = document.createElement('p');
-          p.textContent = text;
-          paper.appendChild(p);
-        }
-      }
-      container.appendChild(paper);
-      plainTextRef.current = tab.plainText ?? '';
-      setHeadings([]);
+      const result = await renderWordContent(tab, container, styleHost, () => cancelled);
+      if (!result || cancelled) return;
+      plainTextRef.current = result.plainText;
+      setHeadings(result.headings);
       setLoading(false);
       restoreScroll();
     };
@@ -415,7 +347,10 @@ export function WordPane({
       </div>
     )}
 
-    {findOpen && <WordFindBar
+    {findOpen && <InlineFindBar
+      ariaLabel="Word 文档内查找"
+      placeholder="在文档中查找…"
+      classPrefix="word"
       query={findQuery}
       caseSensitive={findCaseSensitive}
       matchIndex={findIndex}
@@ -461,7 +396,7 @@ export function WordPane({
     <FloatingActionDock
       label="Word 文档操作"
       disabled={busy}
-      badge={<div className="word-dock-meta">
+      badge={<div className="floating-dock-meta word-dock-meta">
         <strong>{formatLabel} · 只读</strong>
         <span>{formatWordSize(tab.fileSize)} · {percent}% · {modeNote}</span>
       </div>}
@@ -471,7 +406,7 @@ export function WordPane({
       </button>
 
       <section aria-label="缩放">
-        <div className="word-dock-row">
+        <div className="floating-dock-row">
           <button type="button" disabled={busy || zoom >= MAX_ZOOM} data-keep-open="true" onClick={zoomIn}>
             <ZoomIn16Regular />放大
           </button>

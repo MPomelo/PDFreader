@@ -220,26 +220,26 @@ export function ImagePane({
     <FloatingActionDock
       label="图片查看操作"
       disabled={busy}
-      badge={<div className="image-dock-meta">
+      badge={<div className="floating-dock-meta">
         <strong>{tab.format}{tab.pageCount > 1 ? ` · 第 ${page + 1}/${tab.pageCount} 页` : ''}</strong>
         <span>{displayWidth && displayHeight ? `${displayWidth} × ${displayHeight}` : '尺寸读取中'} · {formatFileSize(tab.fileSize)} · {percent}%</span>
       </div>}
     >
-      <div className="image-dock-row" role="group" aria-label="缩放">
+      <div className="floating-dock-row" role="group" aria-label="缩放">
         <button type="button" disabled={busy || !url} data-keep-open="true" onClick={transform.zoomIn}><ZoomIn16Regular />放大</button>
         <button type="button" disabled={busy || !url} data-keep-open="true" onClick={transform.zoomOut}><ZoomOut16Regular />缩小</button>
         <button type="button" disabled={busy || !url} aria-pressed={transform.fitMode} onClick={transform.fit}><FullScreenMaximize16Regular />适应窗口</button>
         <button type="button" disabled={busy || !url} aria-pressed={!transform.fitMode && Math.abs(transform.scale - 1) < 0.01} onClick={transform.actualSize}>1:1 实际</button>
       </div>
       <section aria-label="方向与显示">
-        <div className="image-dock-row">
+        <div className="floating-dock-row">
           <button type="button" disabled={busy || !url} data-keep-open="true" onClick={transform.rotateLeft}><ArrowRotateCounterclockwiseRegular />左旋 90°</button>
           <button type="button" disabled={busy || !url} data-keep-open="true" onClick={transform.rotateRight}><ArrowRotateClockwise16Regular />右旋 90°</button>
         </div>
         <button type="button" disabled={busy || !url} aria-pressed={transform.pixelated} onClick={transform.togglePixelated}>像素清晰模式</button>
       </section>
       {tab.pageCount > 1 && <section aria-label="多页切换">
-        <div className="image-dock-row">
+        <div className="floating-dock-row">
           <button type="button" disabled={busy || page <= 0} data-keep-open="true" onClick={() => setPage(p => Math.max(0, p - 1))}><ChevronLeft16Regular />上一页</button>
           <button type="button" disabled={busy || page >= tab.pageCount - 1} data-keep-open="true" onClick={() => setPage(p => Math.min(tab.pageCount - 1, p + 1))}>下一页<ChevronRight16Regular /></button>
         </div>

@@ -12,10 +12,8 @@ use std::{
 };
 use url::Url;
 use windows_sys::Win32::{
-    Foundation::{LocalFree, RPC_E_CHANGED_MODE},
+    Foundation::LocalFree,
     Security::Cryptography::*,
-    System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE},
-    UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
 const ISSUER: &str = "https://auth.openai.com";
@@ -51,20 +49,6 @@ pub fn host_id() -> Result<String, String> {
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("urn:uuid:{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
-}
-
-pub fn open_browser(url: &str) -> Result<(), String> {
-    let wide: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
-    let result = unsafe {
-        let initialized = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
-        if initialized < 0 && initialized != RPC_E_CHANGED_MODE { return Err("无法打开系统浏览器。".into()); }
-        let result = ShellExecuteW(null_mut(), windows_sys::core::w!("open"), wide.as_ptr(), std::ptr::null(),
-            std::ptr::null(), SW_SHOWNORMAL);
-        if initialized >= 0 { CoUninitialize(); }
-        result
-    };
-    if result as usize <= 32 { return Err("无法打开系统浏览器。".into()); }
-    Ok(())
 }
 
 pub fn protect(data: &[u8], encrypt: bool) -> Result<Secret, String> {

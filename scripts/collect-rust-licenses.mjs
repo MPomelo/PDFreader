@@ -14,7 +14,7 @@ else {
   const result=spawnSync(existsSync(local)?local:'cargo',['metadata','--manifest-path','src-tauri/Cargo.toml','--locked','--format-version','1','--filter-platform','x86_64-pc-windows-msvc'],{env,encoding:'utf8',windowsHide:true,maxBuffer:16*1024*1024});
   if(result.status!==0)throw Error(result.stderr);metadata=JSON.parse(result.stdout);
 }
-const upstream=resolve('public/licenses/upstream');mkdirSync(upstream,{recursive:true});
+const upstream=resolve('licenses/upstream');mkdirSync(upstream,{recursive:true});
 const notices=['PDFreader Windows native dependency notices. Includes build-time crates conservatively.\nUnmodified MPL-2.0 components: source is available at the exact versioned crates.io download URLs below.\n'];
 const sources=[];
 for(const pkg of metadata.packages.filter(p=>p.name!=='pdfreader').sort((a,b)=>(a.name+a.version).localeCompare(b.name+b.version))){
@@ -41,6 +41,6 @@ for(const pkg of metadata.packages.filter(p=>p.name!=='pdfreader').sort((a,b)=>(
     notices.push(readFileSync(fallback,'utf8'));sources.push({name:pkg.name,version:pkg.version,url});
   }
 }
-writeFileSync('public/licenses/Runtime-Rust-Notices.txt',notices.join('\n'));
+writeFileSync('licenses/Runtime-Rust-Notices.txt',notices.join('\n'));
 writeFileSync(join(upstream,'sources.json'),JSON.stringify(sources,null,2)+'\n');
 console.log(`Collected licenses for ${metadata.packages.length-1} pinned native/build dependencies.`);

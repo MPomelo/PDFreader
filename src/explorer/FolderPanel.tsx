@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   ArrowClockwise16Regular,
   ChevronDown16Regular,
@@ -13,14 +13,14 @@ import {
 } from '@fluentui/react-icons';
 import { CommandMenu } from '../ui/CommandMenu';
 import { DocumentKindIcon } from '../ui/DocumentKindIcon';
+import { FolderContextMenu, type ContextMenuState } from './FolderContextMenu';
+import { FolderInlineCreateRow, type CreateDraftState } from './FolderInlineCreateRow';
 import {
   parentRelativePath,
   type ActiveLocalDocument,
-  type BranchState,
-  type CreateEntryOutcome,
-  type TreeFeedback,
+  type FolderExplorerState,
 } from './useFolderExplorer';
-import type { CreateEntryKind, FolderEntry, WorkspaceFolderSession } from './ipc';
+import type { CreateEntryKind, FolderEntry } from './ipc';
 import './explorer.css';
 
 type VisibleRow =
@@ -29,28 +29,6 @@ type VisibleRow =
   | { kind: 'entry'; id: string; level: number; parentId: string; entry: FolderEntry; expanded: boolean }
   | { kind: 'more'; id: string; dirPath: string; level: number; parentId: string; shown: number; total: number; loading: boolean }
   | { kind: 'status'; id: string; dirPath: string; level: number; text: string; isError?: boolean };
-
-type ContextMenuState = {
-  x: number;
-  y: number;
-  entry: FolderEntry;
-};
-
-type CreateDraftState = {
-  kind: CreateEntryKind;
-  parentRelativePath: string;
-  value: string;
-  error: string;
-  submitting: boolean;
-};
-
-function previewAppendedTxt(raw: string): string | null {
-  if (!raw || !raw.trim()) return null;
-  if (/[\\/:*?"<>|]/.test(raw) || raw.endsWith('.') || raw.endsWith(' ')) return null;
-  const lastDot = raw.lastIndexOf('.');
-  if (lastDot <= 0) return `${raw}.txt`;
-  return null;
-}
 
 function entryIcon(entry: FolderEntry, expanded: boolean) {
   if (entry.kind === 'directory') {
@@ -65,80 +43,63 @@ function entryIcon(entry: FolderEntry, expanded: boolean) {
 }
 
 export function FolderPanel({
-  session,
-  branches,
-  expanded,
-  selectedPath,
-  focusedPath,
-  activeRelativePath,
-  locateSignal,
-  openingNotice,
-  feedback,
-  pendingPreview,
-  openingPreview,
-  hasExpandedSubdirs,
+  explorer,
   activeDocument,
   busy,
   savedScrollTop,
   onScrollChange,
-  onSelectPath,
-  onFocusPath,
-  onChooseFolder,
   onOpenCurrentFolder,
   onCloseFolder,
-  onToggleDirectory,
-  onEnsureDirectoryExpanded,
-  onOpenEntry,
-  onOpenPreviewAsPlainText,
-  onDismissPendingPreview,
-  onCreateEntry,
-  onLoadMore,
-  onRefresh,
-  onCollapseAll,
-  onDismissFeedback,
   onClosePanel,
 }: {
-  session: WorkspaceFolderSession | null;
-  branches: Record<string, BranchState>;
-  expanded: string[];
-  selectedPath: string;
-  focusedPath: string;
-  activeRelativePath: string | null;
-  locateSignal: { path: string; seq: number } | null;
-  openingNotice: string;
-  feedback: TreeFeedback | null;
-  pendingPreview: FolderEntry | null;
-  openingPreview: boolean;
-  hasExpandedSubdirs: boolean;
+  explorer: FolderExplorerState;
   activeDocument: ActiveLocalDocument | null;
   busy: boolean;
   savedScrollTop: number;
   onScrollChange: (scrollTop: number) => void;
-  onSelectPath: (path: string) => void;
-  onFocusPath: (path: string) => void;
-  onChooseFolder: () => void;
   onOpenCurrentFolder: () => void;
   onCloseFolder: () => void;
-  onToggleDirectory: (relativePath: string) => void;
-  onEnsureDirectoryExpanded: (relativePath: string) => Promise<void>;
-  onOpenEntry: (entry: FolderEntry) => void;
-  onOpenPreviewAsPlainText: (entry: FolderEntry) => void;
-  onDismissPendingPreview: () => void;
-  onCreateEntry: (parentRelativePath: string, name: string, kind: CreateEntryKind) => Promise<CreateEntryOutcome>;
-  onLoadMore: (relativePath: string) => void;
-  onRefresh: (relativePath?: string) => void;
-  onCollapseAll: () => void;
-  onDismissFeedback: () => void;
   onClosePanel: () => void;
 }) {
+  const {
+    session,
+    branches,
+    expanded,
+    selectedPath,
+    focusedPath,
+    activeRelativePath,
+    locateSignal,
+    openingNotice,
+    feedback,
+    pendingPreview,
+    openingPreview,
+    hasExpandedSubdirs,
+    setSelectedPath: onSelectPath,
+    setFocusedPath: onFocusPath,
+    ensureDirectoryExpanded: onEnsureDirectoryExpanded,
+    createEntry: onCreateEntry,
+    collapseAll: onCollapseAll,
+  } = explorer;
+  const onChooseFolder = () => { void explorer.chooseFolder(); };
+  const onToggleDirectory = (path: string) => { void explorer.toggleDirectory(path); };
+  const onOpenEntry = (entry: FolderEntry) => { void explorer.openEntry(entry); };
+  const onOpenPreviewAsPlainText = (entry: FolderEntry) => { void explorer.openPreviewAsPlainText(entry); };
+  const onDismissPendingPreview = () => explorer.setPendingPreview(null);
+  const onLoadMore = (path: string) => { void explorer.loadMore(path); };
+  const onRefresh = (path?: string) => { void explorer.refresh(path); };
+  const onDismissFeedback = () => explorer.setFeedback(null);
   const scrollContainer = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
   const submittingCreateRef = useRef(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [createDraft, setCreateDraft] = useState<CreateDraftState | null>(null);
+
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
+  const focusTreeItemById = useCallback((id: string) => {
+    treeRef.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`)?.focus();
+  }, []);
 
   const expandedSet = useMemo(() => new Set(expanded), [expanded]);
   const rootBranch = branches[''];
@@ -286,37 +247,6 @@ export function FolderPanel({
     const element = treeRef.current.querySelector<HTMLElement>(selector);
     element?.scrollIntoView({ block: 'nearest' });
   }, [locateSignal, rows]);
-
-  // 关闭右键菜单的外部点击与 Escape 处理
-  useEffect(() => {
-    if (!contextMenu) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setContextMenu(null);
-    };
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const returnId = contextMenu.entry.relativePath;
-        setContextMenu(null);
-        requestAnimationFrame(() => {
-          treeRef.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(returnId)}"]`)?.focus();
-        });
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [contextMenu]);
-
-  useEffect(() => {
-    if (contextMenu) {
-      menuRef.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus();
-    }
-  }, [contextMenu]);
 
   // 行内新建输入时的 Escape 优先取消行内输入，避免误关闭覆盖式抽屉
   useEffect(() => {
@@ -485,58 +415,18 @@ export function FolderPanel({
 
           if (row.kind === 'create') {
             if (!createDraft) return null;
-            const locationLabel = createDraft.parentRelativePath ? `${createDraft.parentRelativePath}/` : '根目录';
-            const appended = createDraft.kind === 'file' ? previewAppendedTxt(createDraft.value) : null;
-            return <div key="__create" className="folder-create-card"
-              style={{ marginInlineStart: `${Math.max(0, row.level - 2) * 10}px` }}
-              onClick={event => event.stopPropagation()}>
-              <div className="folder-create-header">
-                <span className="folder-create-icon" aria-hidden="true">
-                  {createDraft.kind === 'directory' ? <FolderAdd16Regular /> : <DocumentAdd16Regular />}
-                </span>
-                <span className="folder-create-location" title={locationLabel}>
-                  {createDraft.kind === 'directory' ? '新建文件夹' : '新建文件'} · 位置：{locationLabel}
-                </span>
-              </div>
-              <div className="folder-create-input-row">
-                <input
-                  ref={createInputRef}
-                  type="text"
-                  className="folder-create-input"
-                  aria-label={createDraft.kind === 'directory' ? '新建文件夹名称' : '新建文件名称'}
-                  placeholder={createDraft.kind === 'directory' ? '输入文件夹名称' : '输入文件名（默认 .txt，支持 .md）'}
-                  value={createDraft.value}
-                  disabled={createDraft.submitting}
-                  onCompositionStart={() => { composingRef.current = true; }}
-                  onCompositionEnd={() => { composingRef.current = false; }}
-                  onChange={event => {
-                    const value = event.target.value;
-                    setCreateDraft(prev => prev ? { ...prev, value, error: '' } : null);
-                  }}
-                  onKeyDown={event => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229 || composingRef.current) return;
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      void submitCreate();
-                    } else if (event.key === 'Escape') {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      cancelCreate();
-                    }
-                  }}
-                />
-              </div>
-              {appended && <div className="folder-create-preview">将创建为：{appended}</div>}
-              {createDraft.error && <div className="folder-create-error" role="alert">{createDraft.error}</div>}
-              <div className="folder-create-actions">
-                <button type="button" className="btn-soft" disabled={createDraft.submitting} onClick={() => { void submitCreate(); }}>
-                  {createDraft.submitting ? '正在创建…' : '创建'}
-                </button>
-                <button type="button" className="btn-secondary" disabled={createDraft.submitting} onClick={cancelCreate}>
-                  取消
-                </button>
-              </div>
-            </div>;
+            return (
+              <FolderInlineCreateRow
+                key="__create"
+                draft={createDraft}
+                level={row.level}
+                inputRef={createInputRef}
+                composingRef={composingRef}
+                onChangeValue={value => setCreateDraft(prev => prev ? { ...prev, value, error: '' } : null)}
+                onSubmit={() => { void submitCreate(); }}
+                onCancel={cancelCreate}
+              />
+            );
           }
 
           if (row.kind === 'root') {
@@ -600,34 +490,18 @@ export function FolderPanel({
       </div>}
     </div>}
 
-    {contextMenu && <div ref={menuRef} className="command-menu folder-context-menu" role="menu" aria-label={`${contextMenu.entry.name} 操作`}
-      style={{ left: contextMenu.x, top: contextMenu.y }}>
-      {contextMenu.entry.kind === 'directory' ? <>
-        <button type="button" role="menuitem" onClick={() => { const entry = contextMenu.entry; setContextMenu(null); startCreate('file', entry.relativePath); }}>
-          在此新建文件
-        </button>
-        <button type="button" role="menuitem" onClick={() => { const entry = contextMenu.entry; setContextMenu(null); startCreate('directory', entry.relativePath); }}>
-          在此新建文件夹
-        </button>
-        <button type="button" role="menuitem" onClick={() => { const entry = contextMenu.entry; setContextMenu(null); onToggleDirectory(entry.relativePath); }}>
-          {expandedSet.has(contextMenu.entry.relativePath) ? '折叠文件夹' : '展开文件夹'}
-        </button>
-        <button type="button" role="menuitem" onClick={() => { const entry = contextMenu.entry; setContextMenu(null); onRefresh(entry.relativePath); }}>
-          刷新此目录
-        </button>
-      </> : <>
-        {contextMenu.entry.capability === 'textPreview' ? <button type="button" role="menuitem" onClick={() => { const entry = contextMenu.entry; setContextMenu(null); onOpenPreviewAsPlainText(entry); }}>
-          以纯文本打开
-        </button> : <button type="button" role="menuitem" onClick={() => { const entry = contextMenu.entry; setContextMenu(null); onOpenEntry(entry); }}>
-          打开
-        </button>}
-        <button type="button" role="menuitem" onClick={() => { const parent = parentRelativePath(contextMenu.entry.relativePath); setContextMenu(null); startCreate('file', parent); }}>
-          在所在目录新建文件
-        </button>
-        <button type="button" role="menuitem" onClick={() => { const parent = parentRelativePath(contextMenu.entry.relativePath); setContextMenu(null); startCreate('directory', parent); }}>
-          在所在目录新建文件夹
-        </button>
-      </>}
-    </div>}
+    {contextMenu && (
+      <FolderContextMenu
+        contextMenu={contextMenu}
+        expandedSet={expandedSet}
+        onClose={closeContextMenu}
+        onFocusTreeItem={focusTreeItemById}
+        onStartCreate={(kind, dir) => startCreate(kind, dir)}
+        onToggleDirectory={onToggleDirectory}
+        onRefresh={onRefresh}
+        onOpenPreviewAsPlainText={onOpenPreviewAsPlainText}
+        onOpenEntry={onOpenEntry}
+      />
+    )}
   </aside>;
 }

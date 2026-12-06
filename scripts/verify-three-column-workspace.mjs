@@ -8,7 +8,7 @@ const pdfPath = 'C:/fixtures/paper.pdf';
 const markdownPath = 'C:/fixtures/notes.md';
 const textPath = 'C:/fixtures/notes.txt';
 const { version: appVersion } = JSON.parse(await readFile('package.json', 'utf8'));
-const [major, minor, patch] = appVersion.split('.').map(Number);
+const [major, minor, patch] = appVersion.split('-')[0].split('.').map(Number);
 const nextVersion = `${major}.${minor}.${patch + 1}`;
 const pdf = (await readFile('docs/assets/research-notes.pdf')).toString('base64');
 const otherPdf = (await readFile('docs/assets/reading-workflow.pdf')).toString('base64');
@@ -142,7 +142,6 @@ try {
           case 'reopen_workspace_document': return args.path;
           case 'resolve_pdf_meta': return { name: args.path.split('/').at(-1), path: args.path };
           case 'read_pdf_bytes': return Uint8Array.from(atob(args.path === otherPdfPath ? otherPdf : pdf), char => char.charCodeAt(0)).buffer;
-          case 'read_pdf': return { name: 'paper.pdf', path: pdfPath, bytes: Array.from(atob(pdf), char => char.charCodeAt(0)) };
           case 'native_page_layout': return null;
           case 'read_text': return files[args.path];
           case 'local_read': return JSON.parse(localStorage.getItem('test-' + args.kind)) ?? { version: 1, revision: 0, data: null };

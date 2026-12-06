@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isImeComposing } from './format';
 import { Checkmark20Regular } from '@fluentui/react-icons';
 import type { TextBoxStyle, TextBoxStyleChange } from '../reader/ReaderAdapter';
 import './textbox-toolbar.css';
@@ -30,7 +31,7 @@ export function TextBoxToolbar({ value, busy, onChange, onDone }: Props) {
       <input type="number" aria-label="字号" min="5" max="100" step="1" value={size} disabled={busy}
         onChange={event => setSize(event.target.value)} onBlur={event => commitSize(event.currentTarget.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing) {
+          if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !isImeComposing(event)) {
             event.preventDefault();
             commitSize(event.currentTarget.value);
           }

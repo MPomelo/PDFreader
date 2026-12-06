@@ -96,74 +96,7 @@
 }
 
 .sheet-find-bar {
-  position: absolute;
   top: 36px;
-  right: 18px;
-  z-index: 16;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  box-shadow: var(--shadow-md);
-  max-width: calc(100% - 28px);
-}
-
-.sheet-find-input {
-  width: 180px;
-  min-width: 90px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--ui-compact-font-size);
-  outline: none;
-}
-
-.sheet-find-input:focus {
-  border-color: var(--accent-solid);
-}
-
-.sheet-find-count {
-  min-width: 44px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.sheet-find-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-}
-
-.sheet-find-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.sheet-find-btn[aria-pressed="true"] {
-  background: var(--soft-bg);
-  border-color: var(--soft-border);
-  color: var(--soft-text);
-}
-
-.sheet-find-btn:disabled {
-  opacity: 0.4;
 }
 
 .sheet-grid-viewport {
@@ -409,23 +342,6 @@
   color: var(--muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.sheet-dock-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--ui-compact-font-size);
-}
-
-.sheet-dock-meta strong {
-  font-weight: 600;
-  color: var(--text);
-}
-
-.sheet-dock-meta span {
-  color: var(--muted);
-  font-size: 11px;
 }
 
 @media (forced-colors: active) {

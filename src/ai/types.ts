@@ -2,6 +2,8 @@ import type { SecretStatus } from '../translation/client';
 
 export type { SecretStatus };
 
+export const SAVED_SECRET_MASK = '••••••••••••••••';
+
 export type AiProtocol =
   | 'openai-compatible'
   | 'openai-responses'

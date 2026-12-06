@@ -78,6 +78,6 @@ npm run desktop:bundle
 
 ## 开源与来源
 
-项目自有代码采用 [MIT](LICENSE)。PDF.js、Fluent 图标及其他依赖各自保留原许可，详见 [NOTICE](NOTICE)、[来源记录](docs/REFERENCES.md)和 [第三方许可](public/licenses)。PDFgear 仅作为交互分组参考，未复制其源码、品牌或素材。
+项目自有代码采用 [MIT](LICENSE)。PDF.js、Fluent 图标及其他依赖各自保留原许可，详见 [NOTICE](NOTICE)、[来源记录](docs/REFERENCES.md)和 [第三方许可](licenses)。PDFgear 仅作为交互分组参考，未复制其源码、品牌或素材。
 
 欢迎提交可复现的问题或改进。请使用自制[演示文档](docs/assets/research-notes.pdf)，不要公开上传密钥、私人论文或个人阅读记录。

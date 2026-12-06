@@ -12,6 +12,7 @@ import type { Density } from './appearance';
 import type { ScrollbarMode } from '../local/repository';
 import { DocumentFind } from './DocumentFind';
 import { CommandMenu } from './CommandMenu';
+import { isImeComposing } from './format';
 import { scrollbarOptions } from './WorkspaceRail';
 import { useToolbarWidth } from './useToolbarWidth';
 
@@ -164,7 +165,7 @@ export function DocumentToolbar({ reader, findAdapter, keyboardActive, fontSize,
       <label className="page-control"><input aria-label="页码" aria-invalid={pageError ? true : undefined} inputMode="numeric" value={page}
         disabled={disabled} onChange={event => { setPage(event.target.value); setPageError(''); }} onBlur={commit}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing) return;
+          if (isImeComposing(event)) return;
           if (event.key === 'Enter') commit();
           if (event.key === 'Escape') { event.stopPropagation(); setPageError(''); setPage(reader ? String(reader.page) : ''); }
         }} /><span>/ {reader?.pages || '—'}</span></label>

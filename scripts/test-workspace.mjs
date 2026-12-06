@@ -12,6 +12,8 @@ await build({entryPoints:['src/chat/model.ts'],outfile:'.local/workspace-chat-mo
 const {validateConversation}=await import(pathToFileURL(resolve('.local/workspace-chat-model.mjs')));
 await build({entryPoints:['src/ai/presets.ts'],outfile:'.local/workspace-ai-presets.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
 const {suggestV1BaseUrl}=await import(pathToFileURL(resolve('.local/workspace-ai-presets.mjs')));
+await build({entryPoints:['src/chat/reasoning.ts'],outfile:'.local/workspace-chat-reasoning.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
+const {availableReasoningEfforts,supportsReasoningEffort}=await import(pathToFileURL(resolve('.local/workspace-chat-reasoning.mjs')));
 test('closing a background document keeps the active tab and closing active chooses the right then left neighbor',()=>{assert.equal(adjacentTabId(['a','b','c'],'a','c'),'c');assert.equal(adjacentTabId(['a','b','c'],'b','b'),'c');assert.equal(adjacentTabId(['a','b','c'],'c','c'),'b');assert.equal(adjacentTabId(['a'],'a','a'),'');});
 test('browser-style tab shortcuts wrap in both directions and number shortcuts select the expected document', () => {
   const tabs = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -216,4 +218,74 @@ test('suggestV1BaseUrl flags bare third-party relays while skipping official non
   assert.equal(suggestV1BaseUrl('https://open.bigmodel.cn/api/paas/v4', 'openai-compatible'), null);
   assert.equal(suggestV1BaseUrl('https://ark.cn-beijing.volces.com/api/v3', 'openai-compatible'), null);
   assert.equal(suggestV1BaseUrl('https://relay.custom.test', 'anthropic'), null);
+});
+
+test('supportsReasoningEffort enforces strict official whitelist and Turn validates reasoningEffort', () => {
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5-mini'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5.1'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5.3-codex'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5.4-mini'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5.4.1'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-6.2-sol'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'o3-mini'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5-chat-latest'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5.2-chat-latest'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'o3-deep-research'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'o1-mini'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', auth: 'bearer' }, 'gemini-2.5-pro'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', auth: 'bearer' }, 'gemini-2-5-pro'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', auth: 'bearer' }, 'gemini-3.1-pro-preview'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', auth: 'bearer' }, 'gemini-2.5-flash-native-audio-dialog'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', auth: 'bearer' }, 'openai/gpt-5'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'openai-compatible', baseUrl: 'https://api.deepseek.com', auth: 'bearer' }, 'deepseek-reasoner'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', auth: 'anthropic' }, 'claude-sonnet-4-6'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', auth: 'anthropic' }, 'claude-4.6-sonnet-20260301'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', auth: 'anthropic' }, 'claude-sonnet-4-5-20250929'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', auth: 'anthropic' }, 'claude-3.7-sonnet-latest'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', auth: 'bearer' }, 'claude-sonnet-4-6'), false);
+  assert.equal(supportsReasoningEffort({ protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434', auth: 'none' }, 'gpt-oss:20b'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434', auth: 'none' }, 'gpt-oss.20b:latest'), true);
+  assert.equal(supportsReasoningEffort({ protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434', auth: 'none' }, 'qwen3:8b'), false);
+  assert.deepEqual(
+    availableReasoningEfforts({ protocol: 'chatgpt-oauth', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5.4'),
+    ['low', 'medium', 'high'],
+  );
+  assert.deepEqual(
+    availableReasoningEfforts({ protocol: 'chatgpt-oauth', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'codex-custom-slug', ['medium', 'high']),
+    ['medium', 'high'],
+  );
+  assert.deepEqual(
+    availableReasoningEfforts({ protocol: 'chatgpt-oauth', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' }, 'gpt-5.4', []),
+    [],
+  );
+
+  const ok = validateConversation({
+    id: 'conv-effort',
+    updated: '2026-12-06T00:00:00Z',
+    turns: [{
+      id: 'turn-e1',
+      prompt: 'test',
+      materials: [],
+      provider: 'openai',
+      model: 'gpt-5-mini',
+      text: 'answer',
+      reasoningEffort: 'high',
+      state: 'complete',
+    }],
+  });
+  assert.equal(ok.turns[0].reasoningEffort, 'high');
+  assert.throws(() => validateConversation({
+    id: 'conv-effort-bad',
+    updated: '2026-12-06T00:00:00Z',
+    turns: [{
+      id: 'turn-e2',
+      prompt: 'test',
+      materials: [],
+      provider: 'openai',
+      model: 'gpt-5-mini',
+      text: 'answer',
+      reasoningEffort: 'off',
+      state: 'complete',
+    }],
+  }));
 });

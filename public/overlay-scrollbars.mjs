@@ -1,7 +1,7 @@
 // Keep the native scroll offsets and input behavior. Only the draggable thumb is drawn here.
 const root = document.documentElement;
 const colors = matchMedia('(forced-colors: active)');
-const containers = '#viewerContainer,.cm-scroller,.text-preview,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.welcome,dialog,.note-sheet,.command-popup';
+const containers = '#viewerContainer,.cm-scroller,.text-preview,.word-viewport,.sheet-grid-viewport,.folder-scroll,.navigation,.annotation-panel,.translation,.chat-messages,.chat-history,.chat-picker,.chat-materials,.settings-content,.ai-providers-list,.ai-model-selector-list,.welcome,dialog,.note-sheet,.command-popup';
 const overlays = new Map();
 let frame;
 let dragged;

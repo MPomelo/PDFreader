@@ -42,77 +42,6 @@
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
-.word-find-bar {
-  position: absolute;
-  top: 12px;
-  right: 18px;
-  z-index: 16;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  box-shadow: var(--shadow-md);
-  max-width: calc(100% - 28px);
-}
-
-.word-find-input {
-  width: 184px;
-  min-width: 90px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--ui-compact-font-size);
-  outline: none;
-}
-
-.word-find-input:focus {
-  border-color: var(--accent-solid);
-}
-
-.word-find-count {
-  min-width: 44px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.word-find-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-}
-
-.word-find-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.word-find-btn[aria-pressed="true"] {
-  background: var(--soft-bg);
-  border-color: var(--soft-border);
-  color: var(--soft-text);
-}
-
-.word-find-btn:disabled {
-  opacity: 0.4;
-}
-
 .word-viewport {
   flex: 1;
   min-width: 0;
@@ -258,40 +187,6 @@
 ::highlight(word-find-current) {
   background-color: rgba(249, 115, 22, 0.72);
   color: #ffffff;
-}
-
-.word-dock-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--ui-compact-font-size);
-}
-
-.word-dock-meta strong {
-  font-weight: 600;
-  color: var(--text);
-}
-
-.word-dock-meta span {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.word-dock-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
-}
-
-.word-dock-row > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 28px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  font-size: var(--ui-compact-font-size);
 }
 
 .word-outline-popup {

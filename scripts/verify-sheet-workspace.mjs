@@ -1,20 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
-import { chromium, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { launchTestBrowser, startPreviewServer } from './lib/harness.mjs';
 
-const base = 'http://127.0.0.1:1435';
-const server = spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'preview', '--port', '1435', '--strictPort']);
-server.stdout.pipe(process.stdout);
-server.stderr.pipe(process.stderr);
+const server = await startPreviewServer();
+const base = server.url;
 
 let browser;
 
 try {
-  await expect.poll(async () => fetch(base).then(r => r.ok, () => false), { timeout: 15_000 }).toBe(true);
-  browser = await chromium.launch(process.env.PDFREADER_CHROMIUM
-    ? { executablePath: process.env.PDFREADER_CHROMIUM }
-    : process.platform === 'win32' ? { channel: 'msedge' } : {});
+  browser = await launchTestBrowser();
   const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
 
   await context.addInitScript(() => {
@@ -291,5 +285,5 @@ try {
   console.log('Stage 4 sheet workspace E2E verification passed!');
 } finally {
   await browser?.close();
-  server.kill();
+  await server.close();
 }

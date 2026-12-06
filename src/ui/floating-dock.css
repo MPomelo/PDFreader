@@ -82,7 +82,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
   font-size: var(--ui-compact-font-size);
+  color: var(--muted);
 }
 
 .floating-dock-meta strong {
@@ -95,45 +97,25 @@
   font-size: 11px;
 }
 
-.floating-dock-modes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
+.floating-dock-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
-  padding-bottom: 6px;
-  margin-bottom: 2px;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
-.floating-dock-modes > button {
-  flex: 1 0 auto;
+.floating-dock-row > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   min-height: 28px;
-  padding: 2px 8px;
+  padding: 2px 6px;
   font-size: var(--ui-compact-font-size);
   border-radius: 5px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
   white-space: nowrap;
 }
 
-.floating-dock-modes > button:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.floating-dock-modes > button[aria-pressed="true"] {
-  background: var(--soft-bg);
-  border-color: var(--soft-border);
-  color: var(--soft-text);
-  font-weight: 500;
-}
-
-.floating-dock-modes > button svg {
+.floating-dock-row > button svg {
   width: 14px;
   height: 14px;
   flex: none;

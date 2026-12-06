@@ -108,12 +108,7 @@ export async function loadImageBlobUrl(tab: ImageTab, page = 0, maxEdge?: number
   return URL.createObjectURL(blob);
 }
 
-export function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
+export { formatFileSize } from '../ui/format';
 
 export function isLargeImage(tab: ImageTab): boolean {
   return tab.fileSize > 4 * 1024 * 1024 || tab.width * tab.height > 4_000_000;

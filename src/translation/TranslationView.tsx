@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight16Regular, ChevronDown16Regular, Note20Regular, ScanText20Regular } from '@fluentui/react-icons';
 import { aiClient } from '../ai/client';
-import { ModelSelector, type ModelOption, type ModelSelectorGroup } from '../ai/ModelSelector';
+import { ModelSelector, type ModelOption } from '../ai/ModelSelector';
 import {
   isDedicatedTranslationProtocol,
   protocolRequiresModel,
   type AiProvider,
   type AiProvidersConfig,
 } from '../ai/types';
+import { buildTranslationModelGroups } from '../ai/useAiProvidersConfig';
 import {
   api, connectionBlock, usesServiceLanguages, translationResponseMode, profileIsReady, RequestGate, StreamAccumulator, selectionIdentity, translationTarget,
   type ApiConfig, type ApiResult, type DisplayResult, type Profile, type Protocol, type SecretStatus,
@@ -17,8 +18,8 @@ import type { ReaderState } from '../reader/ReaderAdapter';
 import { TranslationOutput, type ResultExpansion } from './TranslationOutput';
 import { repository, cacheKey } from '../local/repository';
 import { Disclosure } from '../ui/Disclosure';
-import { WebTranslationMenu, copyAndOpenTranslator } from './WebTranslationMenu';
-import type { WebTranslator } from './presets';
+import { useOutsideDismiss } from '../ui/useOutsideDismiss';
+import { WebTranslationMenu, copyAndOpenTranslator, type WebTranslator } from './WebTranslationMenu';
 
 export type RememberedSelection = {
   documentId: string;
@@ -152,53 +153,7 @@ export function TranslationView({
     return null;
   }, [aiConfig]);
 
-  const translationModelGroups: ModelSelectorGroup[] = useMemo(() => {
-    if (!aiConfig) return [];
-    const groups: ModelSelectorGroup[] = [];
-    for (const p of aiConfig.providers) {
-      if (!p.enabled || p.protocol === 'chatgpt-oauth') continue;
-      if (!protocolRequiresModel(p.protocol)) {
-        groups.push({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          options: [
-            {
-              providerId: p.id,
-              providerName: p.name,
-              protocol: p.protocol,
-              modelId: '',
-              displayLabel: p.name,
-              isDefault: aiConfig.defaultTranslation?.providerId === p.id,
-            },
-          ],
-        });
-        continue;
-      }
-      const options: ModelOption[] = p.models
-        .filter(m => m.enabled && m.forTranslation)
-        .map(m => ({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          modelId: m.id,
-          displayLabel: m.label || m.id,
-          reasoning: m.reasoning,
-          isDefault:
-            aiConfig.defaultTranslation?.providerId === p.id &&
-            aiConfig.defaultTranslation.modelId === m.id,
-        }));
-      if (options.length > 0) {
-        groups.push({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          options,
-        });
-      }
-    }
-    return groups;
-  }, [aiConfig]);
+  const translationModelGroups = useMemo(() => buildTranslationModelGroups(aiConfig), [aiConfig]);
 
   const activeAiProvider = activeAiSelection?.provider;
   const activeAiModelId = activeAiSelection?.modelId ?? '';
@@ -365,14 +320,9 @@ export function TranslationView({
     };
   }, []);
 
-  useEffect(() => {
-    if (!modelPickerOpen) return;
-    function dismissOutside(event: PointerEvent) {
-      if (!modelAnchorRef.current?.contains(event.target as Node)) setModelPickerOpen(false);
-    }
-    document.addEventListener('pointerdown', dismissOutside);
-    return () => document.removeEventListener('pointerdown', dismissOutside);
-  }, [modelPickerOpen]);
+  const getModelAnchor = useCallback(() => modelAnchorRef.current, []);
+  const closeModelPicker = useCallback(() => setModelPickerOpen(false), []);
+  useOutsideDismiss(getModelAnchor, modelPickerOpen, closeModelPicker);
 
   useEffect(() => {
     setStatus({ mode: 'missing', available: false });

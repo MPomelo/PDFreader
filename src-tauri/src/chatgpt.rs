@@ -1,7 +1,10 @@
-use crate::{ai_http, chatgpt_oauth as oauth, local, secrets::Secret};
+use crate::{
+    ai_http, ai_protocol::ReasoningEffort, chatgpt_oauth as oauth, local, secrets::Secret,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     fs, io::ErrorKind, path::Path, sync::{Arc, Mutex, Weak, atomic::{AtomicBool, Ordering}},
     time::Duration,
 };
@@ -14,6 +17,7 @@ const MAX_ACCOUNTS: usize = 20;
 pub struct ChatGptState {
     login: Mutex<Option<Arc<AtomicBool>>>,
     accounts: Mutex<AccountsState>,
+    model_efforts: Mutex<HashMap<String, Vec<ReasoningEffort>>>,
 }
 #[derive(Default)]
 struct AccountsState {
@@ -69,9 +73,12 @@ pub struct Status {
     signing_in: bool,
 }
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Model {
     slug: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning_efforts: Option<Vec<ReasoningEffort>>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,7 +117,7 @@ fn write(path: &Path, file: &AccountFile) -> Result<(), String> {
     let data = Secret(serde_json::to_vec(file).map_err(|_| ACCOUNTS_ERROR)?);
     let encrypted = oauth::protect(&data.0, true)?;
     if encrypted.0.len() > ai_http::MAX_RESPONSE { return Err("ChatGPT 账户数据已达到保存上限。".into()); }
-    local::atomic_write(path, &encrypted.0)
+    crate::files::atomic_write_checked(path, &encrypted.0, || Ok(()))
 }
 
 fn accounts<T>(app: &AppHandle, operation: impl FnOnce(&Path, &mut AccountFile, &mut AccountsState) -> Result<T, String>) -> Result<T, String> {
@@ -152,7 +159,7 @@ fn sign_in(app: &AppHandle, account_id: Option<&str>, consent: bool, cancel: &At
     let flow = oauth::Authorization::new(account_id)?;
     let url = flow.url(&host, email.as_deref(), id_token.as_deref(), consent && account_id.is_some());
     if cancel.load(Ordering::SeqCst) { return Err("已取消 ChatGPT 登录。".into()); }
-    oauth::open_browser(url.as_str())?;
+    crate::core::win32::open_browser(url.as_str())?;
     let mut callback = flow.wait(cancel)?;
     let result = (|| {
         let (code, client) = callback.result.as_ref().map_err(Clone::clone)?;
@@ -317,6 +324,62 @@ pub async fn chatgpt_sign_out(app: AppHandle, account_id: String) -> Result<Sign
     }).await.map_err(|_| ACCOUNTS_ERROR)?
 }
 
+fn parse_supported_reasoning_efforts(model: &Value) -> Option<Vec<ReasoningEffort>> {
+    let levels = model.get("supported_reasoning_levels")?.as_array()?;
+    let mut parsed = Vec::new();
+    for entry in levels {
+        let raw = entry
+            .as_str()
+            .or_else(|| entry.get("effort").and_then(Value::as_str))
+            .or_else(|| entry.get("level").and_then(Value::as_str));
+        if let Some(effort) = raw.and_then(ReasoningEffort::from_wire) {
+            if !parsed.contains(&effort) {
+                parsed.push(effort);
+            }
+        }
+    }
+    // 统一输出顺序：low -> medium -> high
+    let ordered: Vec<ReasoningEffort> = [
+        ReasoningEffort::Low,
+        ReasoningEffort::Medium,
+        ReasoningEffort::High,
+    ]
+    .into_iter()
+    .filter(|effort| parsed.contains(effort))
+    .collect();
+    Some(ordered)
+}
+
+fn parse_catalog_models(value: &Value) -> Result<Vec<Model>, String> {
+    let models = value["models"]
+        .as_array()
+        .ok_or("ChatGPT 返回了无法识别的模型列表。")?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(models
+        .iter()
+        .filter_map(|model| {
+            let slug = model["slug"].as_str()?;
+            let name = model["display_name"].as_str()?;
+            (model["visibility"] == "list"
+                && oauth::visible_token(slug, 256)
+                && !name.trim().is_empty()
+                && name.len() <= 256
+                && seen.insert(slug))
+            .then(|| Model {
+                slug: slug.into(),
+                name: name.into(),
+                reasoning_efforts: parse_supported_reasoning_efforts(model),
+            })
+        })
+        .collect())
+}
+
+pub fn cached_reasoning_efforts(app: &AppHandle, slug: &str) -> Option<Vec<ReasoningEffort>> {
+    let state = app.state::<ChatGptState>();
+    let guard = state.model_efforts.lock().ok()?;
+    guard.get(slug.trim()).cloned()
+}
+
 #[tauri::command]
 pub async fn chatgpt_models(app: AppHandle, account_id: String) -> Result<Catalog, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -326,20 +389,68 @@ pub async fn chatgpt_models(app: AppHandle, account_id: String) -> Result<Catalo
         let response = ai_http::request(&url, "bearer", Some(&access), None, &cancel, Duration::from_secs(15))?;
         let value: Value = serde_json::from_slice(&response.body).unwrap_or_default();
         if response.status != 200 { return Err(response_error(response.status, value["error"]["code"].as_str())); }
-        let models = value["models"].as_array().ok_or("ChatGPT 返回了无法识别的模型列表。")?;
-        let mut seen = std::collections::HashSet::new();
-        let models = models.iter().filter_map(|model| {
-            let slug = model["slug"].as_str()?;
-            let name = model["display_name"].as_str()?;
-            (model["visibility"] == "list" && oauth::visible_token(slug, 256) &&
-                !name.trim().is_empty() && name.len() <= 256 && seen.insert(slug))
-                .then(|| Model { slug: slug.into(), name: name.into() })
-        }).collect();
+        let models = parse_catalog_models(&value)?;
+        if let Ok(mut cache) = app.state::<ChatGptState>().model_efforts.lock() {
+            cache.clear();
+            for model in &models {
+                if let Some(efforts) = &model.reasoning_efforts {
+                    cache.insert(model.slug.clone(), efforts.clone());
+                }
+            }
+        }
         Ok(Catalog { account_id, models })
     }).await.map_err(|_| "无法读取 ChatGPT 模型列表。".to_string())?
 }
 
 #[tauri::command]
 pub fn chatgpt_open_usage() -> Result<(), String> {
-    oauth::open_browser("https://chatgpt.com/settings/usage")
+    crate::core::win32::open_browser("https://chatgpt.com/settings/usage")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_chatgpt_catalog_supported_reasoning_levels_in_object_and_string_forms() {
+        let payload = json!({
+            "models": [
+                {
+                    "slug": "gpt-5.4",
+                    "display_name": "GPT-5.4",
+                    "visibility": "list",
+                    "supported_reasoning_levels": [
+                        { "effort": "high", "description": "Deep" },
+                        { "effort": "xhigh", "description": "Extra" },
+                        { "effort": "low", "description": "Fast" },
+                        { "effort": "medium", "description": "Balanced" }
+                    ]
+                },
+                {
+                    "slug": "codex-special-pro",
+                    "display_name": "Codex Pro",
+                    "visibility": "list",
+                    "supported_reasoning_levels": ["none", "high"]
+                },
+                {
+                    "slug": "gpt-5.3-codex",
+                    "display_name": "GPT-5.3 Codex",
+                    "visibility": "list"
+                }
+            ]
+        });
+        let models = parse_catalog_models(&payload).unwrap();
+        assert_eq!(models.len(), 3);
+        assert_eq!(
+            models[0].reasoning_efforts,
+            Some(vec![
+                ReasoningEffort::Low,
+                ReasoningEffort::Medium,
+                ReasoningEffort::High
+            ])
+        );
+        assert_eq!(models[1].reasoning_efforts, Some(vec![ReasoningEffort::High]));
+        assert_eq!(models[2].reasoning_efforts, None);
+    }
 }

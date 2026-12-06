@@ -57,7 +57,7 @@
     "resources": {
       "../LICENSE": "LICENSE.txt",
       "../NOTICE": "NOTICE.txt",
-      "../public/licenses/": "licenses/",
+      "../licenses/": "licenses/",
       "../public/pdfjs/LICENSE": "licenses/PDFjs.txt"
     },
     "useLocalToolsDir": true

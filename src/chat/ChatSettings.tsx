@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
-import { isTauri } from '@tauri-apps/api/core';
-import { aiClient } from '../ai/client';
-import type { AiProvidersConfig } from '../ai/types';
-import { APP_EVENTS, emitAppEvent, onAppEvent } from '../local/events';
+import { useAiProvidersConfig } from '../ai/useAiProvidersConfig';
+import { APP_EVENTS, emitAppEvent } from '../local/events';
 import { chatHistory } from './history';
 import { defaultChat, validCommands, type ChatCommand, type ChatPreferences } from './model';
 
@@ -28,7 +26,7 @@ export function ChatSettings({
   const [section, setSection] = useState<(typeof sections)[number]>('常规');
   const [preferences, setPreferences] = useState(defaultChat().preferences);
   const [savedSnapshot, setSavedSnapshot] = useState('');
-  const [aiConfig, setAiConfig] = useState<AiProvidersConfig | null>(null);
+  const [aiConfig] = useAiProvidersConfig();
   const [notice, setNotice] = useState('');
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -51,25 +49,6 @@ export function ChatSettings({
         setReady(true);
       })
       .catch(error => setNotice(String(error)));
-  }, []);
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-    const loadAi = () => {
-      void aiClient
-        .loadConfig()
-        .then(cfg => {
-          if (active) setAiConfig(cfg);
-        })
-        .catch(() => {});
-    };
-    loadAi();
-    const stop = onAppEvent(APP_EVENTS.aiConfigChanged, loadAi);
-    return () => {
-      active = false;
-      stop();
-    };
   }, []);
 
   async function save() {

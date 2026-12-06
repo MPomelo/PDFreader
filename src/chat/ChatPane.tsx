@@ -1,21 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
-import {
-  Add16Regular,
-  ArrowClockwise16Regular,
-  ArrowDownload16Regular,
-  ChevronDown16Regular,
-  ChevronLeft16Regular,
-  Copy16Regular,
-  Delete16Regular,
-  Dismiss16Regular,
-  History16Regular,
-  Send16Filled,
-  Settings16Regular,
-  Stop16Filled,
-} from '@fluentui/react-icons';
 import { aiClient } from '../ai/client';
-import { ModelSelector, type ModelOption, type ModelSelectorGroup } from '../ai/ModelSelector';
+import type { ModelOption } from '../ai/ModelSelector';
 import {
   CHATGPT_OAUTH_PROVIDER_ID,
   isDedicatedTranslationProtocol,
@@ -23,10 +9,17 @@ import {
   type AiProvider,
   type AiProvidersConfig,
 } from '../ai/types';
+import { buildChatModelGroups } from '../ai/useAiProvidersConfig';
 import { APP_EVENTS, onAppEvent } from '../local/events';
-import { MarkdownRenderer } from '../translation/MarkdownRenderer';
-import { Disclosure } from '../ui/Disclosure';
-import { DocumentKindIcon } from '../ui/DocumentKindIcon';
+import { downloadBlob } from '../ui/format';
+import { useOutsideDismiss } from '../ui/useOutsideDismiss';
+import { ChatComposer, type ChatPickerMode } from './ChatComposer';
+import { ChatHeader } from './ChatHeader';
+import { ChatMessageList } from './ChatMessageList';
+import {
+  availableReasoningEfforts,
+  type ReasoningEffortSetting,
+} from './reasoning';
 import {
   activeAccount,
   openChatGptUsage,
@@ -135,7 +128,8 @@ export function ChatPane({
   const [ollamaLiveModels, setOllamaLiveModels] = useState<Record<string, string[]>>({});
   const [draft, setDraft] = useState('');
   const [materials, setMaterials] = useState<Material[]>([]);
-  const [picker, setPicker] = useState<'materials' | 'commands' | 'model' | null>(null);
+  const [picker, setPicker] = useState<ChatPickerMode>(null);
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffortSetting>('default');
   const [source, setSource] = useState<DocumentChoice | null>(null);
   const [query, setQuery] = useState('');
   const [command, setCommand] = useState<ChatCommand | null>(null);
@@ -190,6 +184,16 @@ export function ChatPane({
   const displayedButtonLabel = useMemo(() => {
     if (!activeProvider) return '选择模型';
     if (isChatGpt) {
+      return selectedGpt ? selectedGpt.name : '选择模型';
+    }
+    const modelEntry = activeProvider.models.find(m => m.id === selectedModelId);
+    const modelLabel = modelEntry?.label || selectedModelId;
+    return modelLabel || '选择模型';
+  }, [activeProvider, isChatGpt, selectedGpt, selectedModelId]);
+
+  const displayedButtonTitle = useMemo(() => {
+    if (!activeProvider) return '选择模型';
+    if (isChatGpt) {
       return selectedGpt ? `ChatGPT · ${selectedGpt.name}` : 'ChatGPT 订阅';
     }
     const modelEntry = activeProvider.models.find(m => m.id === selectedModelId);
@@ -197,105 +201,33 @@ export function ChatPane({
     return modelLabel ? `${activeProvider.name} · ${modelLabel}` : activeProvider.name;
   }, [activeProvider, isChatGpt, selectedGpt, selectedModelId]);
 
-  const modelGroups: ModelSelectorGroup[] = useMemo(() => {
-    if (!aiConfig) return [];
-    const groups: ModelSelectorGroup[] = [];
-    for (const p of aiConfig.providers) {
-      if (!p.enabled || isDedicatedTranslationProtocol(p.protocol)) continue;
-      if (p.protocol === 'chatgpt-oauth') {
-        const options: ModelOption[] = (catalog?.models ?? []).map(item => ({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          modelId: item.slug,
-          displayLabel: item.name,
-          isDefault:
-            aiConfig.defaultChat?.providerId === p.id &&
-            (aiConfig.defaultChat.modelId === item.slug ||
-              (!aiConfig.defaultChat.modelId && item.slug === catalog?.models[0]?.slug)),
-        }));
-        groups.push({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          options,
-          emptyHint: catalogError || '未登录 ChatGPT 订阅',
-          emptyActionLabel: '去登录',
-          onEmptyAction: () => {
-            setPicker(null);
-            onSettings(CHATGPT_OAUTH_PROVIDER_ID);
-          },
-        });
-        continue;
-      }
-      if (p.protocol === 'ollama') {
-        const mergedIds = new Set<string>();
-        const options: ModelOption[] = [];
-        for (const m of p.models) {
-          if (!m.enabled || !m.forChat) continue;
-          mergedIds.add(m.id);
-          options.push({
-            providerId: p.id,
-            providerName: p.name,
-            protocol: p.protocol,
-            modelId: m.id,
-            displayLabel: m.label || m.id,
-            reasoning: m.reasoning,
-            isDefault:
-              aiConfig.defaultChat?.providerId === p.id &&
-              aiConfig.defaultChat.modelId === m.id,
-          });
-        }
-        for (const liveId of ollamaLiveModels[p.id] ?? []) {
-          if (mergedIds.has(liveId)) continue;
-          options.push({
-            providerId: p.id,
-            providerName: p.name,
-            protocol: p.protocol,
-            modelId: liveId,
-            displayLabel: liveId,
-            isDefault:
-              aiConfig.defaultChat?.providerId === p.id &&
-              aiConfig.defaultChat.modelId === liveId,
-          });
-        }
-        groups.push({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          options,
-          emptyHint: '未检测到本地 Ollama 模型',
-        });
-        continue;
-      }
+  const availableEfforts = useMemo(
+    () =>
+      availableReasoningEfforts(
+        activeProvider,
+        effectiveModelId,
+        isChatGpt ? selectedGpt?.reasoningEfforts : undefined,
+      ),
+    [activeProvider, effectiveModelId, isChatGpt, selectedGpt?.reasoningEfforts],
+  );
+  const effectiveReasoningEffort: ReasoningEffortSetting =
+    reasoningEffort !== 'default' && availableEfforts.includes(reasoningEffort)
+      ? reasoningEffort
+      : 'default';
 
-      const options: ModelOption[] = p.models
-        .filter(m => m.enabled && m.forChat)
-        .map(m => ({
-          providerId: p.id,
-          providerName: p.name,
-          protocol: p.protocol,
-          modelId: m.id,
-          displayLabel: m.label || m.id,
-          reasoning: m.reasoning,
-          isDefault:
-            aiConfig.defaultChat?.providerId === p.id && aiConfig.defaultChat.modelId === m.id,
-        }));
-      groups.push({
-        providerId: p.id,
-        providerName: p.name,
-        protocol: p.protocol,
-        options,
-        emptyHint: '尚未勾选启用的对话模型',
-        emptyActionLabel: '去勾选',
-        onEmptyAction: () => {
+  const modelGroups = useMemo(
+    () =>
+      buildChatModelGroups(aiConfig, {
+        chatgptModels: catalog?.models ?? [],
+        chatgptError: catalogError,
+        ollamaLiveModels,
+        onOpenSettings: providerId => {
           setPicker(null);
-          onSettings(p.id);
+          onSettings(providerId);
         },
-      });
-    }
-    return groups;
-  }, [aiConfig, catalog, catalogError, ollamaLiveModels, onSettings]);
+      }),
+    [aiConfig, catalog, catalogError, ollamaLiveModels, onSettings],
+  );
 
   const destination = {
     provider: effectiveLegacyProvider,
@@ -555,6 +487,14 @@ export function ChatPane({
   }, [ollamaProviderIds, visible]);
 
   useEffect(() => {
+    setReasoningEffort('default');
+  }, [id]);
+
+  useEffect(() => {
+    if (!availableEfforts.length && picker === 'effort') setPicker(null);
+  }, [availableEfforts.length, picker]);
+
+  useEffect(() => {
     if (clearedAt.current === clearRevision) return;
     clearedAt.current = clearRevision;
     saveAttempt.current++;
@@ -567,6 +507,7 @@ export function ChatPane({
     setDraft('');
     setCommand(null);
     setPicker(null);
+    setReasoningEffort('default');
   }, [clearRevision]);
 
   useEffect(() => {
@@ -640,6 +581,7 @@ export function ChatPane({
           chatgptAccount: turn.provider === 'chatgpt' ? turn.chatgptAccount : undefined,
           apiProfileId: turn.apiProfileId,
           apiProfileRoute: turn.apiProfileRoute,
+          reasoningEffort: turn.reasoningEffort,
         },
         onChunk,
       });
@@ -706,6 +648,8 @@ export function ChatPane({
         aiProviderId: activeProvider.id,
         apiProfileName: activeProvider.name,
         model: effectiveModelId,
+        reasoningEffort:
+          effectiveReasoningEffort !== 'default' ? effectiveReasoningEffort : undefined,
         text: '',
         state: 'streaming',
         chatgptAccount: isChatGpt ? catalog?.accountId : undefined,
@@ -747,17 +691,12 @@ export function ChatPane({
   }
 
   useEffect(() => {
-    if (!picker) return;
-    if (!visible) {
-      setPicker(null);
-      return;
-    }
-    function dismissOutside(event: PointerEvent) {
-      if (!textarea.current?.form?.contains(event.target as Node)) setPicker(null);
-    }
-    document.addEventListener('pointerdown', dismissOutside);
-    return () => document.removeEventListener('pointerdown', dismissOutside);
+    if (picker && !visible) setPicker(null);
   }, [picker, visible]);
+
+  const getPickerForm = useCallback(() => textarea.current?.form, []);
+  const dismissPicker = useCallback(() => setPicker(null), []);
+  useOutsideDismiss(getPickerForm, Boolean(picker && visible), dismissPicker);
 
   function chooseCommand(next: ChatCommand) {
     setCommand(next);
@@ -835,14 +774,7 @@ export function ChatPane({
     try {
       const markdown = markdownExport(turnsRef.current);
       if (isTauri()) await invoke('export_chat', { markdown });
-      else {
-        const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'PDFreader-对话.md';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      else downloadBlob(new Blob([markdown], { type: 'text/markdown' }), 'PDFreader-对话.md');
     } catch (error) {
       setMessage(String(error));
     }
@@ -850,629 +782,143 @@ export function ChatPane({
 
   return (
     <div className="chat-pane">
-      <div className="feature-toolbar chat-header">
-        <button
-          type="button"
-          aria-label="对话历史"
-          title="对话历史"
-          aria-expanded={showHistory}
-          onClick={() => {
-            void list();
-          }}
-        >
-          <History16Regular />
-          <span>对话历史</span>
-        </button>
-        <label>
-          <input
-            type="checkbox"
-            checked={temporary}
-            disabled={busy || clearing || !ready}
-            onChange={event => {
-              void toggleTemporary(event.target.checked);
-            }}
-          />
-          临时会话
-        </label>
-        <div className="chat-header-actions">
-          {turns.length > 0 && (
-            <button
-              type="button"
-              className="chat-export"
-              aria-label="导出 MD"
-              title="导出 Markdown"
-              onClick={() => {
-                void exportMarkdown();
-              }}
-            >
-              <ArrowDownload16Regular />
-              <span>导出 MD</span>
-            </button>
-          )}
-          <button type="button" className="chat-new" aria-label="新对话" title="新对话" onClick={onNew}>
-            <Add16Regular />
-            <span>新对话</span>
-          </button>
-        </div>
-      </div>
-
-      {showHistory && (
-        <ul className="chat-history">
-          {history.length ? (
-            history.map(conversation => {
-              const title = conversation.title;
-              const confirming = confirmDeleteId === conversation.id;
-              return (
-                <li className="chat-history-item" key={conversation.id}>
-                  <button
-                    type="button"
-                    className="chat-history-open"
-                    title={title}
-                    onClick={() => {
-                      onOpenHistory(conversation);
-                      setConfirmDeleteId('');
-                      setShowHistory(false);
-                    }}
-                  >
-                    <span>{title}</span>
-                  </button>
-                  {confirming ? (
-                    <div className="chat-history-confirm">
-                      <button
-                        type="button"
-                        className="btn-danger"
-                        disabled={conversation.id === id && busy}
-                        onClick={() => {
-                          void onDeleteHistory(conversation.id)
-                            .then(() => {
-                              setConfirmDeleteId('');
-                              setHistory(items => items.filter(item => item.id !== conversation.id));
-                              if (conversation.id === id) update([]);
-                            })
-                            .catch(error => setMessage(String(error)));
-                        }}
-                      >
-                        确认删除
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => setConfirmDeleteId('')}
-                      >
-                        取消
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="chat-history-delete"
-                      aria-label={`删除 ${title}`}
-                      title="删除对话"
-                      disabled={conversation.id === id && busy}
-                      onClick={() => setConfirmDeleteId(conversation.id)}
-                    >
-                      <Delete16Regular />
-                    </button>
-                  )}
-                </li>
-              );
+      <ChatHeader
+        currentConversationId={id}
+        showHistory={showHistory}
+        history={history}
+        confirmDeleteId={confirmDeleteId}
+        temporary={temporary}
+        busy={busy}
+        clearing={clearing}
+        ready={ready}
+        hasTurns={turns.length > 0}
+        onToggleHistory={() => { void list(); }}
+        onToggleTemporary={checked => { void toggleTemporary(checked); }}
+        onExportMarkdown={() => { void exportMarkdown(); }}
+        onNew={onNew}
+        onOpenHistory={conversation => {
+          onOpenHistory(conversation);
+          setConfirmDeleteId('');
+          setShowHistory(false);
+        }}
+        onConfirmDeleteChange={setConfirmDeleteId}
+        onDeleteHistory={conversationId => {
+          void onDeleteHistory(conversationId)
+            .then(() => {
+              setConfirmDeleteId('');
+              setHistory(items => items.filter(item => item.id !== conversationId));
+              if (conversationId === id) update([]);
             })
-          ) : (
-            <li className="chat-history-empty">暂无对话历史</li>
-          )}
-        </ul>
-      )}
-
-      <div
-        className="chat-messages"
-        ref={log}
-        role="log"
-        aria-label="对话消息"
-        aria-live={busy ? 'off' : 'polite'}
-        onScroll={event => {
-          const element = event.currentTarget;
-          followReply.current = element.scrollHeight - element.scrollTop - element.clientHeight < 28;
+            .catch(error => setMessage(String(error)));
         }}
-      >
-        {ready && !turns.length && (
-          <p className="chat-empty">点击 + 或输入 @ 添加打开的文档，输入 / 使用快捷命令。</p>
-        )}
-        {turns.map((turn, index) => {
-          const cited = citedMaterials(turn.text);
-          const canRetry = index === turns.length - 1 && ['failed', 'stopped'].includes(turn.state);
-          const errorProviderId =
-            turn.aiProviderId ??
-            (turn.provider === 'chatgpt' ? CHATGPT_OAUTH_PROVIDER_ID : selectedProviderId || undefined);
-          return (
-            <article className="chat-turn" key={turn.id}>
-              <p className="chat-question">{turn.prompt}</p>
-              {turn.materials.map(item => (
-                <Disclosure key={item.id} label={item.name}>
-                  <p className="selection">{item.text}</p>
-                </Disclosure>
-              ))}
-              <div className="chat-model">
-                {turnProviderName(turn)} · {turn.model} {turn.state === 'stopped' && '· 已停止'}
-              </div>
-              {turn.context &&
-                (turn.context.omittedForSize > 0 ||
-                  turn.context.omittedForRoute > 0 ||
-                  turn.context.sharedAcrossRoutes > 0) && (
-                  <p className="chat-model">
-                    {[
-                      `携带 ${turn.context.sent} 轮历史`,
-                      turn.context.omittedForSize > 0 && `${turn.context.omittedForSize} 轮因容量限制留在本机`,
-                      turn.context.omittedForRoute > 0 && `${turn.context.omittedForRoute} 轮来自其他服务，留在本机`,
-                      turn.context.sharedAcrossRoutes > 0 && `其中 ${turn.context.sharedAcrossRoutes} 轮来自其他服务`,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                )}
-              {turn.reasoning && (
-                <Disclosure
-                  className="chat-reasoning"
-                  label={
-                    turn.state === 'streaming' && !turn.text
-                      ? '正在思考…'
-                      : `思考过程（${turn.reasoning.length} 字）`
-                  }
-                >
-                  <div className="chat-reasoning-text">{turn.reasoning}</div>
-                </Disclosure>
-              )}
-              {turn.text && (
-                <MarkdownRenderer
-                  source={turn.text}
-                  pending={turn.state === 'streaming'}
-                  referenceMarkers={cited.map(materialMarker).join(' ')}
-                />
-              )}
-              {cited.map((item, position) => (
-                <button
-                  type="button"
-                  className="chat-citation"
-                  key={item.id}
-                  onClick={() => locate(item)}
-                >
-                  <span aria-hidden="true">[{position + 1}]</span> 定位原文 · {item.name}
-                  {item.page ? ' · 第 ' + item.page + ' 页' : item.line ? ' · 第 ' + item.line + ' 行' : ''}
-                </button>
-              ))}
-              {turn.usage && (
-                <p className="chat-model">
-                  输入 {turn.usage.input_tokens ?? '—'} · 输出 {turn.usage.output_tokens ?? '—'} tokens
-                </p>
-              )}
-              {turn.error && (
-                <p className="panel-error" role="alert">
-                  {turn.error}
-                </p>
-              )}
-              {(turn.text || canRetry || turn.error) && (
-                <div className="chat-turn-actions">
-                  {turn.text && (
-                    <button
-                      type="button"
-                      className="chat-copy"
-                      onClick={() => {
-                        void navigator.clipboard
-                          .writeText(turn.text)
-                          .then(() => setCopiedReply(turn.id))
-                          .catch(error => setMessage(String(error)));
-                      }}
-                    >
-                      <Copy16Regular />
-                      {copiedReply === turn.id ? '已复制' : '复制回复'}
-                    </button>
-                  )}
-                  {canRetry && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const latestProvider = aiConfig?.providers.find(
-                          p => p.id === (turn.aiProviderId ?? selectedProviderId),
-                        );
-                        void run(
-                          {
-                            ...turn,
-                            id: crypto.randomUUID(),
-                            text: '',
-                            reasoning: undefined,
-                            error: undefined,
-                            usage: undefined,
-                            state: 'streaming',
-                            aiProviderId: latestProvider?.id ?? turn.aiProviderId,
-                            apiProfileName: latestProvider?.name ?? turn.apiProfileName,
-                          },
-                          turnsRef.current.slice(0, -1),
-                        );
-                      }}
-                    >
-                      <ArrowClockwise16Regular />
-                      重试
-                    </button>
-                  )}
-                  {turn.error && (
-                    <button
-                      type="button"
-                      onClick={() => onSettings(errorProviderId)}
-                    >
-                      <Settings16Regular />
-                      检查服务配置
-                    </button>
-                  )}
-                </div>
-              )}
-            </article>
+      />
+
+      <ChatMessageList
+        logRef={log}
+        ready={ready}
+        busy={busy}
+        turns={turns}
+        selectedProviderId={selectedProviderId}
+        copiedReply={copiedReply}
+        citedMaterials={citedMaterials}
+        onScroll={atBottom => { followReply.current = atBottom; }}
+        onLocate={locate}
+        onCopyReply={turn => {
+          void navigator.clipboard
+            .writeText(turn.text)
+            .then(() => setCopiedReply(turn.id))
+            .catch(error => setMessage(String(error)));
+        }}
+        onRetry={turn => {
+          const latestProvider = aiConfig?.providers.find(
+            p => p.id === (turn.aiProviderId ?? selectedProviderId),
           );
-        })}
-      </div>
+          void run(
+            {
+              ...turn,
+              id: crypto.randomUUID(),
+              text: '',
+              reasoning: undefined,
+              error: undefined,
+              usage: undefined,
+              state: 'streaming',
+              aiProviderId: latestProvider?.id ?? turn.aiProviderId,
+              apiProfileName: latestProvider?.name ?? turn.apiProfileName,
+            },
+            turnsRef.current.slice(0, -1),
+          );
+        }}
+        onOpenSettings={onSettings}
+      />
 
-      <form
-        className="chat-form"
+      <ChatComposer
+        choicesId={choicesId}
+        choicesRef={choices}
+        textareaRef={textarea}
+        picker={picker}
+        source={source}
+        adding={adding}
+        documents={documents}
+        matchingDocuments={matchingDocuments}
+        matchingCommands={matchingCommands}
+        modelGroups={modelGroups}
+        selectedProviderId={selectedProviderId}
+        effectiveModelId={effectiveModelId}
+        displayedButtonLabel={displayedButtonLabel}
+        displayedButtonTitle={displayedButtonTitle}
+        availableReasoningEfforts={availableEfforts}
+        reasoningEffort={effectiveReasoningEffort}
+        message={message}
+        loadError={loadError}
+        saveError={saveError}
+        allowUnsavedClose={allowUnsavedClose.current}
+        foreignTurns={foreignTurns}
+        busy={busy}
+        clearing={clearing}
+        ready={ready}
+        canSend={canSend}
+        approvedRoute={approvedRoute}
+        destinationKey={destinationKey}
+        isChatGpt={isChatGpt}
+        selectedGpt={Boolean(selectedGpt)}
+        catalogError={catalogError}
+        materials={materials}
+        command={command}
+        draft={draft}
+        sendShortcut={preferences.sendShortcut}
         onSubmit={submit}
-        onBlur={event => {
-          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-            setPicker(null);
-          }
+        onSetPicker={setPicker}
+        onTogglePicker={togglePicker}
+        onSetSource={setSource}
+        onAddMaterial={(doc, mode) => { void add(doc, mode); }}
+        onChooseCommand={chooseCommand}
+        onSelectModelOption={handleSelectModelOption}
+        onSelectReasoningEffort={next => {
+          setReasoningEffort(next);
+          setPicker(null);
+          textarea.current?.focus();
         }}
-        onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229 || !picker) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            setPicker(null);
-            const toggle = event.currentTarget.querySelector<HTMLButtonElement>(
-              '.chat-composer-actions [aria-expanded="true"]',
-            );
-            if (event.target !== textarea.current && toggle) toggle.focus();
-            else textarea.current?.focus();
-          } else if (
-            event.target instanceof HTMLButtonElement &&
-            (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-            picker !== 'model'
-          ) {
-            const buttons = Array.from(
-              choices.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [],
-            );
-            if (!buttons.length) return;
-            const index = buttons.indexOf(event.target);
-            if (index < 0 && event.target.getAttribute('aria-expanded') !== 'true') return;
-            event.preventDefault();
-            const next =
-              event.key === 'ArrowDown'
-                ? (index + 1) % buttons.length
-                : index <= 0
-                  ? buttons.length - 1
-                  : index - 1;
-            buttons[next].focus();
-          }
+        onOpenSettings={onSettings}
+        onRetryLoad={() => {
+          setLoadError('');
+          setLoadAttempt(value => value + 1);
         }}
-      >
-        {picker && (
-          <div
-            className={`chat-picker${picker === 'model' ? ' chat-picker-model' : ''}`}
-            id={choicesId}
-            ref={choices}
-            role="group"
-            aria-label={{ materials: '资料选择', commands: '可用快捷命令', model: '模型选择' }[picker]}
-          >
-            {picker === 'materials' &&
-              (source ? (
-                <>
-                  <button
-                    type="button"
-                    className="chat-picker-back"
-                    onClick={() => setSource(null)}
-                    title={source.name}
-                  >
-                    <ChevronLeft16Regular />
-                    {source.name}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={adding}
-                    onClick={() => {
-                      void add(source, 'selection');
-                    }}
-                  >
-                    加入选区
-                  </button>
-                  {source.kind === 'pdf' ? (
-                    <button
-                      type="button"
-                      disabled={adding}
-                      onClick={() => {
-                        void add(source, 'page');
-                      }}
-                    >
-                      加入当前页
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={adding}
-                      onClick={() => {
-                        void add(source, 'document');
-                      }}
-                    >
-                      加入全文
-                    </button>
-                  )}
-                </>
-              ) : matchingDocuments.length ? (
-                matchingDocuments.map(item => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    onClick={() => {
-                      setSource(item);
-                      textarea.current?.focus();
-                    }}
-                    title={item.name}
-                  >
-                    <DocumentKindIcon
-                      kind={
-                        item.kind === 'pdf' || item.kind === 'markdown' || item.kind === 'txt'
-                          ? item.kind
-                          : 'other'
-                      }
-                    />
-                    {item.name}
-                  </button>
-                ))
-              ) : (
-                <p>{documents.length ? '没有匹配的文档' : '请先打开文档'}</p>
-              ))}
-            {picker === 'commands' &&
-              (matchingCommands.length ? (
-                matchingCommands.map(item => (
-                  <button
-                    type="button"
-                    key={item.name}
-                    onClick={() => chooseCommand(item)}
-                    title={item.instruction}
-                  >
-                    /{item.name}
-                  </button>
-                ))
-              ) : (
-                <p>没有匹配的快捷命令</p>
-              ))}
-            {picker === 'model' && (
-              <ModelSelector
-                groups={modelGroups}
-                selectedProviderId={selectedProviderId}
-                selectedModelId={effectiveModelId}
-                onSelect={handleSelectModelOption}
-                onManage={() => {
-                  setPicker(null);
-                  onSettings();
-                }}
-                onClose={() => {
-                  setPicker(null);
-                  textarea.current?.focus();
-                }}
-              />
-            )}
-          </div>
-        )}
-
-        {message && (
-          <p className="chat-notice" role="status">
-            {message}
-          </p>
-        )}
-        {loadError && (
-          <div className="chat-notice chat-save-status" role="alert">
-            <p>无法读取对话。{loadError}</p>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setLoadError('');
-                setLoadAttempt(value => value + 1);
-              }}
-            >
-              重试读取对话
-            </button>
-          </div>
-        )}
-        {saveError && (
-          <div className="chat-notice chat-save-status" role="alert">
-            <p>对话保存失败，当前内容仍在这个标签中。{saveError}</p>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy}
-              onClick={() => {
-                void persist();
-              }}
-            >
-              重试保存对话
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy || allowUnsavedClose.current}
-              onClick={() => {
-                allowUnsavedClose.current = true;
-                setSaveError(value => value + ' 已允许关闭时放弃未保存内容。');
-              }}
-            >
-              关闭时放弃未保存内容
-            </button>
-          </div>
-        )}
-        {foreignTurns > 0 && !busy && (
-          <div className="chat-route-notice">
-            <p>有 {foreignTurns} 轮历史来自其他服务、账户或配置。默认留在本机。</p>
-            <label>
-              <input
-                type="checkbox"
-                checked={approvedRoute === destinationKey}
-                onChange={event => setApprovedRoute(event.target.checked ? destinationKey : null)}
-              />
-              本次也允许发送这些历史中的问题、回复和附加片段
-            </label>
-          </div>
-        )}
-        {isChatGpt && catalogError && !message && (
-          <p className="chat-notice" role="status">
-            {catalogError}
-          </p>
-        )}
-        {!!materials.length && (
-          <ul className="chat-materials">
-            {materials.map(item => (
-              <li key={item.id}>
-                <Disclosure
-                  label={
-                    item.name +
-                    (item.page ? ' · 第 ' + item.page + ' 页' : item.line ? ' · 第 ' + item.line + ' 行' : '')
-                  }
-                >
-                  <p className="selection">{item.text}</p>
-                </Disclosure>
-                <button
-                  type="button"
-                  aria-label={`移除资料 ${item.name}`}
-                  title="移除资料"
-                  onClick={() =>
-                    setMaterials(previous => previous.filter(material => material.id !== item.id))
-                  }
-                >
-                  <Dismiss16Regular />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {command && (
-          <button
-            type="button"
-            className="chat-command-chip"
-            title="移除快捷命令"
-            onClick={() => setCommand(null)}
-          >
-            /{command.name}
-            <Dismiss16Regular />
-          </button>
-        )}
-        <textarea
-          ref={textarea}
-          aria-label="对话输入"
-          placeholder="输入消息…"
-          value={draft}
-          rows={3}
-          maxLength={12000}
-          onChange={event => editDraft(event.target.value)}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (
-              (picker === 'materials' || picker === 'commands') &&
-              (event.key === 'ArrowDown' || (event.key === 'Enter' && !event.shiftKey))
-            ) {
-              const first = choices.current?.querySelector<HTMLButtonElement>(
-                source ? 'button:enabled:not(.chat-picker-back)' : 'button:enabled',
-              );
-              if (first) {
-                event.preventDefault();
-                if (event.key === 'Enter') first.click();
-                else first.focus();
-                return;
-              }
-            }
-            if (
-              event.key === 'Enter' &&
-              !event.shiftKey &&
-              (preferences.sendShortcut === 'enter' || event.ctrlKey || event.metaKey)
-            ) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-        <div className="chat-composer-actions">
-          <button
-            className="chat-composer-icon chat-add-material"
-            type="button"
-            aria-label="添加资料"
-            title="添加资料（@）"
-            aria-expanded={picker === 'materials'}
-            aria-controls={picker === 'materials' ? choicesId : undefined}
-            onClick={() => togglePicker('materials')}
-          >
-            <Add16Regular />
-          </button>
-          <button
-            className="chat-composer-icon"
-            type="button"
-            aria-label="快捷命令"
-            title="快捷命令（/）"
-            aria-expanded={picker === 'commands'}
-            aria-controls={picker === 'commands' ? choicesId : undefined}
-            onClick={() => togglePicker('commands')}
-          >
-            /
-          </button>
-          <button
-            type="button"
-            className="chat-model-select"
-            aria-label="选择模型"
-            aria-expanded={picker === 'model'}
-            aria-controls={picker === 'model' ? choicesId : undefined}
-            title={displayedButtonLabel}
-            onClick={() => togglePicker('model')}
-          >
-            <span>{displayedButtonLabel}</span>
-            <ChevronDown16Regular />
-          </button>
-          {busy ? (
-            <button
-              className="chat-send btn-secondary"
-              type="button"
-              aria-label="停止生成"
-              title="停止生成"
-              onClick={() => {
-                void cancel();
-              }}
-            >
-              <Stop16Filled />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="chat-send primary"
-              aria-label="发送"
-              title={preferences.sendShortcut === 'enter' ? '发送（Enter）' : '发送（Ctrl + Enter）'}
-              disabled={!ready || clearing || adding || !canSend || !effectiveModelId}
-            >
-              <Send16Filled />
-            </button>
-          )}
-        </div>
-        {isChatGpt && (
-          <div className="chatgpt-plan">
-            <span>{selectedGpt ? '正在使用 ChatGPT 订阅' : 'ChatGPT 订阅'}</span>
-            {selectedGpt ? (
-              <button
-                type="button"
-                onClick={() => {
-                  void openChatGptUsage().catch(error => setMessage(String(error)));
-                }}
-              >
-                管理 ChatGPT 用量
-              </button>
-            ) : (
-              <button type="button" onClick={() => onSettings(CHATGPT_OAUTH_PROVIDER_ID)}>
-                登录 ChatGPT
-              </button>
-            )}
-          </div>
-        )}
-      </form>
+        onRetrySave={() => { void persist(); }}
+        onAllowUnsavedClose={() => {
+          allowUnsavedClose.current = true;
+          setSaveError(value => value + ' 已允许关闭时放弃未保存内容。');
+        }}
+        onApproveRoute={checked => setApprovedRoute(checked ? destinationKey : null)}
+        onRemoveMaterial={materialId => {
+          setMaterials(previous => previous.filter(material => material.id !== materialId));
+        }}
+        onClearCommand={() => setCommand(null)}
+        onEditDraft={editDraft}
+        onCancel={() => { void cancel(); }}
+        onOpenChatGptUsage={() => {
+          void openChatGptUsage().catch(error => setMessage(String(error)));
+        }}
+      />
     </div>
   );
 }

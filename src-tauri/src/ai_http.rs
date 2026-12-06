@@ -28,10 +28,6 @@ const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) PDFreader/2.3";
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
-pub fn is_loopback_host(host: &str) -> bool {
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
-}
-
 pub fn is_loopback_url(url: &url::Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
@@ -44,7 +40,7 @@ pub fn is_loopback_url(url: &url::Url) -> bool {
 pub fn service_base_url(value: &str) -> Result<url::Url, String> {
     let value = value.trim().trim_end_matches('/');
     let url = url::Url::parse(value).map_err(|_| "API 地址无效；请填写完整 Base URL。")?;
-    let local = url.host_str().is_some_and(is_loopback_host) || is_loopback_url(&url);
+    let local = is_loopback_url(&url);
     if (url.scheme() != "https" && !(url.scheme() == "http" && local))
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -75,12 +71,12 @@ impl Response {
     }
 }
 
-fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+fn fallback_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
     static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
     let result = RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("pdfreader-http")
+            .worker_threads(1)
+            .thread_name("pdfreader-http-test")
             .enable_all()
             .build()
             .map_err(|_| "无法初始化网络运行时。".to_string())
@@ -88,6 +84,18 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
     match result {
         Ok(rt) => Ok(rt),
         Err(err) => Err(err.clone()),
+    }
+}
+
+/// 优先复用当前 Tauri/Tokio 运行时（在 `spawn_blocking` 线程中免创建第二套线程池），
+/// 仅在独立同步测试环境下回退至惰性创建的单线程运行时。
+fn block_on_http<T, F: std::future::Future<Output = Result<T, String>>>(
+    future: F,
+) -> Result<T, String> {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.block_on(future)
+    } else {
+        fallback_runtime()?.block_on(future)
     }
 }
 
@@ -281,7 +289,21 @@ where
 enum StreamConsumer<'a> {
     None,
     Bytes(&'a mut dyn FnMut(&[u8]) -> Result<bool, String>),
-    Sse(&'a mut dyn FnMut(&str, &str) -> Result<bool, String>),
+    Sse(&'a mut dyn FnMut(&str, &str, &str) -> Result<bool, String>),
+}
+
+struct RequestOptions<'a> {
+    url: &'a url::Url,
+    auth: &'a str,
+    secret: Option<&'a Secret>,
+    region: Option<&'a str>,
+    body: Option<Vec<u8>>,
+    cancel: &'a AtomicBool,
+    timeout: Duration,
+    content_type: &'a str,
+    accept: &'a str,
+    consumer: StreamConsumer<'a>,
+    download_limit: Option<usize>,
 }
 
 pub fn request(
@@ -292,16 +314,19 @@ pub fn request(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<Response, String> {
-    request_with(
+    request_with(RequestOptions {
         url,
-        (auth, secret, None),
+        auth,
+        secret,
+        region: None,
         body,
         cancel,
         timeout,
-        ("application/json", "application/json"),
-        StreamConsumer::None,
-        None,
-    )
+        content_type: "application/json",
+        accept: "application/json",
+        consumer: StreamConsumer::None,
+        download_limit: None,
+    })
     .map(|(response, _)| response)
 }
 
@@ -313,16 +338,19 @@ pub fn request_azure(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<Response, String> {
-    request_with(
+    request_with(RequestOptions {
         url,
-        ("azure-key", secret, region),
+        auth: "azure-key",
+        secret,
+        region,
         body,
         cancel,
         timeout,
-        ("application/json", "application/json"),
-        StreamConsumer::None,
-        None,
-    )
+        content_type: "application/json",
+        accept: "application/json",
+        consumer: StreamConsumer::None,
+        download_limit: None,
+    })
     .map(|(response, _)| response)
 }
 
@@ -332,38 +360,19 @@ pub fn request_form(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<Response, String> {
-    request_with(
+    request_with(RequestOptions {
         url,
-        ("none", None, None),
-        Some(body),
+        auth: "none",
+        secret: None,
+        region: None,
+        body: Some(body),
         cancel,
         timeout,
-        ("application/x-www-form-urlencoded", "application/json"),
-        StreamConsumer::None,
-        None,
-    )
-    .map(|(response, _)| response)
-}
-
-pub fn request_stream(
-    url: &url::Url,
-    auth: &str,
-    secret: Option<&Secret>,
-    body: Option<Vec<u8>>,
-    cancel: &AtomicBool,
-    timeout: Duration,
-    chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>,
-) -> Result<Response, String> {
-    request_with(
-        url,
-        (auth, secret, None),
-        body,
-        cancel,
-        timeout,
-        ("application/json", "text/event-stream"),
-        StreamConsumer::Bytes(chunk),
-        None,
-    )
+        content_type: "application/x-www-form-urlencoded",
+        accept: "application/json",
+        consumer: StreamConsumer::None,
+        download_limit: None,
+    })
     .map(|(response, _)| response)
 }
 
@@ -374,18 +383,21 @@ pub fn request_sse(
     body: Option<Vec<u8>>,
     cancel: &AtomicBool,
     timeout: Duration,
-    on_event: &mut dyn FnMut(&str, &str) -> Result<bool, String>,
+    on_event: &mut dyn FnMut(&str, &str, &str) -> Result<bool, String>,
 ) -> Result<Response, String> {
-    request_with(
+    request_with(RequestOptions {
         url,
-        (auth, secret, None),
+        auth,
+        secret,
+        region: None,
         body,
         cancel,
         timeout,
-        ("application/json", "text/event-stream"),
-        StreamConsumer::Sse(on_event),
-        None,
-    )
+        content_type: "application/json",
+        accept: "text/event-stream",
+        consumer: StreamConsumer::Sse(on_event),
+        download_limit: None,
+    })
     .map(|(response, _)| response)
 }
 
@@ -396,16 +408,19 @@ pub fn request_ndjson(
     timeout: Duration,
     chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>,
 ) -> Result<Response, String> {
-    request_with(
+    request_with(RequestOptions {
         url,
-        ("none", None, None),
-        Some(body),
+        auth: "none",
+        secret: None,
+        region: None,
+        body: Some(body),
         cancel,
         timeout,
-        ("application/json", "application/x-ndjson"),
-        StreamConsumer::Bytes(chunk),
-        None,
-    )
+        content_type: "application/json",
+        accept: "application/x-ndjson",
+        consumer: StreamConsumer::Bytes(chunk),
+        download_limit: None,
+    })
     .map(|(response, _)| response)
 }
 
@@ -416,30 +431,36 @@ pub fn download(
     timeout: Duration,
     chunk: &mut dyn FnMut(&[u8]) -> Result<bool, String>,
 ) -> Result<(u32, Option<String>), String> {
-    request_with(
+    request_with(RequestOptions {
         url,
-        ("none", None, None),
-        None,
+        auth: "none",
+        secret: None,
+        region: None,
+        body: None,
         cancel,
         timeout,
-        ("application/octet-stream", "application/octet-stream"),
-        StreamConsumer::Bytes(chunk),
-        Some(limit),
-    )
+        content_type: "application/octet-stream",
+        accept: "application/octet-stream",
+        consumer: StreamConsumer::Bytes(chunk),
+        download_limit: Some(limit),
+    })
     .map(|(response, redirect)| (response.status, redirect))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn request_with(
-    url: &url::Url,
-    (auth, secret, region): (&str, Option<&Secret>, Option<&str>),
-    body: Option<Vec<u8>>,
-    cancel: &AtomicBool,
-    timeout: Duration,
-    (content_type, accept): (&str, &str),
-    consumer: StreamConsumer<'_>,
-    download_limit: Option<usize>,
-) -> Result<(Response, Option<String>), String> {
+fn request_with(options: RequestOptions<'_>) -> Result<(Response, Option<String>), String> {
+    let RequestOptions {
+        url,
+        auth,
+        secret,
+        region,
+        body,
+        cancel,
+        timeout,
+        content_type,
+        accept,
+        consumer,
+        download_limit,
+    } = options;
     if cancel.load(Ordering::SeqCst) {
         return Err("已取消请求。".into());
     }
@@ -485,9 +506,8 @@ fn request_with(
 
     let client = client_for(url)?;
     let deadline = Instant::now() + timeout;
-    let rt = runtime()?;
 
-    rt.block_on(async move {
+    block_on_http(async move {
         let mut builder = client.request(method, url.clone()).headers(headers);
         if !body.is_empty() {
             builder = builder.body(body);
@@ -562,7 +582,7 @@ fn request_with(
                         }
                         EventStreamError::Transport(message) => message,
                     })?;
-                    if on_event(&event.event, &event.data)? {
+                    if on_event(&event.event, &event.id, &event.data)? {
                         break;
                     }
                 }
@@ -670,7 +690,7 @@ mod tests {
 
     #[test]
     fn race_honors_cancellation_and_deadline_immediately() {
-        let rt = runtime().unwrap();
+        let rt = fallback_runtime().unwrap();
         let cancel = AtomicBool::new(true);
         let err = rt
             .block_on(race(
@@ -870,8 +890,8 @@ mod tests {
             Some(b"{}".to_vec()),
             &AtomicBool::new(false),
             Duration::from_secs(5),
-            &mut |event, data| {
-                parser.push_event(event, None, data)?;
+            &mut |event, id, data| {
+                parser.push_event(event, (!id.is_empty()).then_some(id), data)?;
                 Ok(parser.is_done())
             },
         )
@@ -910,7 +930,7 @@ mod tests {
             Some(b"{}".to_vec()),
             &AtomicBool::new(false),
             Duration::from_secs(5),
-            &mut |_, _| {
+            &mut |_, _, _| {
                 called = true;
                 Ok(false)
             },

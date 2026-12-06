@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | Mozilla PDF.js | https://mozilla.github.io/pdf.js/getting_started/；官方6.5.438包中的web/viewer.html与viewer.mjs初始化/打开入口 | 完整Viewer直接集成；仅增加bridge.mjs、pdfreader.css与HTML引用 | 发布包LICENSE保留，Apache-2.0 |
 | Tauri | https://v2.tauri.app/start/prerequisites/，2026-11-14访问 | Windows原生外壳；已核对Rust/MSVC缺项，WebView2存在 | 文档参考，依赖许可交付时汇总 |
-| Fluent System Icons | https://github.com/microsoft/fluentui-system-icons/blob/main/packages/svg-icons/README.md；npm @fluentui/react-icons 2.0.316类型导出 | 20 Regular按需引入，未自绘 | MIT，public/licenses/Fluent-System-Icons.txt |
+| Fluent System Icons | https://github.com/microsoft/fluentui-system-icons/blob/main/packages/svg-icons/README.md；npm @fluentui/react-icons 2.0.316类型导出 | 20 Regular按需引入，未自绘 | MIT，licenses/Fluent-System-Icons.txt |
 
 图标映射：打开FolderOpen20Regular；左右栏PanelLeft20Regular/PanelRight20Regular；阅读BookOpen20Regular；文档DocumentPdf20Regular；关闭Dismiss20Regular。
 同一动作固定图标，统一20px/currentColor及焦点状态；缺项才同风格原创补绘。PDF.js内部图标保留上游。
@@ -69,7 +69,7 @@ STAGE-02 的外部验证使用本机 Poppler 渲染器读取真实导出 PDF，�
 | 实际 node_modules/rehype-katex/lib/index.js、[KaTeX options](https://katex.org/docs/options.html) | rehype-katex 7.0.1、KaTeX 0.19.1；错误捕获后局部回退，trust=false、maxExpand/maxSize；本地 CSS/字体 | 同一数学引擎；package override 保证传递依赖也统一到 0.19.1；MIT |
 | [KaTeX 字体 LICENSE](https://github.com/KaTeX/katex-fonts/blob/master/LICENSE) 与实际 KaTeX 包许可 | 字体随 KaTeX 包本地打包，未从 CDN 动态拉取 | MIT；保留分发许可 |
 
-运行时 JavaScript 的许可/NOTICE 由 scripts/collect-runtime-licenses.mjs 按 package-lock 与实际安装包收集到 public/licenses/Runtime-JavaScript-Notices.txt（268 个许可节），随前端和 EXE 分发；Fluent 图标保留既有独立许可。Playwright、测试服务器和合成 PDF 仅用于开发验收。
+运行时 JavaScript 的许可/NOTICE 由 scripts/collect-runtime-licenses.mjs 按 package-lock 与实际安装包收集到 licenses/Runtime-JavaScript-Notices.txt（268 个许可节），随前端和 EXE 分发；Fluent 图标保留既有独立许可。Playwright、测试服务器和合成 PDF 仅用于开发验收。
 
 GitHub raw 形式的若干数学/解析参考源码地址本轮访问失败，未声称读取失败地址；实际采用依据为可访问的官方文档、上述已安装包源码及固定分块测试。没有直接复制外部 SSE 实现。
 
@@ -105,4 +105,4 @@ GitHub raw 形式的若干数学/解析参考源码地址本轮访问失败，�
 
 参考并实际核对 Tauri 官方 [Single Instance](https://v2.tauri.app/plugin/single-instance/)、[Windows Installer](https://v2.tauri.app/distribute/windows-installer/)及本地 config.schema.json。直接集成固定 tauri-plugin-single-instance 2.5.5（Apache-2.0 OR MIT），命令行入队由项目实现，前端就绪前不丢文件。使用官方 NSIS 分发与 useLocalToolsDir 缓存；Open-with 注册为项目自有安装钩子，不写默认 .pdf/UserChoice。
 
-原生/构建依赖 245 项的完整许可及准确版本源码地址已生成到 public/licenses/Runtime-Rust-Notices.txt；未打包许可证的少数包从 crate 的 VCS commit 对应上游补齐，selectors 使用 Mozilla 官方 MPL-2.0 全文。补充来源见 public/licenses/upstream/sources.json；原 MPL 组件未修改。
+原生/构建依赖 245 项的完整许可及准确版本源码地址已生成到 licenses/Runtime-Rust-Notices.txt；未打包许可证的少数包从 crate 的 VCS commit 对应上游补齐，selectors 使用 Mozilla 官方 MPL-2.0 全文。补充来源见 licenses/upstream/sources.json；原 MPL 组件未修改。

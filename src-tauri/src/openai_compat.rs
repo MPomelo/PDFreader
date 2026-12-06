@@ -106,12 +106,6 @@ pub fn check_http_status(status: u32) -> Result<(), String> {
     Err(diagnose_http_error(status, &[], "", None, None))
 }
 
-/// 结合请求 URL、响应头及脱敏后的结构化错误码生成可读中文诊断（绝不回显原始响应体或密钥）。
-#[allow(dead_code)]
-pub fn check_http_response(url: Option<&url::Url>, response: &ai_http::Response) -> Result<(), String> {
-    check_http_response_for_auth(url, None, response)
-}
-
 /// 结合请求 URL、所用鉴权方式、响应头及脱敏后的结构化错误码生成可读中文诊断（绝不回显原始响应体或密钥）。
 pub fn check_http_response_for_auth(
     url: Option<&url::Url>,
@@ -469,6 +463,44 @@ pub fn fetch_models(
     parse_models_response(&response.body)
 }
 
+/// 归一化 OpenAI 兼容响应中的 `usage` 字段，统一输出 `input_tokens` / `output_tokens`。
+pub fn normalize_usage(value: &Value) -> Value {
+    if !value.is_object() {
+        return Value::Null;
+    }
+    serde_json::json!({
+        "input_tokens": value["prompt_tokens"].as_u64(),
+        "output_tokens": value["completion_tokens"].as_u64()
+    })
+}
+
+/// 解析非流式 OpenAI 兼容 Chat Completions JSON 响应，返回 `(正文, 模型名, 归一化 usage)`。
+pub fn parse_chat_reply(body: &[u8]) -> Result<(String, String, Value), String> {
+    let value: Value = serde_json::from_slice(body).map_err(|_| "API 返回了无法识别的回复格式。")?;
+    let choice = value["choices"].get(0).ok_or("API 回复缺少正文。")?;
+    if let Some(reason) = choice["finish_reason"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
+        let lower = reason.to_ascii_lowercase();
+        if !is_normal_finish_reason(&lower) {
+            return Err(match lower.as_str() {
+                "length" | "max_tokens" => "API 回复被截断，请缩短上下文后重试。",
+                "content_filter" | "safety" | "recitation" => "API 服务过滤了回复。",
+                _ => "API 回复未正常结束。",
+            }
+            .into());
+        }
+    }
+    let text = extract_text_content(&choice["message"]["content"])
+        .map_err(|_| "API 返回了无法识别的正文格式。")?;
+    if text.trim().is_empty() {
+        return Err("API 回复缺少正文。".into());
+    }
+    let model = value["model"]
+        .as_str()
+        .filter(|name| name.len() <= 256)
+        .unwrap_or("");
+    Ok((text, model.into(), normalize_usage(&value["usage"])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,5 +655,21 @@ mod tests {
         assert!(!is_normal_finish_reason("length"));
         assert_eq!(extract_text_content(&serde_json::json!([{"type":"text","text":"你好"},{"type":"text","text":"世界"}])).unwrap(), "你好世界");
         assert!(extract_text_content(&serde_json::json!(123)).is_err());
+    }
+
+    #[test]
+    fn non_streaming_chat_uses_answer_text_and_normalizes_usage() {
+        let (text, model, usage) = parse_chat_reply(
+            br#"{"model":"mock","choices":[{"finish_reason":"stop","message":{"content":"Answer","reasoning_content":"hidden"}}],"usage":{"prompt_tokens":4,"completion_tokens":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(text, "Answer");
+        assert_eq!(model, "mock");
+        assert_eq!(usage["input_tokens"], 4);
+        assert_eq!(usage["output_tokens"], 2);
+        assert!(
+            parse_chat_reply(br#"{"choices":[{"finish_reason":"tool_calls","message":{"content":"ignored"}}]}"#)
+                .is_err()
+        );
     }
 }
