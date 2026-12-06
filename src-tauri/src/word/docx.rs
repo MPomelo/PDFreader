@@ -90,10 +90,11 @@ pub fn preprocess_docx_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, usize), String>
     }
 
     let converted_count = converted_map.len();
-    let mut out_cursor = Cursor::new(Vec::with_capacity(bytes.len()));
+    let mut out_cursor = Cursor::new(Vec::with_capacity(bytes.len() * 2));
     {
         let mut writer = ZipWriter::new(&mut out_cursor);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        // 仅用于内存传输给前端 docx-preview，使用无压缩 Stored 免去二次 Deflate/Inflate CPU 开销
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
         for i in 0..archive.len() {
             let mut entry = archive
@@ -115,28 +116,25 @@ pub fn preprocess_docx_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, usize), String>
                 continue;
             }
 
-            let mut buf = Vec::new();
-            entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-
-            if name.eq_ignore_ascii_case("[Content_Types].xml") {
+            let lower = name.to_ascii_lowercase();
+            if lower == "[content_types].xml" || lower.ends_with(".rels") {
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
                 let mut xml = String::from_utf8_lossy(&buf).into_owned();
-                if !xml.to_ascii_lowercase().contains("extension=\"png\"") {
-                    if let Some(pos) = xml.rfind("</Types>") {
-                        xml.insert_str(
-                            pos,
-                            "<Default Extension=\"png\" ContentType=\"image/png\"/>",
-                        );
+                if lower == "[content_types].xml" {
+                    if !xml.to_ascii_lowercase().contains("extension=\"png\"") {
+                        if let Some(pos) = xml.rfind("</Types>") {
+                            xml.insert_str(
+                                pos,
+                                "<Default Extension=\"png\" ContentType=\"image/png\"/>",
+                            );
+                        }
                     }
-                }
-                writer.start_file(name, options).map_err(|e| e.to_string())?;
-                writer
-                    .write_all(xml.as_bytes())
-                    .map_err(|e| e.to_string())?;
-            } else if name.to_ascii_lowercase().ends_with(".rels") {
-                let mut xml = String::from_utf8_lossy(&buf).into_owned();
-                for (old_ref, new_ref) in &rel_replacements {
-                    if xml.contains(old_ref) {
-                        xml = xml.replace(old_ref, new_ref);
+                } else {
+                    for (old_ref, new_ref) in &rel_replacements {
+                        if xml.contains(old_ref) {
+                            xml = xml.replace(old_ref, new_ref);
+                        }
                     }
                 }
                 writer.start_file(name, options).map_err(|e| e.to_string())?;
@@ -144,8 +142,8 @@ pub fn preprocess_docx_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, usize), String>
                     .write_all(xml.as_bytes())
                     .map_err(|e| e.to_string())?;
             } else {
-                writer.start_file(name, options).map_err(|e| e.to_string())?;
-                writer.write_all(&buf).map_err(|e| e.to_string())?;
+                // 未修改的媒体/样式/字体条目直接 raw_copy_file 零解压零重压复制
+                writer.raw_copy_file(entry).map_err(|e| e.to_string())?;
             }
         }
         writer.finish().map_err(|e| e.to_string())?;

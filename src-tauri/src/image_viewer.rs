@@ -25,6 +25,8 @@ pub struct ImageMeta {
     pub height: u32,
     pub page_count: u32,
     pub needs_transcode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_token: Option<String>,
 }
 
 fn image_format_info(path: &Path) -> Option<(&'static str, &'static str, bool)> {
@@ -172,6 +174,7 @@ fn read_meta_from_path(path: &Path) -> Result<ImageMeta, String> {
             height: 0,
             page_count: 1,
             needs_transcode: false,
+            doc_token: None,
         });
     }
 
@@ -193,6 +196,7 @@ fn read_meta_from_path(path: &Path) -> Result<ImageMeta, String> {
         height,
         page_count,
         needs_transcode,
+        doc_token: None,
     })
 }
 
@@ -229,12 +233,35 @@ fn read_bytes_from_path(path: &Path, page: u32, max_edge: Option<u32>) -> Result
     Ok(bytes)
 }
 
+pub(crate) fn read_image_response(
+    path: &Path,
+    page: u32,
+    max_edge: Option<u32>,
+) -> Result<(&'static str, Vec<u8>), String> {
+    let (_, base_mime, needs_transcode) =
+        image_format_info(path).ok_or_else(|| "不支持的图片格式".to_string())?;
+    let bytes = read_bytes_from_path(path, page, max_edge)?;
+    let mime = if needs_transcode || max_edge.is_some_and(|v| v > 0) {
+        "image/png"
+    } else {
+        base_mime
+    };
+    Ok((mime, bytes))
+}
+
 #[tauri::command]
-pub async fn read_image_meta(path: String, state: State<'_, AllowedFiles>) -> Result<ImageMeta, String> {
+pub async fn read_image_meta(
+    path: String,
+    state: State<'_, AllowedFiles>,
+    docs: State<'_, crate::localdoc::LocalDocRegistry>,
+) -> Result<ImageMeta, String> {
     let canonical = authorized_image_path(&path, &state)?;
-    tauri::async_runtime::spawn_blocking(move || read_meta_from_path(&canonical))
+    let token = docs.register(DocumentKind::Image, canonical.clone());
+    let mut meta = tauri::async_runtime::spawn_blocking(move || read_meta_from_path(&canonical))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    meta.doc_token = Some(token);
+    Ok(meta)
 }
 
 #[tauri::command]

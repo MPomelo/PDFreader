@@ -314,23 +314,6 @@ export function openedWordTab(meta: WordDocumentMeta, id: string = crypto.random
   };
 }
 
-export function browserWordTab(file: File, id: string = crypto.randomUUID()): WordTab {
-  const format = wordFormatFromName(file.name);
-  if (format !== 'docx') {
-    throw Error(`浏览器预览模式暂仅支持 .docx，请在桌面端打开 .${format} 文档。`);
-  }
-  return {
-    kind: 'word',
-    id,
-    name: file.name,
-    path: '',
-    format,
-    fileSize: file.size,
-    mode: 'docx',
-    file,
-  };
-}
-
 export async function readNativeWordDocument(path: string): Promise<WordDocumentMeta> {
   return invoke<WordDocumentMeta>('read_word_document', { path });
 }

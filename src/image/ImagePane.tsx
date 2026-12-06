@@ -101,9 +101,10 @@ export function ImagePane({
 
   useEffect(() => {
     // 非激活的大型图片释放 Blob URL 以降低多标签内存峰值，切回时自动重新载入
+    const revoke = (target: string) => { if (target.startsWith('blob:')) URL.revokeObjectURL(target); };
     if (!active && isLargeImage(tab)) {
       setUrl(previous => {
-        if (previous) URL.revokeObjectURL(previous);
+        if (previous) revoke(previous);
         return '';
       });
       return;
@@ -115,12 +116,12 @@ export function ImagePane({
     void loadImageBlobUrl(tab, page)
       .then(nextUrl => {
         if (cancelled) {
-          URL.revokeObjectURL(nextUrl);
+          revoke(nextUrl);
           return;
         }
         createdUrl = nextUrl;
         setUrl(previous => {
-          if (previous) URL.revokeObjectURL(previous);
+          if (previous) revoke(previous);
           return nextUrl;
         });
       })
@@ -132,7 +133,7 @@ export function ImagePane({
       });
     return () => {
       cancelled = true;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
+      if (createdUrl) revoke(createdUrl);
     };
   }, [tab.id, tab.path, tab.file, tab.needsTranscode, page, active]);
 

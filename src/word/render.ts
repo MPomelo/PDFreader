@@ -52,7 +52,8 @@ export async function renderWordContent(
       if (href && !anchor.title) anchor.title = href;
     });
     return {
-      plainText: (container.innerText ?? '').trim(),
+      // 延迟到 AI `@` 引用时再由 WordPane 按需读取 innerText，避免打开大文档时同步触发全量回流
+      plainText: '',
       headings: extractWordHeadings(container),
     };
   }

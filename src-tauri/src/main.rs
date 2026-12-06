@@ -27,6 +27,7 @@ mod chat_history;
 mod chatgpt;
 mod chatgpt_oauth;
 mod local;
+mod localdoc;
 mod launch;
 mod poppler;
 mod text;
@@ -62,9 +63,13 @@ impl AllowedFiles {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PdfMeta {
     name: String,
     path: String,
+    size: u64,
+    fingerprint: String,
+    doc_token: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,12 +261,47 @@ async fn choose_documents(state: tauri::State<'_, AllowedFiles>) -> Result<Vec<S
     candidates.into_iter().map(|path| allow(path, &state)).collect()
 }
 
+fn stream_validate_and_hash_pdf(path: &Path) -> Result<(u64, String), String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut head = [0u8; 5];
+    if file.read_exact(&mut head).is_err() || &head != b"%PDF-" {
+        return Err("文件不是有效的 PDF".into());
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(head);
+    let mut total = head.len() as u64;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total += n as u64;
+    }
+    Ok((total, format!("{:x}", hasher.finalize())))
+}
+
 #[tauri::command]
-fn resolve_pdf_meta(path: String, state: tauri::State<AllowedFiles>) -> Result<PdfMeta, String> {
-    let path = authorized_pdf_path(&path, &state)?;
+async fn resolve_pdf_meta(
+    path: String,
+    state: tauri::State<'_, AllowedFiles>,
+    docs: tauri::State<'_, localdoc::LocalDocRegistry>,
+) -> Result<PdfMeta, String> {
+    let canonical = authorized_pdf_path(&path, &state)?;
+    let doc_token = docs.register(explorer::DocumentKind::Pdf, canonical.clone());
+    let name = canonical.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let path_str = canonical.to_string_lossy().into_owned();
+    let (size, fingerprint) = tauri::async_runtime::spawn_blocking(move || stream_validate_and_hash_pdf(&canonical))
+        .await
+        .map_err(|e| e.to_string())??;
     Ok(PdfMeta {
-        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        path: path.to_string_lossy().into_owned(),
+        name,
+        path: path_str,
+        size,
+        fingerprint,
+        doc_token,
     })
 }
 
@@ -296,7 +336,9 @@ async fn native_page_layout(
 fn main() {
     use tauri::{Emitter, Manager};
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("localdoc", localdoc::handle_protocol)
         .manage(AllowedFiles::default())
+        .manage(localdoc::LocalDocRegistry::default())
         .manage(explorer::WorkspaceExplorer::default())
         .manage(PdfLayoutCache::default())
         .manage(launch::IncomingPdfs::default())

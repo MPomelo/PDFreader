@@ -108,12 +108,17 @@ export class ReaderAdapter {
       catch (e) { clearTimeout(timer); this.pending.delete(requestId); reject(e); }
     });
   }
-  async open(bytes: Uint8Array, filename: string): Promise<ReaderState> {
+  async open(source: Uint8Array | { url: string }, filename: string): Promise<ReaderState> {
     this.rejectPending('文档已切换');
     this.documentId = crypto.randomUUID();
     this.cachedOutline = [];
     const id = this.documentId;
-    try { return await this.request('open', { bytes, filename, nativeLayout: !!this.nativeLayout }, [bytes.buffer as ArrayBuffer]); }
+    try {
+      if (source instanceof Uint8Array) {
+        return await this.request('open', { bytes: source, filename, nativeLayout: !!this.nativeLayout }, [source.buffer as ArrayBuffer]);
+      }
+      return await this.request('open', { url: source.url, filename, nativeLayout: !!this.nativeLayout });
+    }
     catch (error) { if (id === this.documentId) this.documentId = ''; throw error; }
   }
   locateSource(page: number, position?: { x: number; y: number }) { return this.request<void>('locate-source', { page, position }); }

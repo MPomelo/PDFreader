@@ -1,9 +1,11 @@
 use calamine::{open_workbook_auto_from_rs, Data, Reader};
+use quick_xml::{events::Event, Reader as XmlReader};
 use std::{
-    collections::BTreeMap,
-    io::Cursor,
+    collections::{BTreeMap, HashMap},
+    io::{Cursor, Read},
     path::Path,
 };
+use zip::ZipArchive;
 
 use super::{
     basename, display, estimate_col_widths, read_bytes_limited, revision, trim_trailing_empty,
@@ -86,31 +88,150 @@ fn parse_a1_range(range_str: &str) -> Option<SheetMerge> {
 }
 
 
+fn xml_attr(e: &quick_xml::events::BytesStart<'_>, target: &str) -> Option<String> {
+    for attr in e.attributes().flatten() {
+        let key = attr.key.as_ref();
+        let local = key.rsplit(':').next().unwrap_or(key);
+        if key == target || local == target {
+            if let Ok(val) = attr.normalized_value(Default::default()) {
+                return Some(val.into_owned());
+            }
+        }
+    }
+    None
+}
+
+fn read_zip_text(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
+    let mut entry = archive.by_name(name).ok()?;
+    let mut text = String::new();
+    entry.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+fn collect_sheet_meta_elem(
+    e: &quick_xml::events::BytesStart<'_>,
+    merges: &mut Vec<SheetMerge>,
+    widths: &mut BTreeMap<usize, u32>,
+) {
+    match e.local_name().as_ref() {
+        "col" => {
+            if let (Some(min_s), Some(max_s), Some(w_s)) = (
+                xml_attr(e, "min"),
+                xml_attr(e, "max"),
+                xml_attr(e, "width"),
+            ) {
+                if let (Ok(min_c), Ok(max_c), Ok(w_chars)) = (
+                    min_s.parse::<usize>(),
+                    max_s.parse::<usize>(),
+                    w_s.parse::<f64>(),
+                ) {
+                    if w_chars > 0.0 && min_c >= 1 {
+                        let px = (w_chars * 8.0 + 16.0).round().clamp(48.0, 480.0) as u32;
+                        for col_1 in min_c..=max_c.min(MAX_SHEET_COLS) {
+                            widths.insert(col_1 - 1, px);
+                        }
+                    }
+                }
+            }
+        }
+        "mergeCell" => {
+            if let Some(ref_str) = xml_attr(e, "ref") {
+                if let Some(m) = parse_a1_range(&ref_str) {
+                    if m.end_row < MAX_SHEET_ROWS && m.end_col < MAX_SHEET_COLS {
+                        merges.push(m);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 轻量流式解析 `.xlsx`/`.xlsm` 内的合并单元格与显式列宽（跳过 `<sheetData>`，避免用 `umya_spreadsheet` 二次解析全表）。
 fn read_xlsx_extra_metadata(
     bytes: &[u8],
 ) -> BTreeMap<String, (Vec<SheetMerge>, BTreeMap<usize, u32>)> {
     let mut result = BTreeMap::new();
-    let Ok(book) = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes), true) else {
+    let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
         return result;
     };
-    for sheet in book.sheet_collection() {
-        let name = sheet.name().to_string();
-        let merges: Vec<SheetMerge> = sheet
-            .merge_cells()
-            .iter()
-            .filter_map(|range| parse_a1_range(&range.range()))
-            .filter(|m| m.end_row < MAX_SHEET_ROWS && m.end_col < MAX_SHEET_COLS)
-            .collect();
-        let mut widths = BTreeMap::new();
-        for dim in sheet.column_dimensions() {
-            let w_chars = dim.width();
-            if w_chars > 0.0 {
-                let px = (w_chars * 8.0 + 16.0).round().clamp(48.0, 480.0) as u32;
-                let col_idx = dim.col_num().saturating_sub(1) as usize;
-                if col_idx < MAX_SHEET_COLS {
-                    widths.insert(col_idx, px);
+
+    // 1. 解析 xl/workbook.xml：sheet name -> r:id
+    let mut sheet_rids: Vec<(String, String)> = Vec::new();
+    if let Some(wb_xml) = read_zip_text(&mut archive, "xl/workbook.xml") {
+        let mut reader = XmlReader::from_str(&wb_xml);
+        let mut buf = Vec::new();
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.local_name().as_ref() == "sheet" => {
+                    if let (Some(name), Some(rid)) = (xml_attr(&e, "name"), xml_attr(&e, "id")) {
+                        sheet_rids.push((name, rid));
+                    }
                 }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
             }
+            buf.clear();
+        }
+    }
+    if sheet_rids.is_empty() {
+        return result;
+    }
+
+    // 2. 解析 xl/_rels/workbook.xml.rels：r:id -> worksheet 路径
+    let mut rid_to_target: HashMap<String, String> = HashMap::new();
+    if let Some(rels_xml) = read_zip_text(&mut archive, "xl/_rels/workbook.xml.rels") {
+        let mut reader = XmlReader::from_str(&rels_xml);
+        let mut buf = Vec::new();
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.local_name().as_ref() == "Relationship" => {
+                    if let (Some(id), Some(target)) = (xml_attr(&e, "Id"), xml_attr(&e, "Target")) {
+                        let clean = target.trim_start_matches('/');
+                        let full = if clean.starts_with("xl/") {
+                            clean.to_string()
+                        } else {
+                            format!("xl/{}", clean.trim_start_matches("../"))
+                        };
+                        rid_to_target.insert(id, full);
+                    }
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+            buf.clear();
+        }
+    }
+
+    // 3. 逐表只提取 <col> 与 <mergeCell>，遇到 <sheetData> 整段跳过
+    for (name, rid) in sheet_rids {
+        let Some(sheet_path) = rid_to_target.get(&rid) else { continue };
+        let Some(xml) = read_zip_text(&mut archive, sheet_path) else { continue };
+        let mut merges = Vec::new();
+        let mut widths = BTreeMap::new();
+        let mut reader = XmlReader::from_str(&xml);
+        let mut buf = Vec::new();
+        let mut skipping_sheet_data = false;
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => {
+                    if e.local_name().as_ref() == "sheetData" {
+                        skipping_sheet_data = true;
+                    } else if !skipping_sheet_data {
+                        collect_sheet_meta_elem(&e, &mut merges, &mut widths);
+                    }
+                }
+                Ok(Event::End(e)) if e.local_name().as_ref() == "sheetData" => {
+                    skipping_sheet_data = false;
+                }
+                Ok(Event::Empty(e)) if !skipping_sheet_data => {
+                    collect_sheet_meta_elem(&e, &mut merges, &mut widths);
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+            buf.clear();
         }
         result.insert(name, (merges, widths));
     }

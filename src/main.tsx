@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { isTauri } from '@tauri-apps/api/core';
-import { Dismiss16Regular, Dismiss20Regular, DocumentAdd20Regular, FolderOpen20Regular, ScanText20Regular } from '@fluentui/react-icons';
+import { Dismiss16Regular, DocumentAdd20Regular, FolderOpen20Regular, ScanText20Regular } from '@fluentui/react-icons';
 import { ReaderAdapter, type ReaderEvent, type ReaderState, type ReaderAction, type AnnotationWorkspace, type AnnotationDraft, type AnnotationAction } from './reader/ReaderAdapter';
 import { DocumentPane } from './reader/DocumentPane';
 import { useDocumentLifecycle } from './reader/useDocumentLifecycle';
@@ -50,6 +50,7 @@ import { isImageTab, isPdfTab, isReadonlyTextPreviewTab, isSheetTab, isTextTab, 
 import { useAppearanceAndLayout } from './workspace/useAppearanceAndLayout';
 import { useMarkdownImages } from './workspace/useMarkdownImages';
 import { WorkspaceModals, type OcrModalState } from './workspace/WorkspaceModals';
+import { FeedbackBanners, feedbackStore } from './workspace/feedback-store';
 import type { Material, StopChat } from './chat/ChatPane';
 import { chatHistory } from './chat/history';
 import { sourceFor } from './chat/source-location';
@@ -79,8 +80,8 @@ function App() {
   const automaticSignature = useRef('');
   const input = useRef<HTMLInputElement>(null);
   const exclusive = useRef(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const setError = feedbackStore.setError;
+  const setNotice = feedbackStore.setNotice;
   const folderScrollTop = useRef(0);
   const [collapsedTools, setCollapsedTools] = useState<Partial<Record<Column, boolean>>>({});
   const [navigationId, setNavigationId] = useState('');
@@ -747,7 +748,6 @@ function App() {
     setAnnotationTab(activeId);
     void panes.current.get(activeId)?.showComments(false).catch(error => setError(String(error)));
   }, [shownLeft, annotationTab, activeId, reader?.documentId, annotations[annotationTab]?.draft?.id]);
-  useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     if (!automatic) { automaticSignature.current = ''; return; }
     if (!layoutReady || !reader?.selection || settingsOpen || operation) return;
@@ -931,8 +931,7 @@ function App() {
       const files = [...(event.target.files ?? [])]; event.target.value = '';
       handleImageInputFiles(files);
     }} />}
-    {error && <div className="error" role="alert">{error}<button aria-label="关闭错误提示" onClick={() => setError('')}><Dismiss20Regular /></button></div>}
-    {notice && <div className="notice" role="status">{notice}<button aria-label="关闭通知" onClick={() => setNotice('')}><Dismiss20Regular /></button></div>}
+    <FeedbackBanners />
     {!!recoverableDrafts.length && !dismissedDraftBanner && <div className="local-problem" role="status">
       <span>发现 {recoverableDrafts.length} 份未保存的文本草稿</span>
       <button type="button" disabled={!layoutReady || !!operation} onClick={() => setRecoveryOpen(true)}>查看恢复草稿</button>

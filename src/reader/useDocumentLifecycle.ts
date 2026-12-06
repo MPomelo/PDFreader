@@ -11,8 +11,8 @@ import type { UnsavedPrompt } from '../ui/ConfirmDialogs';
 import type { TextEditor } from '../text/TextPane';
 import { cursorStore } from '../text/cursor-store';
 import {
-  chooseTextDestination, documentKind, normalizeTextContent, openedTextTab, openBrowserText, openNativeText,
-  readonlyPreviewTab, saveBrowserText, textDirty,
+  chooseTextDestination, documentKind, normalizeTextContent, openedTextTab, openNativeText,
+  readonlyPreviewTab, textDirty,
   type OpenedText, type ReadonlyPreviewMeta, type TextEncoding, type TextKind, type TextMode, type TextTab,
 } from '../text/document';
 import { parseExplorerError, type WorkspaceTextPreview } from '../explorer/ipc';
@@ -30,7 +30,7 @@ import {
   type ImageTab, type SheetTab, type WordTab,
 } from '../workspace/document-kind';
 import type { SheetFileData } from '../sheet/sheet';
-import { browserImageTab, openedImageTab, readNativeImageMeta } from '../image/image';
+import { openedImageTab, readNativeImageMeta } from '../image/image';
 import type { DocumentTab } from '../workspace/useWorkspaceStore';
 
 export type LocalSnapshot = typeof repository.snapshot;
@@ -195,6 +195,45 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       const tab = opts.current.tabsRef.current.find(item => item.id === id);
       if (tab) void persist(tab).catch(() => {});
     }, 500));
+  }
+
+  async function openNativePdfUrl(
+    docToken: string,
+    fingerprint: string,
+    name: string,
+    path: string,
+    expected = '',
+    page?: number,
+    column = opts.current.workspaceRef.current.focus,
+    restoredId?: string,
+  ): Promise<string> {
+    if (expected && fingerprint !== expected) throw Error('所选文件内容不匹配，未替换旧记录。');
+    const existing = opts.current.tabsRef.current.find((tab): tab is PdfTab =>
+      tab.kind === 'pdf' && tab.path.toLowerCase() === path.toLowerCase(),
+    );
+    if (existing) {
+      if (expected && existing.fingerprint !== expected) throw Error('此路径已打开另一个版本，请关闭旧标签后重试。');
+      opts.current.updateTabs(items => items.map(tab => tab.id === existing.id ? { ...tab, path } : tab));
+      opts.current.activate(existing.id, true);
+      if (page && existing.state) await opts.current.panes.current.get(existing.id)?.restore(page, existing.state.zoom);
+      return existing.id;
+    }
+    const saved = opts.current.prefsRef.current.restoreProgress
+      ? repository.snapshot.book.recents.find(item => item.fingerprint === fingerprint)
+      : null;
+    const id = restoredId ?? crypto.randomUUID();
+    opts.current.addDocument({
+      kind: 'pdf',
+      id,
+      name,
+      path,
+      fingerprint,
+      docUrl: `http://localdoc.localhost/pdf/${encodeURIComponent(docToken)}`,
+      initialPage: page || saved?.page || 1,
+      initialZoom: saved?.zoom || opts.current.prefsRef.current.defaultZoom,
+      state: null,
+    }, column, !!restoredId);
+    return id;
   }
 
   async function openData(
@@ -478,7 +517,10 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       if (expected) throw Error('请选择匹配的 PDF 文件');
       return openWord(path, column, restoredId);
     }
-    const meta = await invoke<{ name: string; path: string }>('resolve_pdf_meta', { path });
+    const meta = await invoke<{ name: string; path: string; fingerprint?: string; docToken?: string }>('resolve_pdf_meta', { path });
+    if (meta.docToken && meta.fingerprint) {
+      return openNativePdfUrl(meta.docToken, meta.fingerprint, meta.name, meta.path, expected, page, column, restoredId);
+    }
     const buffer = await invoke<ArrayBuffer>('read_pdf_bytes', { path: meta.path });
     return openData(new Uint8Array(buffer), meta.name, meta.path, expected, page, column, restoredId);
   }
@@ -516,17 +558,7 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
         try {
           const kind = documentKind(file.name);
           if (kind === 'pdf') await openData(new Uint8Array(await file.arrayBuffer()), file.name, '', '', undefined, column);
-          else if (isTextKind(kind)) await openText(kind, encoding => openBrowserText(file, encoding), column);
-          else if (kind === 'image') opts.current.addDocument(browserImageTab(file), column);
-          else if (kind === 'sheet') {
-            const { openBrowserSheet } = await import('../sheet/sheet');
-            await openSheet(encoding => openBrowserSheet(file, encoding), column);
-          }
-          else if (kind === 'word') {
-            const { browserWordTab } = await import('../word/word');
-            opts.current.addDocument(browserWordTab(file), column);
-          }
-          else throw Error(`不支持此文档格式：${file.name}`);
+          else throw Error('请在 Windows 桌面端打开此文档格式。');
         } catch (error) {
           opts.current.onError(String(error));
         }
@@ -638,73 +670,62 @@ export function useDocumentLifecycle(options: DocumentLifecycleOptions) {
       const effectiveSaveAs = saveAs || tab.editableMode === 'saveAsOnly' || !tab.path;
       if (!effectiveSaveAs && !tab.dirty) return true;
       setOperation('saving');
-      if (isTauri()) {
-        const { chooseNativeSheetDestination, saveNativeSheet } = await import('../sheet/sheet');
-        const destination = effectiveSaveAs
-          ? await chooseNativeSheetDestination(tab.name, tab.format)
-          : {
-            path: tab.path,
-            format: (tab.format === 'csv' || tab.format === 'tsv' ? tab.format : 'xlsx') as 'xlsx' | 'csv' | 'tsv',
-            revision: tab.revision,
-          };
-        if (!destination) return false;
-        if (opts.current.tabsRef.current.some(item => item.id !== id && item.path && item.path.toLowerCase() === destination.path.toLowerCase())) {
-          throw Error('目标文件已在另一个标签中打开，请选择其他文件。');
-        }
-        if (destination.path.toLowerCase() === tab.path.toLowerCase()) {
-          destination.revision = tab.revision;
-        }
-        const saved = await saveNativeSheet(tab, destination);
-        opts.current.patchSheet(id, {
-          path: saved.path,
-          name: saved.name,
-          format: saved.format,
-          editableMode: saved.editableMode,
-          readonly: saved.editableMode === 'saveAsOnly',
-          encoding: saved.encoding,
-          bom: saved.bom,
-          revision: saved.revision,
-          patches: [],
-          dirty: false,
-          savedVersion: tab.version,
-        });
-        opts.current.onNotice('已保存 ' + saved.name);
-      } else {
-        const { saveBrowserSheet } = await import('../sheet/sheet');
-        const saved = await saveBrowserSheet(tab, saveAs);
-        if (!saved) return false;
-        opts.current.patchSheet(id, saved);
-        opts.current.onNotice('已保存 ' + (saved.name ?? tab.name));
+      if (!isTauri()) {
+        throw Error('请在 Windows 桌面端保存表格文件。');
       }
+      const { chooseNativeSheetDestination, saveNativeSheet } = await import('../sheet/sheet');
+      const destination = effectiveSaveAs
+        ? await chooseNativeSheetDestination(tab.name, tab.format)
+        : {
+          path: tab.path,
+          format: (tab.format === 'csv' || tab.format === 'tsv' ? tab.format : 'xlsx') as 'xlsx' | 'csv' | 'tsv',
+          revision: tab.revision,
+        };
+      if (!destination) return false;
+      if (opts.current.tabsRef.current.some(item => item.id !== id && item.path && item.path.toLowerCase() === destination.path.toLowerCase())) {
+        throw Error('目标文件已在另一个标签中打开，请选择其他文件。');
+      }
+      if (destination.path.toLowerCase() === tab.path.toLowerCase()) {
+        destination.revision = tab.revision;
+      }
+      const saved = await saveNativeSheet(tab, destination);
+      opts.current.patchSheet(id, {
+        path: saved.path,
+        name: saved.name,
+        format: saved.format,
+        editableMode: saved.editableMode,
+        readonly: saved.editableMode === 'saveAsOnly',
+        encoding: saved.encoding,
+        bom: saved.bom,
+        revision: saved.revision,
+        patches: [],
+        dirty: false,
+        savedVersion: tab.version,
+      });
+      opts.current.onNotice('已保存 ' + saved.name);
       return true;
     }
     if (!isTextTab(tab) || tab.readonlyPreview) return false;
     opts.current.editors.current.get(id)?.flush();
     const latestTab = opts.current.tabsRef.current.find(item => item.id === id);
     if (!latestTab || !isTextTab(latestTab)) return false;
-    if (!saveAs && (latestTab.path || latestTab.handle) && !textDirty(latestTab)) return true;
+    if (!saveAs && latestTab.path && !textDirty(latestTab)) return true;
+    if (!isTauri()) throw Error('请在 Windows 桌面端保存文本文档。');
     setOperation('saving');
-    if (isTauri()) {
-      const destination = saveAs || !latestTab.path ? await chooseTextDestination(latestTab) : { path: latestTab.path, revision: latestTab.revision };
-      if (!destination) return false;
-      if (latestTab.recoveryCopy?.path.toLowerCase() === destination.path.toLowerCase()) {
-        throw Error('原文件已变更、无法读取或在其他标签中编辑。请为恢复副本选择其他路径。');
-      }
-      if (opts.current.tabsRef.current.some(item => item.id !== id && item.path && item.path.toLowerCase() === destination.path.toLowerCase())) {
-        throw Error('目标文件已在另一个标签中打开，请选择其他文件。');
-      }
-      if (destination.path.toLowerCase() === latestTab.path.toLowerCase()) destination.revision = latestTab.revision;
-      const saved = await saveNativeText(latestTab, destination);
-      opts.current.editors.current.get(id)?.apply(saved.changes);
-      opts.current.patchText(id, { ...saved.tab, recoveryCopy: undefined });
-      opts.current.onNotice('已保存 ' + saved.tab.name);
-      await forgetTabDraft(latestTab).catch(error => opts.current.onError(`文档已保存，但清理恢复草稿失败：${String(error)}`));
-    } else {
-      const saved = await saveBrowserText(latestTab, saveAs);
-      if (!saved) return false;
-      opts.current.patchText(id, saved);
-      opts.current.onNotice('已保存 ' + saved.name);
+    const destination = saveAs || !latestTab.path ? await chooseTextDestination(latestTab) : { path: latestTab.path, revision: latestTab.revision };
+    if (!destination) return false;
+    if (latestTab.recoveryCopy?.path.toLowerCase() === destination.path.toLowerCase()) {
+      throw Error('原文件已变更、无法读取或在其他标签中编辑。请为恢复副本选择其他路径。');
     }
+    if (opts.current.tabsRef.current.some(item => item.id !== id && item.path && item.path.toLowerCase() === destination.path.toLowerCase())) {
+      throw Error('目标文件已在另一个标签中打开，请选择其他文件。');
+    }
+    if (destination.path.toLowerCase() === latestTab.path.toLowerCase()) destination.revision = latestTab.revision;
+    const saved = await saveNativeText(latestTab, destination);
+    opts.current.editors.current.get(id)?.apply(saved.changes);
+    opts.current.patchText(id, { ...saved.tab, recoveryCopy: undefined });
+    opts.current.onNotice('已保存 ' + saved.tab.name);
+    await forgetTabDraft(latestTab).catch(error => opts.current.onError(`文档已保存，但清理恢复草稿失败：${String(error)}`));
     return true;
   }
 

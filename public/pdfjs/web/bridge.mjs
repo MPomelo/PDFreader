@@ -491,7 +491,17 @@ window.addEventListener('message', event => {
         // The shell has already resolved Save / Discard / Cancel. Suppress the
         // upstream close() auto-download, which cannot acknowledge a disk write.
         delete app._annotationStorageModified;
-        await app.open({ data: message.bytes, filename: message.filename });
+        if (typeof message.url === 'string' && message.url) {
+          await app.open({
+            url: message.url,
+            filename: message.filename,
+            rangeChunkSize: 262144,
+            disableAutoFetch: true,
+            disableStream: false,
+          });
+        } else {
+          await app.open({ data: message.bytes, filename: message.filename });
+        }
         if (message.documentId !== documentId) return;
         activeDocument = app.pdfDocument;
         precise.setDocument(activeDocument);

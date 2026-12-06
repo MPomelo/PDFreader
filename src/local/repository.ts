@@ -163,7 +163,10 @@ export class LocalRepository {
 }
 export async function digest(text: string | Uint8Array) {
   const bytes = typeof text === 'string' ? new TextEncoder().encode(text) : text;
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)))).map(b => b.toString(16).padStart(2,'0')).join('');
+  const view = bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes as Uint8Array<ArrayBuffer>
+    : bytes.slice();
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', view))).map(b => b.toString(16).padStart(2,'0')).join('');
 }
 export async function cacheKey(document: string, source: string, rectangles: unknown[], config: ApiConfig, profile: Profile, anchor = '') {
   const location = anchor || rectangles.map(rect => rect && typeof rect === 'object' ? Object.fromEntries(Object.entries(rect).map(([key,value]) => [key, typeof value === 'number' ? Math.round(value * 100000) / 100000 : value])) : rect);

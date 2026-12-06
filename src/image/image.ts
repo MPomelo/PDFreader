@@ -11,6 +11,7 @@ export interface ImageMeta {
   height: number;
   pageCount: number;
   needsTranscode: boolean;
+  docToken?: string;
 }
 
 export interface ImageTab {
@@ -25,33 +26,12 @@ export interface ImageTab {
   height: number;
   pageCount: number;
   needsTranscode: boolean;
+  docToken?: string;
   file?: File;
   error?: string;
 }
 
 const MAX_OCR_PIXELS = 12_000_000;
-
-export function inferBrowserImageInfo(name: string, fileType: string): { format: string; mime: string } {
-  const ext = name.match(/\.([^.\\/]+)$/)?.[1]?.toLowerCase() ?? '';
-  const map: Record<string, [string, string]> = {
-    png: ['PNG', 'image/png'],
-    jpg: ['JPEG', 'image/jpeg'],
-    jpeg: ['JPEG', 'image/jpeg'],
-    webp: ['WebP', 'image/webp'],
-    gif: ['GIF', 'image/gif'],
-    bmp: ['BMP', 'image/bmp'],
-    ico: ['ICO', 'image/x-icon'],
-    svg: ['SVG', 'image/svg+xml'],
-    avif: ['AVIF', 'image/avif'],
-    tif: ['TIFF', 'image/tiff'],
-    tiff: ['TIFF', 'image/tiff'],
-    heic: ['HEIC', 'image/heic'],
-    heif: ['HEIC', 'image/heif'],
-  };
-  const found = map[ext];
-  if (found) return { format: found[0], mime: found[1] };
-  return { format: ext ? ext.toUpperCase() : 'IMAGE', mime: fileType || 'application/octet-stream' };
-}
 
 export function openedImageTab(meta: ImageMeta, id: string = crypto.randomUUID()): ImageTab {
   return {
@@ -66,24 +46,7 @@ export function openedImageTab(meta: ImageMeta, id: string = crypto.randomUUID()
     height: meta.height,
     pageCount: Math.max(1, meta.pageCount || 1),
     needsTranscode: meta.needsTranscode,
-  };
-}
-
-export function browserImageTab(file: File, id: string = crypto.randomUUID()): ImageTab {
-  const { format, mime } = inferBrowserImageInfo(file.name, file.type);
-  return {
-    kind: 'image',
-    id,
-    name: file.name,
-    path: '',
-    format,
-    mime,
-    fileSize: file.size,
-    width: 0,
-    height: 0,
-    pageCount: 1,
-    needsTranscode: false,
-    file,
+    docToken: meta.docToken,
   };
 }
 
@@ -97,6 +60,11 @@ export async function loadImageBlobUrl(tab: ImageTab, page = 0, maxEdge?: number
   }
   if (!isTauri() || !tab.path) {
     throw Error('图片数据不可用，请重新打开。');
+  }
+  if (tab.docToken) {
+    const params = new URLSearchParams({ page: String(page) });
+    if (maxEdge && maxEdge > 0) params.set('maxEdge', String(maxEdge));
+    return `http://localdoc.localhost/image/${encodeURIComponent(tab.docToken)}?${params.toString()}`;
   }
   const buffer = await invoke<ArrayBuffer>('read_image_bytes', {
     path: tab.path,

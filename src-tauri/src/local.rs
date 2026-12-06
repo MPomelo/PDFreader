@@ -64,23 +64,33 @@ pub(crate) fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?; Ok(dir)
 }
 #[tauri::command]
-pub fn local_read(app: tauri::AppHandle, state: tauri::State<LocalState>, kind: String, document: String) -> Result<Record, String> {
-    let _guard = state.0.lock().map_err(|e| e.to_string())?;
-    let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?; read(&path)
+pub async fn local_read(app: tauri::AppHandle, state: tauri::State<'_, LocalState>, kind: String, document: String) -> Result<Record, String> {
+    let lock_mutex = Arc::clone(&state.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_mutex.lock().map_err(|e| e.to_string())?;
+        let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?; read(&path)
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub fn local_write(app: tauri::AppHandle, state: tauri::State<LocalState>, files: tauri::State<crate::AllowedFiles>, kind: String, document: String, revision: u64, data: Value) -> Result<Record, String> {
-    let _guard = state.0.lock().map_err(|e| e.to_string())?;
-    let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?;
-    let record = write(&path, revision, data, |previous, next| {
-        if kind == "chat" {
-            let allowed = files.0.lock().map_err(|_| "文件列表暂不可用")?;
-            verify_chat_sources(previous, next, &allowed)?;
-        }
-        Ok(())
-    })?;
-    if kind == "cache" { prune_caches(path.parent().unwrap(), &path)?; }
-    Ok(record)
+pub async fn local_write(app: tauri::AppHandle, state: tauri::State<'_, LocalState>, files: tauri::State<'_, crate::AllowedFiles>, kind: String, document: String, revision: u64, data: Value) -> Result<Record, String> {
+    let lock_mutex = Arc::clone(&state.0);
+    let allowed_snapshot = if kind == "chat" {
+        Some(files.0.lock().map_err(|_| "文件列表暂不可用")?.clone())
+    } else {
+        None
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_mutex.lock().map_err(|e| e.to_string())?;
+        let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?;
+        let record = write(&path, revision, data, |previous, next| {
+            if let Some(ref allowed) = allowed_snapshot {
+                verify_chat_sources(previous, next, allowed)?;
+            }
+            Ok(())
+        })?;
+        if kind == "cache" { prune_caches(path.parent().unwrap(), &path)?; }
+        Ok(record)
+    }).await.map_err(|e| e.to_string())?
 }
 fn prune_caches(dir: &Path, keep: &Path) -> Result<(), String> {
     let mut entries: Vec<_> = fs::read_dir(dir).map_err(|e| e.to_string())?.filter_map(Result::ok).filter_map(|entry| {
@@ -100,15 +110,18 @@ fn prune_caches(dir: &Path, keep: &Path) -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
-pub fn local_recover(app: tauri::AppHandle, state: tauri::State<LocalState>, kind: String, document: String) -> Result<String, String> {
-    let _guard = state.0.lock().map_err(|e| e.to_string())?;
-    let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?;
-    if !path.exists() { return Ok("原文件不存在，可重新载入".into()); }
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
-    let backup = path.with_extension(format!("{stamp}.backup"));
-    fs::copy(&path, &backup).map_err(|e| e.to_string())?;
-    fs::remove_file(&path).map_err(|e| e.to_string())?;
-    Ok(format!("原数据已备份：{}", backup.display()))
+pub async fn local_recover(app: tauri::AppHandle, state: tauri::State<'_, LocalState>, kind: String, document: String) -> Result<String, String> {
+    let lock_mutex = Arc::clone(&state.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_mutex.lock().map_err(|e| e.to_string())?;
+        let path = directory(&app)?.join(filename(&kind, &document)?); let _lock = lock(&path)?;
+        if !path.exists() { return Ok("原文件不存在，可重新载入".into()); }
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+        let backup = path.with_extension(format!("{stamp}.backup"));
+        fs::copy(&path, &backup).map_err(|e| e.to_string())?;
+        fs::remove_file(&path).map_err(|e| e.to_string())?;
+        Ok(format!("原数据已备份：{}", backup.display()))
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub fn reopen_pdf(app: tauri::AppHandle, local: tauri::State<LocalState>, files: tauri::State<crate::AllowedFiles>, path: String) -> Result<String, String> {

@@ -413,12 +413,12 @@ export async function preprocessDocxOmml(buffer: ArrayBuffer): Promise<{
   if (!changed) {
     return { buffer, formulas };
   }
-  const patched = await zip.generateAsync({ type: 'arraybuffer' });
+  const patched = await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' });
   return { buffer: patched, formulas };
 }
 
-function buildSafeMathmlDom(mathml: string): Node | null {
-  const doc = new DOMParser().parseFromString(mathml, 'application/xml');
+function buildSafeMathmlDom(mathml: string, parser: DOMParser): Node | null {
+  const doc = parser.parseFromString(mathml, 'application/xml');
   const root = doc.documentElement;
   if (!root || doc.querySelector('parsererror') || localName(root) !== 'math') {
     return null;
@@ -468,6 +468,7 @@ export function hydrateOmmlPlaceholders(
   }
 
   let hydrated = 0;
+  const parser = new DOMParser();
   for (const textNode of targetNodes) {
     const raw = textNode.nodeValue ?? '';
     TOKEN_RE.lastIndex = 0;
@@ -485,7 +486,7 @@ export function hydrateOmmlPlaceholders(
         wrapper.className = entry.display === 'block' ? 'word-math-block' : 'word-math-inline';
         wrapper.dataset.ommlFormula = 'true';
         if (entry.plainText) wrapper.title = entry.plainText;
-        const mathDom = buildSafeMathmlDom(entry.mathml);
+        const mathDom = buildSafeMathmlDom(entry.mathml, parser);
         if (mathDom) {
           wrapper.appendChild(mathDom);
           hydrated++;

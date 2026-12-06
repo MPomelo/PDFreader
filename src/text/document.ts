@@ -1,5 +1,4 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { digest } from '../local/repository';
 export { acceptDocuments, documentKind, type DocumentKind } from '../workspace/document-kind';
 
 export type TextKind = 'markdown' | 'txt';
@@ -111,24 +110,6 @@ export function openNativeText(path: string, encoding?: TextEncoding) {
   return invoke<OpenedText>('read_text', { path, encoding });
 }
 
-export async function openBrowserText(file: File, chosen?: TextEncoding): Promise<OpenedText> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const signature = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 'UTF-8'
-    : bytes[0] === 0xff && bytes[1] === 0xfe ? 'UTF-16LE'
-    : bytes[0] === 0xfe && bytes[1] === 0xff ? 'UTF-16BE' : null;
-  const encoding = chosen || signature || 'UTF-8';
-  const bom = encoding === signature;
-  const identity = { name: file.name, path: '', revision: await digest(bytes), assetsDir: '' };
-  try {
-    const content = new TextDecoder(encoding, { fatal: true, ignoreBOM: true })
-      .decode(bytes.subarray(bom ? encoding === 'UTF-8' ? 3 : 2 : 0));
-    return { ...identity, encoding, bom, content };
-  } catch {
-    if (chosen) throw Error('无法用所选编码读取此文件，请选择其他编码。');
-    return { ...identity, encoding: null, bom: false, content: null };
-  }
-}
-
 export interface Destination {
   path: string;
   revision: string | null;
@@ -136,52 +117,6 @@ export interface Destination {
 
 export function chooseTextDestination(tab: TextTab) {
   return invoke<Destination | null>('choose_text_destination', { name: tab.name, kind: tab.kind });
-}
-
-export async function saveBrowserText(tab: TextTab, saveAs: boolean) {
-  const picker = (window as Window & { showSaveFilePicker?: (options: object) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
-  if ((!tab.handle || saveAs) && !picker) throw Error('当前浏览器不支持直接保存，请使用桌面版。');
-  let handle = tab.handle;
-  if (!handle || saveAs) {
-    try {
-      handle = await picker!.call(window, {
-        suggestedName: tab.name,
-        types: tab.kind === 'txt' ? [{ description: 'TXT', accept: { 'text/plain': ['.txt'] } }]
-          : [{ description: 'Markdown', accept: { 'text/markdown': ['.md', '.markdown'] } }],
-      });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return null;
-      throw error;
-    }
-  }
-  if (tab.handle && await tab.handle.isSameEntry(handle)) {
-    const disk = await handle.getFile().catch(() => null);
-    if (!disk || await digest(new Uint8Array(await disk.arrayBuffer())) !== tab.revision) {
-      throw Error('保存冲突：磁盘文件已被修改或移除。可另存为以保留当前编辑。');
-    }
-  }
-  const source = tab.source.replaceAll('\n', tab.eol);
-  let bytes: Uint8Array<ArrayBuffer>;
-  if (tab.encoding === 'UTF-8') {
-    bytes = new TextEncoder().encode((tab.bom ? '\ufeff' : '') + source);
-  } else if (tab.encoding === 'UTF-16LE' || tab.encoding === 'UTF-16BE') {
-    const text = (tab.bom ? '\ufeff' : '') + source;
-    bytes = new Uint8Array(text.length * 2);
-    const view = new DataView(bytes.buffer);
-    for (let index = 0; index < text.length; index++) view.setUint16(index * 2, text.charCodeAt(index), tab.encoding === 'UTF-16LE');
-  } else {
-    throw Error('浏览器版仅支持保存 Unicode 编码文件。可选择转为 UTF-8，或在桌面版中保留当前编码。');
-  }
-  const writable = await handle.createWritable();
-  try {
-    await writable.write(bytes);
-    await writable.close();
-  } catch (error) {
-    await writable.abort().catch(() => {});
-    throw error;
-  }
-  return { ...tab, handle, name: handle.name, revision: await digest(bytes), savedSource: tab.source,
-    savedEncoding: tab.encoding, savedBom: tab.bom };
 }
 
 export async function copyText(text: string) {
