@@ -79,6 +79,7 @@ pub struct WorkspaceFolderSession {
     pub name: String,
     pub path: String,
     pub canonical_path: String,
+    pub has_parent: bool,
     pub reused_root: bool,
 }
 

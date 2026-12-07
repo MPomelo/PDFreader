@@ -35,6 +35,7 @@ impl FolderSession {
             name: self.name.clone(),
             path: self.display_path.clone(),
             canonical_path: self.canonical_path.clone(),
+            has_parent: self.root.parent().is_some(),
             reused_root,
         }
     }

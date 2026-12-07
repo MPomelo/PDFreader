@@ -35,6 +35,7 @@ export type WorkspaceFolderSession = {
   name: string;
   path: string;
   canonicalPath: string;
+  hasParent: boolean;
   reusedRoot: boolean;
 };
 
@@ -114,6 +115,10 @@ export function chooseWorkspaceFolder(requestId?: number) {
 
 export function openDocumentParentFolder(path: string, requestId?: number) {
   return invoke<ParentFolderResult>('open_document_parent_folder', { path, requestId });
+}
+
+export function openWorkspaceParentFolder(sessionId: string, requestId: number) {
+  return invoke<WorkspaceFolderSession>('open_workspace_parent_folder', { sessionId, requestId });
 }
 
 export function listWorkspaceFolder(params: {

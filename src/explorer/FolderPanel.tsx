@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import {
-  ArrowClockwise16Regular, ChevronDown16Regular, ChevronRight16Regular, Dismiss16Regular,
+  ArrowClockwise16Regular, ArrowUp16Regular, ChevronDown16Regular, ChevronRight16Regular, Dismiss16Regular,
   DocumentAdd16Regular, Folder16Regular, FolderAdd16Regular, FolderOpen16Regular,
   Link16Regular, MoreHorizontal16Regular,
 } from '@fluentui/react-icons';
@@ -40,6 +40,7 @@ export function FolderPanel({
   } = explorer;
   const scrollContainer = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
+  const scrolledTo = useRef<typeof locateSignal>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
   const submittingCreateRef = useRef(false);
@@ -138,8 +139,11 @@ export function FolderPanel({
 
   useEffect(() => { if (scrollContainer.current && savedScrollTop > 0) scrollContainer.current.scrollTop = savedScrollTop; }, [session?.sessionId]);
   useEffect(() => {
-    if (!locateSignal || !treeRef.current) return;
-    treeRef.current.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(locateSignal.path)}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (!locateSignal || scrolledTo.current === locateSignal) return;
+    const target = treeRef.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(locateSignal.path)}"]`);
+    if (!target) return;
+    scrolledTo.current = locateSignal;
+    target.scrollIntoView({ block: 'nearest' });
   }, [locateSignal, rows]);
 
   useEffect(() => {
@@ -201,16 +205,22 @@ export function FolderPanel({
     <div className="panel-heading navigation-title folder-panel-title">
       <h2>文件夹</h2>
       <div className="folder-title-actions">
-        <CommandMenu label="更多文件夹操作" disabled={busy} trigger={<MoreHorizontal16Regular />}>
+        <CommandMenu label="更多文件夹操作" popupClassName="command-menu folder-more-menu"
+          disabled={busy || explorer.rootChanging} trigger={<MoreHorizontal16Regular />}>
           <button type="button" onClick={() => { void explorer.chooseFolder(); }}>{session ? '切换文件夹…' : '打开文件夹…'}</button>
-          <button type="button" disabled={!activeDocument} title={activeDocument ? `定位 ${activeDocument.name} 所在目录` : '当前标签没有本地磁盘路径'}
-            onClick={onOpenCurrentFolder}>打开当前文件所在文件夹</button>
+          <button type="button" disabled={!activeDocument} title={activeDocument ? `打开 ${activeDocument.name} 所在目录` : '当前标签没有本地磁盘路径'}
+            onClick={onOpenCurrentFolder}>当前文档目录</button>
           {session && <button type="button" disabled={!hasExpandedSubdirs} onClick={onCollapseAll}>全部折叠</button>}
           {session && <button type="button" onClick={onCloseFolder}>关闭文件夹</button>}
         </CommandMenu>
         <button type="button" aria-label="收起文件夹面板" title="收起文件夹面板" onClick={onClosePanel}><Dismiss16Regular /></button>
       </div>
     </div>
+
+    {session && <button type="button" className="folder-up" title={session.hasParent ? '返回上一级文件夹' : '已到根目录'}
+      disabled={busy || explorer.rootChanging || !session.hasParent} onClick={() => { void explorer.openParentFolder(); }}>
+      <ArrowUp16Regular aria-hidden="true" />上一级
+    </button>}
 
     {openingNotice && <p className="folder-status-banner" role="status">{openingNotice}</p>}
 

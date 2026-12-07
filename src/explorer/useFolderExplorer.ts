@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import {
   chooseWorkspaceFolder, closeWorkspaceFolder, createWorkspaceEntry, listWorkspaceFolder,
-  openDocumentParentFolder, openWorkspaceFile, parseExplorerError,
+  openDocumentParentFolder, openWorkspaceFile, openWorkspaceParentFolder, parseExplorerError,
   type CreateEntryKind, type CreatedWorkspaceEntry, type ExplorerError, type FolderEntry, type WorkspaceFolderSession,
 } from './ipc';
 
@@ -12,7 +12,8 @@ export type BranchState = {
   loading: boolean; loadingMore: boolean; error: ExplorerError | null;
 };
 export type TreeFeedback = { kind: 'info' | 'warning' | 'error'; message: string; canRefresh?: boolean; canRetryRoot?: boolean };
-type CachedRoot = { entries: FolderEntry[]; total: number; hasMore: boolean; expanded: string[] };
+type CachedRoot = Pick<BranchState, 'entries' | 'total' | 'hasMore'>;
+type RootChange = 'manual' | 'follow';
 
 export type PlainTextPreviewRequest = { sessionId: string; relativePath: string; name: string; key: string };
 export type PlainTextPreviewOutcome = { status: 'opened' } | { status: 'cancelled' } | { status: 'error'; error: ExplorerError };
@@ -60,8 +61,9 @@ export function useFolderExplorer({
   const [expanded, setExpanded] = useState<string[]>(['']);
   const [selectedPath, setSelectedPath] = useState('');
   const [focusedPath, setFocusedPath] = useState('');
-  const [locateSignal, setLocateSignal] = useState<{ path: string; seq: number } | null>(null);
+  const [locateSignal, setLocateSignal] = useState<{ path: string } | null>(null);
   const [openingNotice, setOpeningNotice] = useState('');
+  const [rootChange, setRootChange] = useState<RootChange | null>(null);
   const [feedback, setFeedback] = useState<TreeFeedback | null>(null);
   const [pendingPreview, setPendingPreview] = useState<FolderEntry | null>(null);
   const [openingPreview, setOpeningPreview] = useState(false);
@@ -71,30 +73,32 @@ export function useFolderExplorer({
   const branchesRef = useRef(branches); branchesRef.current = branches;
   const selectedRef = useRef(selectedPath); selectedRef.current = selectedPath;
   const requestSeq = useRef(0);
-  const inFlightRootRequests = useRef(0);
+  const pendingRootChange = useRef<RootChange | null>(null);
   const branchSeq = useRef(new Map<string, number>());
+  const pagingBranches = useRef(new Set<string>());
   const openingFiles = useRef(new Set<string>());
   const creatingEntry = useRef(false);
   const rootCache = useRef(new Map<string, CachedRoot>());
   const lastFollowedKey = useRef('');
+  const documentKey = activeDocument ? `${activeDocument.id}|${normalizePathKey(activeDocument.path)}` : '';
 
   const nextRequestId = () => ++requestSeq.current;
   const nextBranchSeq = (key: string) => { const v = (branchSeq.current.get(key) ?? 0) + 1; branchSeq.current.set(key, v); return v; };
   const selectAndLocate = (path: string, locate = false) => {
     setSelectedPath(path); setFocusedPath(path);
-    if (locate) setLocateSignal(prev => ({ path, seq: (prev?.seq ?? 0) + 1 }));
+    if (locate) setLocateSignal({ path });
   };
   const reportEntryError = (parsed: ExplorerError) => {
     if (parsed.code === 'not_found') setFeedback({ kind: 'warning', message: '文件已移动或删除。', canRefresh: true });
     else setFeedback({ kind: 'error', message: parsed.message, canRefresh: parsed.code === 'io_error' });
   };
 
-  const rememberRootCache = useCallback((curSession: WorkspaceFolderSession | null, curBranches: Record<string, BranchState>, curExpanded: string[]) => {
+  const rememberRootCache = useCallback((curSession: WorkspaceFolderSession | null, curBranches: Record<string, BranchState>) => {
     const rootBranch = curSession && curBranches[''];
     if (!curSession || !rootBranch || rootBranch.loading || rootBranch.error) return;
     const key = normalizePathKey(curSession.canonicalPath || curSession.path);
     rootCache.current.delete(key);
-    rootCache.current.set(key, { entries: rootBranch.entries, total: rootBranch.total, hasMore: rootBranch.hasMore, expanded: [...curExpanded] });
+    rootCache.current.set(key, { entries: rootBranch.entries, total: rootBranch.total, hasMore: rootBranch.hasMore });
     if (rootCache.current.size > MAX_ROOT_CACHE) {
       const oldest = rootCache.current.keys().next().value;
       if (oldest) rootCache.current.delete(oldest);
@@ -129,7 +133,7 @@ export function useFolderExplorer({
 
   const activateSession = useCallback(async (nextSession: WorkspaceFolderSession, targetRelativePath?: string, useCache = false) => {
     const previous = sessionRef.current;
-    if (previous && !nextSession.reusedRoot) rememberRootCache(previous, branchesRef.current, expandedRef.current);
+    if (previous && !nextSession.reusedRoot) rememberRootCache(previous, branchesRef.current);
     if (nextSession.reusedRoot && previous?.sessionId === nextSession.sessionId) {
       setFeedback(null);
       if (targetRelativePath) {
@@ -142,6 +146,7 @@ export function useFolderExplorer({
     setSession(nextSession);
     setFeedback(null);
     setPendingPreview(null);
+    setLocateSignal(null);
     const cached = useCache ? rootCache.current.get(normalizePathKey(nextSession.canonicalPath || nextSession.path)) : undefined;
     setBranches({
       '': cached
@@ -152,55 +157,79 @@ export function useFolderExplorer({
     selectAndLocate(targetRelativePath ?? '', false);
     const loaded = await loadBranch(nextSession.sessionId, '', { refresh: true, preserveExisting: !!cached });
     if (loaded && targetRelativePath && sessionRef.current?.sessionId === nextSession.sessionId) {
-      setLocateSignal(prev => ({ path: targetRelativePath, seq: (prev?.seq ?? 0) + 1 }));
+      setLocateSignal({ path: targetRelativePath });
     }
   }, [loadBranch, rememberRootCache]);
 
-  const chooseFolder = useCallback(async (): Promise<boolean> => {
-    if (!isTauri() || busy) return false;
+  const changeRoot = useCallback(async (
+    open: (requestId: number) => Promise<{ session: WorkspaceFolderSession; targetRelativePath?: string } | null>,
+    options?: { fromFollow?: boolean; notice?: string; useCache?: boolean },
+  ): Promise<boolean> => {
+    const kind = options?.fromFollow ? 'follow' : 'manual';
+    if (!isTauri() || pendingRootChange.current === 'manual' || (pendingRootChange.current && kind === 'manual')) return false;
     const reqId = nextRequestId();
+    pendingRootChange.current = kind;
+    setRootChange(kind);
+    setOpeningNotice(options?.notice ?? '');
     setFeedback(null);
     try {
-      const picked = await chooseWorkspaceFolder(reqId);
-      if (!picked || reqId !== requestSeq.current) return false;
+      const result = await open(reqId);
+      if (!result || reqId !== requestSeq.current) return false;
+      if (kind === 'manual') lastFollowedKey.current = documentKey;
       setOpeningNotice('');
-      await activateSession(picked, undefined, false);
+      await activateSession(result.session, result.targetRelativePath, options?.useCache);
       return true;
     } catch (error) {
       const parsed = parseExplorerError(error);
-      if (parsed.code !== 'stale_request') setFeedback({ kind: 'error', message: parsed.message });
+      if (reqId === requestSeq.current && parsed.code !== 'stale_request') {
+        setFeedback({ kind: 'error', message: parsed.message });
+      }
       return false;
+    } finally {
+      if (reqId === requestSeq.current) {
+        pendingRootChange.current = null;
+        setRootChange(null);
+        setOpeningNotice('');
+      }
     }
-  }, [activateSession, busy]);
+  }, [activateSession, documentKey]);
 
-  const openParentOfDocument = useCallback(async (doc: ActiveLocalDocument, options?: { showOpeningMessage?: boolean; fromFollow?: boolean }): Promise<boolean> => {
-    if (!isTauri()) return false;
-    const reqId = nextRequestId();
-    inFlightRootRequests.current += 1;
-    if (options?.showOpeningMessage) setOpeningNotice(`正在打开《${doc.name}》所在的文件夹`);
-    setFeedback(null);
-    try {
-      const result = await openDocumentParentFolder(doc.path, reqId);
-      if (reqId !== requestSeq.current) return false;
-      setOpeningNotice('');
-      await activateSession(result.session, result.targetRelativePath, true);
-      return true;
-    } catch (error) {
-      if (reqId === requestSeq.current) setOpeningNotice('');
-      const parsed = parseExplorerError(error);
-      if (parsed.code !== 'stale_request' && (!options?.fromFollow || sessionRef.current)) setFeedback({ kind: 'error', message: parsed.message });
-      return false;
-    } finally { inFlightRootRequests.current = Math.max(0, inFlightRootRequests.current - 1); }
-  }, [activateSession]);
+  const chooseFolder = useCallback(async () => {
+    if (busy) return false;
+    return changeRoot(async requestId => {
+      const picked = await chooseWorkspaceFolder(requestId);
+      return picked ? { session: picked } : null;
+    });
+  }, [busy, changeRoot]);
+
+  const openParentOfDocument = useCallback((doc: ActiveLocalDocument, options?: { showOpeningMessage?: boolean; fromFollow?: boolean }) =>
+    changeRoot(requestId => openDocumentParentFolder(doc.path, requestId), {
+      useCache: true, fromFollow: options?.fromFollow,
+      notice: options?.showOpeningMessage ? `正在打开《${doc.name}》所在的文件夹` : undefined,
+    }), [changeRoot]);
+
+  const openParentFolder = useCallback(async () => {
+    const current = sessionRef.current;
+    if (busy || !current?.hasParent) return false;
+    return changeRoot(async requestId => ({
+      session: await openWorkspaceParentFolder(current.sessionId, requestId),
+      targetRelativePath: current.name,
+    }), { useCache: true });
+  }, [busy, changeRoot]);
 
   const closeFolder = useCallback(async () => {
     const current = sessionRef.current;
+    const closingPendingRoot = pendingRootChange.current !== null;
     const reqId = nextRequestId();
-    if (current) rememberRootCache(current, branchesRef.current, expandedRef.current);
+    if (current) rememberRootCache(current, branchesRef.current);
     sessionRef.current = null;
+    pendingRootChange.current = null;
+    setRootChange(null);
     setSession(null); setBranches({}); setExpanded(['']); selectAndLocate('', false);
-    setOpeningNotice(''); setFeedback(null); setPendingPreview(null); lastFollowedKey.current = '';
-    if (isTauri() && current) await closeWorkspaceFolder(current.sessionId, reqId).catch(() => {});
+    setOpeningNotice(''); setFeedback(null); setPendingPreview(null); setLocateSignal(null);
+    if (isTauri() && (current || closingPendingRoot)) {
+      await closeWorkspaceFolder(closingPendingRoot ? undefined : current?.sessionId, reqId).catch(() => {});
+    }
   }, [rememberRootCache]);
 
   const toggleDirectory = useCallback(async (relativePath: string) => {
@@ -216,7 +245,12 @@ export function useFolderExplorer({
   const loadMore = useCallback(async (relativePath: string) => {
     const current = sessionRef.current;
     const branch = current && branchesRef.current[relativePath];
-    if (current && branch?.nextCursor && !branch.loadingMore) await loadBranch(current.sessionId, relativePath, { cursor: branch.nextCursor });
+    if (!current || !branch?.nextCursor || branch.loading || branch.loadingMore) return;
+    const key = `${current.sessionId}:${relativePath}:${branch.nextCursor}`;
+    if (pagingBranches.current.has(key)) return;
+    pagingBranches.current.add(key);
+    try { await loadBranch(current.sessionId, relativePath, { cursor: branch.nextCursor }); }
+    finally { pagingBranches.current.delete(key); }
   }, [loadBranch]);
 
   const refresh = useCallback(async (targetRelativePath?: string) => {
@@ -338,27 +372,33 @@ export function useFolderExplorer({
     } finally { openingFiles.current.delete(key); }
   }, [onOpenDocument, toggleDirectory]);
 
-  useEffect(() => {
-    if (!panelVisible || !followActiveDocument || localDocumentCount < 2 || !activeDocument?.path || !isTauri()) return;
-    const current = sessionRef.current;
-    const followKey = `${normalizePathKey(activeDocument.path)}|${current?.sessionId ?? ''}`;
-    if (lastFollowedKey.current === followKey && current) return;
-    lastFollowedKey.current = followKey;
-    if (current && inFlightRootRequests.current === 0) {
-      const sameDirRel = relativePathWithinRoot(current.canonicalPath || current.path, activeDocument.path);
-      if (sameDirRel && !sameDirRel.includes('/')) { nextRequestId(); selectAndLocate(sameDirRel, true); return; }
-    }
-    void openParentOfDocument(activeDocument, { fromFollow: true });
-  }, [panelVisible, followActiveDocument, localDocumentCount, activeDocument?.path, activeDocument?.id, openParentOfDocument]);
-
-  useEffect(() => { if (!panelVisible) lastFollowedKey.current = ''; }, [panelVisible]);
   const activeRelativePath = useMemo(() => (session && activeDocument?.path ? relativePathWithinRoot(session.canonicalPath || session.path, activeDocument.path) : null), [session, activeDocument?.path]);
-  useEffect(() => { if (session) rememberRootCache(session, branches, expanded); }, [session, branches, expanded, rememberRootCache]);
+  useEffect(() => {
+    if (!panelVisible) setLocateSignal(null);
+    if (!followActiveDocument || !activeDocument) { lastFollowedKey.current = ''; return; }
+    if (!panelVisible || localDocumentCount < 2 || pendingRootChange.current === 'manual' || lastFollowedKey.current === documentKey) return;
+    lastFollowedKey.current = documentKey;
+    const current = sessionRef.current;
+    const relative = current && relativePathWithinRoot(current.canonicalPath || current.path, activeDocument.path);
+    if (!pendingRootChange.current && relative && !relative.includes('/')) {
+      setExpanded(prev => prev.includes('') ? prev : ['', ...prev]);
+      selectAndLocate(relative, true);
+    } else void openParentOfDocument(activeDocument, { fromFollow: true });
+  }, [panelVisible, followActiveDocument, localDocumentCount, documentKey, rootChange, openParentOfDocument]);
+
+  useEffect(() => {
+    const root = branches[''];
+    if (!panelVisible || !locateSignal || locateSignal.path !== selectedPath || locateSignal.path.includes('/') ||
+        !expanded.includes('') || !root?.nextCursor || root.error) return;
+    if (!root.entries.some(entry => entry.relativePath.toLowerCase() === selectedPath.toLowerCase())) void loadMore('');
+  }, [panelVisible, locateSignal, selectedPath, expanded, branches, loadMore]);
+
+  useEffect(() => { if (session) rememberRootCache(session, branches); }, [session, branches, rememberRootCache]);
 
   return {
-    session, branches, expanded, selectedPath, focusedPath, activeRelativePath, locateSignal, openingNotice,
+    session, branches, expanded, selectedPath, focusedPath, activeRelativePath, locateSignal, openingNotice, rootChanging: !!rootChange,
     feedback, pendingPreview, openingPreview, hasExpandedSubdirs: expanded.some(item => item !== ''),
-    setSelectedPath, setFocusedPath, setFeedback, setPendingPreview, chooseFolder, openParentOfDocument,
+    setSelectedPath, setFocusedPath, setFeedback, setPendingPreview, chooseFolder, openParentOfDocument, openParentFolder,
     closeFolder, toggleDirectory, ensureDirectoryExpanded, loadMore, refresh, collapseAll,
     openEntry, openPreviewAsPlainText, createEntry,
   };

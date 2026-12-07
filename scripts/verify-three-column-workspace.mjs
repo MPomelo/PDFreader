@@ -44,6 +44,7 @@ try {
     let lastFolderRequestId = 0;
     let activeFolderSession = null;
     const folderTrees = {
+      'C:/': { name: 'C:', dirs: { '': [] } },
       'C:/fixtures': {
         name: 'fixtures',
         dirs: {
@@ -57,6 +58,7 @@ try {
             { name: 'README', relativePath: 'README', kind: 'file', capability: 'textPreview', documentKind: null, size: 20 },
           ],
           sub: [
+            { name: 'empty', relativePath: 'sub/empty', kind: 'directory', capability: 'none', documentKind: null, size: null },
             { name: 'nested.md', relativePath: 'sub/nested.md', kind: 'file', capability: 'document', documentKind: 'markdown', size: 14 },
           ],
         },
@@ -71,8 +73,24 @@ try {
         },
       },
     };
+    folderTrees['C:/fixtures/sub'] = { name: 'sub', dirs: {
+      '': folderTrees['C:/fixtures'].dirs.sub.map(entry => ({ ...entry, relativePath: entry.name })),
+    } };
+    const reserveFolderRequest = requestId => {
+      if (requestId < lastFolderRequestId) throw { code: 'stale_request', message: '目录切换请求已过时。' };
+      lastFolderRequestId = requestId;
+    };
+    const switchFolder = (root, requestId, reuse = false) => {
+      reserveFolderRequest(requestId);
+      const tree = folderTrees[root];
+      if (!tree) throw { code: 'not_found', message: '所选文件夹不存在。' };
+      if (reuse && activeFolderSession?.canonicalPath === root) return { ...activeFolderSession, reusedRoot: true };
+      activeFolderSession = { sessionId: `folder-${++folderSessionSeq}`, name: tree.name, path: root, canonicalPath: root,
+        hasParent: root !== 'C:/', reusedRoot: false };
+      return { ...activeFolderSession };
+    };
     window.qa = { open: [pdfPath], requests: [], cancels: [], writes: [], translations: [],
-      folderPick: null, folderParentCalls: [], folderListCalls: [], folderCloseCalls: [], holdParentFolder: null };
+      folderPick: null, folderParentCalls: [], folderListCalls: [], folderCloseCalls: [], holdDocumentFolder: null };
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.qa.clipboard = text; } } });
     window.qa.translationTests = [];
     window.qa.translationLinks = [];
@@ -299,38 +317,25 @@ try {
           }
           case 'choose_workspace_folder': {
             const root = window.qa.folderPick;
-            if (!root) return null;
-            const tree = folderTrees[root];
-            if (!tree) throw { code: 'not_found', message: '所选文件夹不存在。' };
-            activeFolderSession = { sessionId: `folder-${++folderSessionSeq}`, name: tree.name, path: root, canonicalPath: root, reusedRoot: false };
-            return { ...activeFolderSession };
+            return root ? switchFolder(root, args.requestId) : null;
           }
           case 'open_document_parent_folder': {
             window.qa.folderParentCalls.push(args);
-            const reqId = args.requestId ?? ++lastFolderRequestId;
-            if (reqId < lastFolderRequestId) throw { code: 'stale_request', message: '目录切换请求已过时。' };
-            lastFolderRequestId = reqId;
-            const makeResult = () => {
-              if (reqId < lastFolderRequestId) throw { code: 'stale_request', message: '目录切换请求已过时。' };
-              const slash = args.path.lastIndexOf('/');
-              const root = args.path.slice(0, slash);
-              const name = args.path.slice(slash + 1);
-              const tree = folderTrees[root];
-              if (!tree) throw { code: 'not_found', message: '文件夹不存在。' };
-              const reusedRoot = activeFolderSession?.canonicalPath === root;
-              if (!reusedRoot) {
-                activeFolderSession = { sessionId: `folder-${++folderSessionSeq}`, name: tree.name, path: root, canonicalPath: root, reusedRoot: false };
-              }
-              return { session: { ...activeFolderSession, reusedRoot }, targetRelativePath: name, targetPath: args.path };
-            };
-            if (window.qa.holdParentFolder === args.path) {
-              return new Promise((resolve, reject) => {
-                window.qa.releaseHeldParentFolder = () => {
-                  try { resolve(makeResult()); } catch (err) { reject(err); }
-                };
-              });
+            reserveFolderRequest(args.requestId);
+            if (window.qa.holdDocumentFolder === args.path) {
+              await new Promise(resolve => { window.qa.releaseDocumentFolder = resolve; });
             }
-            return makeResult();
+            const slash = args.path.lastIndexOf('/');
+            const root = args.path.slice(0, slash);
+            const name = args.path.slice(slash + 1);
+            return { session: switchFolder(root, args.requestId, true), targetRelativePath: name, targetPath: args.path };
+          }
+          case 'open_workspace_parent_folder': {
+            if (!activeFolderSession || activeFolderSession.sessionId !== args.sessionId) {
+              throw { code: 'stale_session', message: '当前文件夹会话已过期，请重新打开文件夹。' };
+            }
+            const root = activeFolderSession.canonicalPath;
+            return switchFolder(root.slice(0, Math.max(3, root.lastIndexOf('/'))), args.requestId);
           }
           case 'list_workspace_folder': {
             window.qa.folderListCalls.push(args);
@@ -339,7 +344,11 @@ try {
             }
             const rel = args.relativePath ?? '';
             const entries = folderTrees[activeFolderSession.canonicalPath]?.dirs[rel] ?? [];
-            return { sessionId: args.sessionId, relativePath: rel, entries: structuredClone(entries), total: entries.length, nextCursor: null, hasMore: false };
+            const paginated = rel === 'sub' || (rel === '' && activeFolderSession.canonicalPath === 'C:/fixtures/sub');
+            const hasMore = paginated && !args.cursor;
+            const page = paginated ? (hasMore ? entries.slice(0, 1) : entries.slice(1)) : entries;
+            return { sessionId: args.sessionId, relativePath: rel, entries: structuredClone(page), total: entries.length,
+              nextCursor: hasMore ? 'sub-page-2' : null, hasMore };
           }
           case 'open_workspace_file': {
             if (!activeFolderSession || activeFolderSession.sessionId !== args.sessionId) {
@@ -356,6 +365,7 @@ try {
           }
           case 'close_workspace_folder': {
             window.qa.folderCloseCalls.push(args);
+            reserveFolderRequest(args.requestId);
             if (!args.sessionId || activeFolderSession?.sessionId === args.sessionId) {
               activeFolderSession = null;
               return true;
@@ -1375,7 +1385,7 @@ try {
     window.qa.folderListCalls = [];
     window.qa.folderCloseCalls = [];
     window.qa.folderPick = null;
-    window.qa.holdParentFolder = null;
+    window.qa.holdDocumentFolder = null;
   });
   await page.reload();
   await expect(page.locator('#activity-folder')).toBeVisible();
@@ -1404,6 +1414,7 @@ try {
   const subDirItem = tree.locator('[data-tree-id="sub"]');
   await subDirItem.focus();
   await page.keyboard.press('ArrowRight');
+  await tree.getByRole('treeitem', { name: /加载更多/ }).click();
   const nestedMdItem = tree.locator('[data-tree-id="sub/nested.md"]');
   await expect(nestedMdItem).toBeVisible();
   await nestedMdItem.press('Enter');
@@ -1460,11 +1471,45 @@ try {
   await button('关闭设置').click();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-state'))?.data.preferences?.folderFollowActiveDocument)).toBe(true);
 
-  // 重新打开文件夹面板，此时已有 paper.pdf 与 nested.md（>=2 本地文档）；打开另一目录 second.pdf 自动跟随到 other-dir
+  // 跟随进入子目录并读取下一页。上一级保留在父目录，当前文档保持打开。
   await page.locator('#activity-folder').click();
-  await expect(folderPanel).toBeVisible();
+  await expect(tree).toBeVisible();
+  await tab('nested.md').click();
+  const subTree = folderPanel.getByRole('tree', { name: 'sub' });
+  await expect(subTree.locator('[data-tree-id="nested.md"]')).toHaveAttribute('aria-current', 'true');
+  const upFolder = button('上一级', folderPanel);
+  await upFolder.click();
+  await expect(subDirItem).toHaveAttribute('aria-selected', 'true');
+  await expect(tab('nested.md')).toHaveAttribute('aria-selected', 'true');
+  await button('收起文件夹面板', folderPanel).click();
+  await page.locator('#activity-folder').click();
+  await expect(tree).toBeVisible();
+  await upFolder.click();
+  await expect(folderPanel.getByRole('tree', { name: 'C:' })).toBeVisible();
+  await expect(upFolder).toBeDisabled();
+
+  // 最窄侧栏仍可打开紧凑菜单，并手动跳回当前文档目录。
+  const folderActions = button('更多文件夹操作', folderPanel);
+  const folderMenu = folderPanel.getByRole('group', { name: '更多文件夹操作' });
+  const openActiveFolder = button('当前文档目录', folderMenu);
+  const folderResize = folderPanel.getByRole('separator', { name: '调整文件夹面板宽度' });
+  await folderResize.press('Home');
+  await folderResize.press('Shift+ArrowLeft');
+  await folderResize.press('Shift+ArrowLeft');
+  await expect(folderResize).toHaveAttribute('aria-valuenow', await folderResize.getAttribute('aria-valuemin'));
+  await folderActions.click();
+  await expect(openActiveFolder).toBeInViewport({ ratio: 1 });
+  assert.equal(await openActiveFolder.evaluate(item => {
+    const range = document.createRange();
+    range.selectNodeContents(item);
+    return range.getClientRects().length;
+  }), 1, 'folder menu label must fit on one line');
+  assert.ok((await folderMenu.boundingBox()).height <= 108, 'folder menu should fit four compact rows');
+  await openActiveFolder.click();
+  await expect(subTree).toBeVisible();
+
+  // 跟随到不同目录，同目录切换仅定位。
   await openIn('', folderOtherPdfPath);
-  await expect(tab('second.pdf')).toBeVisible();
   await expect(folderPanel.getByRole('tree', { name: 'other-dir' })).toBeVisible();
   await expect(folderPanel.locator('[data-tree-id="second.pdf"]')).toHaveAttribute('aria-current', 'true');
 
@@ -1476,28 +1521,31 @@ try {
   await expect(folderPanel.locator('[data-tree-id="second.pdf"]')).toHaveAttribute('aria-current', 'true');
   assert.equal(await page.evaluate(() => window.qa.folderParentCalls.length), parentCallsBeforeSameDir);
 
-  // 面板收起期间切换目录暂停跟随读取，再次展开时按最新活动文档同步
+  // 选择其他目录优先。收起时暂停跟随，重开后跟随最新文档，较早请求无法覆盖结果。
+  await page.evaluate(() => { window.qa.folderPick = 'C:/fixtures'; });
+  await folderActions.click();
+  await button('切换文件夹…', folderMenu).click();
+  await expect(tree).toBeVisible();
   await button('收起文件夹面板', folderPanel).click();
   await expect(folderPanel).toHaveCount(0);
   const parentCallsWhileHidden = await page.evaluate(() => window.qa.folderParentCalls.length);
-  await tab('paper.pdf').click();
-  await page.waitForTimeout(120);
+  await tab('nested.md').click();
+  await expect(tab('nested.md')).toHaveAttribute('aria-selected', 'true');
   assert.equal(await page.evaluate(() => window.qa.folderParentCalls.length), parentCallsWhileHidden);
+  await page.evaluate(path => { window.qa.holdDocumentFolder = path; }, folderSubMdPath);
   await page.locator('#activity-folder').click();
-  await expect(folderPanel.getByRole('tree', { name: 'fixtures' })).toBeVisible();
-
-  // 快速切换文档时，较慢的过时目录响应不会覆盖最新目录
-  await page.evaluate(target => { window.qa.holdParentFolder = target; }, folderOtherPdfPath);
-  await tab('second.pdf').click();
-  await expect.poll(() => page.evaluate(() => typeof window.qa.releaseHeldParentFolder)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.qa.releaseDocumentFolder)).toBe('function');
   await tab('paper.pdf').click();
-  await page.evaluate(() => { window.qa.holdParentFolder = null; window.qa.releaseHeldParentFolder(); });
-  await page.waitForTimeout(100);
-  await expect(folderPanel.getByRole('tree', { name: 'fixtures' })).toBeVisible();
+  await expect(paperTreeItem).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(() => { window.qa.holdDocumentFolder = null; window.qa.releaseDocumentFolder(); });
+  await expect(tree).toBeVisible();
 
-  // 窄窗下切换为覆盖式右侧抽屉，点击树中文档成功后自动收起抽屉
+  // 窄窗下切换为覆盖式抽屉，菜单可用且打开树中文档后自动收起抽屉。
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(folderPanel).toHaveClass(/folder-drawer/);
+  await folderActions.click();
+  await expect(openActiveFolder).toBeInViewport();
+  await page.keyboard.press('Escape');
   await folderPanel.locator('[data-tree-id="notes.md"]').click();
   await expect(tab('notes.md')).toBeVisible();
   await expect(folderPanel).toHaveCount(0);

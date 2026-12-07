@@ -136,6 +136,21 @@ pub async fn open_document_parent_folder(
 }
 
 #[tauri::command]
+pub async fn open_workspace_parent_folder(
+    session_id: String,
+    request_id: Option<u64>,
+    state: tauri::State<'_, WorkspaceExplorer>,
+) -> Result<WorkspaceFolderSession, ExplorerError> {
+    let root = state.active_root(&session_id)?;
+    let parent = root.parent()
+        .ok_or_else(|| ExplorerError::new(ExplorerErrorCode::NotADirectory, "当前文件夹已是根目录。"))?
+        .to_path_buf();
+    let reserved = state.reserve_request(request_id)?;
+    let canonical_parent = run_blocking(move || validate_root_directory(&parent)).await?;
+    state.commit_root(canonical_parent, reserved, false)
+}
+
+#[tauri::command]
 pub async fn list_workspace_folder(
     session_id: String,
     relative_path: Option<String>,

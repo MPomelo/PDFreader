@@ -373,7 +373,7 @@ fn main() {
             word::read_word_document, word::read_word_docx_bytes, word::open_external_url,
             explorer::commands::choose_workspace_folder, explorer::commands::open_document_parent_folder, explorer::commands::list_workspace_folder,
             explorer::commands::open_workspace_file, explorer::commands::read_workspace_text_preview, explorer::commands::create_workspace_entry,
-            explorer::commands::close_workspace_folder,
+            explorer::commands::close_workspace_folder, explorer::commands::open_workspace_parent_folder,
             native_page_layout, text::read_text, text::choose_text_destination, text::save_text,
             text_drafts::text_draft_list, text_drafts::text_draft_read, text_drafts::text_draft_write,
             text_drafts::text_draft_store_asset, text_drafts::text_draft_read_asset,
